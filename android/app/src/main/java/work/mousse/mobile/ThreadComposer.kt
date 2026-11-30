@@ -1,5 +1,7 @@
 package work.mousse.mobile
 
+import androidx.compose.foundation.background
+
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -87,7 +90,9 @@ internal fun ThreadComposer(
             dismissButton = { TextButton(onClick = { discarding = false }) { Text("Cancel") } },
         )
     }
-    Column(Modifier.fillMaxWidth().padding(8.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = MousseSpacing.small)
+        .background(MaterialTheme.colorScheme.surfaceContainer, MousseSpacing.bubble)
+        .padding(MousseSpacing.small)) {
         notice?.let { Text(it) }
         if (enabled && pending && !sending) {
             TextButton(onClick = { discarding = true }) { Text("Discard pending message") }

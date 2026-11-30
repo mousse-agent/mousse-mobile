@@ -19,15 +19,31 @@ struct BotsView: View {
                         Text(state.reason ?? failure.label).foregroundStyle(.secondary)
                     } else if state.loaded {
                         if bot != nil {
+                            if let profile = state.bots.first { identity(profile) }
                             ForEach(state.messages, id: \.id) { message in
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text(message.owner ? "You" : bot?.name ?? "Bot")
-                                        .font(.caption).foregroundStyle(.secondary)
+                                    HStack(spacing: MousseStyle.gap) {
+                                        if !message.owner, let profile = state.bots.first {
+                                            BotFace(owner: computer, row: profile, watcher: watcher)
+                                        }
+                                        Text(message.owner ? "You" : state.bots.first?.name ?? bot?.name ?? "Bot")
+                                            .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                    }
                                     if !message.text.isEmpty { Text(message.text) }
                                     if let placeholder = message.placeholder {
                                         Text(placeholder).font(.subheadline).foregroundStyle(.secondary)
+                                            .padding(MousseStyle.gap)
+                                            .background(MousseStyle.raised, in: RoundedRectangle(cornerRadius: MousseStyle.cardRadius))
                                     }
                                 }
+                                .padding(MousseStyle.gap)
+                                .background(message.owner ? MousseStyle.bubble : Color.clear,
+                                            in: RoundedRectangle(cornerRadius: MousseStyle.bubbleRadius))
+                                .listRowBackground(MousseStyle.canvas)
+                                .listRowSeparator(.hidden)
+                            }
+                            if let status = state.activity {
+                                Label(status, systemImage: "ellipsis").foregroundStyle(.secondary)
                             }
                             if let reply = state.reply { Text(reply) }
                             Color.clear.frame(height: 1).id("latest-bot-message").accessibilityHidden(true)
@@ -37,11 +53,7 @@ struct BotsView: View {
                             }
                             ForEach(state.bots, id: \.id) { row in
                                 NavigationLink(destination: BotsView(sessions: sessions, computer: computer, bot: row)) {
-                                    Label {
-                                        Text(row.name)
-                                    } icon: {
-                                        BotFace(owner: computer, row: row, watcher: watcher)
-                                    }
+                                    identity(row)
                                 }
                             }
                         }
@@ -52,6 +64,7 @@ struct BotsView: View {
                     ProgressView()
                 }
             }
+            .mousseList()
             .onChange(of: state?.messages.last?.id) { _ in
                 if bot != nil { scroll.scrollTo("latest-bot-message", anchor: .bottom) }
             }
@@ -96,6 +109,20 @@ struct BotsView: View {
             watcher = nil
         }
     }
+    private func identity(_ row: MobileBotRow) -> some View {
+        HStack(spacing: MousseStyle.gap) {
+            BotFace(owner: computer, row: row, watcher: watcher)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(row.name).font(.headline)
+                if let description = row.description {
+                    Text(description).font(.subheadline).lineLimit(2)
+                }
+                if let status = row.status {
+                    Text(status).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
 }
 
 /// A small native face derived from the desktop's display-safe look.
@@ -127,7 +154,7 @@ private struct BotFace: View {
         }
         .frame(width: 28, height: 28)
         .accessibilityHidden(true)
-        .task(id: key) {
+        .task(id: watcher == nil ? nil : key) {
             picture = threadPictures.object(forKey: key as NSString)
             guard picture == nil, let bytes = await watcher?.face(bot: row.id), !Task.isCancelled else { return }
             picture = cachePicture(bytes, key: key)

@@ -97,6 +97,8 @@ fn bot_chat_projects_its_transcript_and_updates_live() {
             "plainFrom":8,"applets":[{"reference":{"title":"Demo"}}]}]}});
     assert!(state.snapshot(&snapshot, Some("denied")).is_err());
     state.snapshot(&snapshot, bot).unwrap();
+    assert_eq!(state.view.bots.len(), 1);
+    assert_eq!(state.view.bots[0].id, "shared");
     assert_eq!(state.messages[&1].text, "😀 Hello");
     assert_eq!(
         state.messages[&1].placeholder.as_deref(),

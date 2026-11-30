@@ -1,5 +1,7 @@
 package work.mousse.mobile
 
+import androidx.compose.foundation.background
+
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -132,7 +134,10 @@ private val inline = Regex("\\*\\*([^*]+)\\*\\*|`([^`]+)`")
 
 @Composable
 private fun MessageRow(row: MobileMessage, text: String, details: @Composable () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+    val palette = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().padding(horizontal = MousseSpacing.inset, vertical = 4.dp)
+        .background(if (row.role == "user") palette.primaryContainer else palette.surface, MousseSpacing.bubble)
+        .padding(horizontal = MousseSpacing.inset, vertical = MousseSpacing.small)) {
         val label = row.step ?: when (row.role) {
             "user" -> "You"
             "assistant" -> "Mousse"

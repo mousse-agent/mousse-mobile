@@ -37,7 +37,7 @@ struct ThreadControls: View {
                         } else {
                             ProgressView("Loading models…")
                         }
-                    }.navigationTitle("Choose model")
+                    }.mousseList().navigationTitle("Choose model")
                 }.task { await watchModels() }
             }
         ForEach(state.requests, id: \.id) { request in
@@ -135,6 +135,9 @@ private struct ThreadRequestCard: View {
                     .buttonStyle(.bordered)
                     .disabled(answers.values.contains(where: \.isEmpty))
             }
-        }.disabled(busy)
+        }
+        .padding(MousseStyle.inset)
+        .background(MousseStyle.raised, in: RoundedRectangle(cornerRadius: MousseStyle.cardRadius))
+        .disabled(busy)
     }
 }

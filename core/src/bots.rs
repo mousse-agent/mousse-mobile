@@ -24,6 +24,8 @@ pub struct MobileBotRow {
     pub name: String,
     pub colour: u32,
     pub appearance: String,
+    pub description: Option<String>,
+    pub status: Option<String>,
 }
 
 #[derive(Clone, Debug, uniffi::Record)]
@@ -43,6 +45,7 @@ pub struct MobileBotView {
     pub bots: Vec<MobileBotRow>,
     pub messages: Vec<MobileBotMessage>,
     pub reply: Option<String>,
+    pub activity: Option<String>,
     pub failure: Option<CallFailureKind>,
     pub reason: Option<String>,
 }
@@ -185,7 +188,16 @@ fn row(value: &Value) -> Result<MobileBotRow, RpcError> {
         name: text(&value["name"], 256)?,
         colour,
         appearance: limited(&value["look"].to_string(), 512),
+        description: optional_text(&value["description"], 512),
+        status: optional_text(&value["stateText"], 192),
     })
+}
+
+fn optional_text(value: &Value, max: usize) -> Option<String> {
+    value
+        .as_str()
+        .filter(|text| !text.is_empty())
+        .map(|text| limited(text, max))
 }
 
 fn has_rows(value: &Value) -> bool {
@@ -250,6 +262,8 @@ impl Projection {
                     &json!({"code":"forbidden","reason":"bot_unavailable"}),
                 ));
             }
+            next.view.bots.push(row(&value["bot"])?);
+            next.view.activity = optional_text(&value["bot"]["activity"]["text"], 192);
             next.activation = value["bot"]["chat"]["activationId"]
                 .as_str()
                 .map(str::to_owned);
@@ -364,9 +378,15 @@ impl Projection {
                 if data["bot"]["id"] != bot {
                     return Err(RpcError::protocol());
                 }
+                self.view.bots = vec![row(&data["bot"])?];
+                self.view.activity = optional_text(&data["bot"]["activity"]["text"], 192);
                 self.activation = data["bot"]["chat"]["activationId"]
                     .as_str()
                     .map(|id| limited(id, 128));
+            }
+            (Some("bots.activity"), true) => {
+                self.view.activity = optional_text(&data["chip"]["text"], 192)
+                    .or_else(|| optional_text(&data["status"], 192));
             }
             (Some("bots.reply"), true) => return Ok(self.reply(data)),
             _ => return Ok(false),

@@ -41,6 +41,8 @@ struct ThreadView: View {
                     }
                     ForEach(Array(state.messages.enumerated()), id: \.offset) { index, message in
                         messageRow(message, index: index, rows: state.messages)
+                            .listRowBackground(MousseStyle.canvas)
+                            .listRowSeparator(.hidden)
                             .id(message.id + String(index))
                     }
                     if let watcher { ThreadControls(controls: watcher.controls(), state: state) }
@@ -51,6 +53,7 @@ struct ThreadView: View {
                     ProgressView("Loading conversation…")
                 }
             }
+            .mousseList()
             .onChange(of: state?.loaded) { loaded in
                 if loaded == true {
                     scroll.scrollTo("latest-message", anchor: .bottom)
@@ -165,6 +168,9 @@ struct ThreadView: View {
                 }
             }
         }
+        .padding(MousseStyle.gap)
+        .background(row.role == "user" ? MousseStyle.bubble : Color.clear,
+                    in: RoundedRectangle(cornerRadius: MousseStyle.bubbleRadius))
         .padding(.vertical, 3)
     }
 }

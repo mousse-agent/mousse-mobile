@@ -39,7 +39,9 @@ struct ThreadComposer: View {
                         .disabled(sending || pending || photos.count >= photoLimit)
                 }
                 TextField("Message", text: $text)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain)
+                    .padding(MousseStyle.gap)
+                    .background(MousseStyle.bubble, in: RoundedRectangle(cornerRadius: MousseStyle.cardRadius))
                     .disabled(sending || pending)
                 Button(sending ? "Sending…" : pending ? "Retry" : working ? "Queue message" : "Send") {
                     sending = true
@@ -58,6 +60,7 @@ struct ThreadComposer: View {
                         }
                     }
                 }
+                .buttonStyle(.borderedProminent)
                 .disabled(sending || (!pending && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && photos.isEmpty))
             }
             if working, let controls, let runId, !pending, photos.isEmpty {
@@ -79,8 +82,10 @@ struct ThreadComposer: View {
             }
         }
         .disabled(!enabled)
-        .padding(8)
-        .background(.regularMaterial)
+        .padding(MousseStyle.gap)
+        .background(MousseStyle.raised, in: RoundedRectangle(cornerRadius: MousseStyle.bubbleRadius))
+        .padding(.horizontal, MousseStyle.gap)
+        .background(MousseStyle.canvas)
         .onAppear { pending = composer.hasPending() }
         .confirmationDialog("Discard pending message?", isPresented: $discarding) {
             Button("Discard", role: .destructive) {

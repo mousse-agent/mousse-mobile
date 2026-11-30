@@ -2,6 +2,7 @@ package work.mousse.mobile
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -70,6 +71,7 @@ internal fun BotsScreen(
     }
     val view = state
     val failure = view?.failure
+    val profile = view?.bots?.firstOrNull { it.id == botId }
     val composer = remember(sessions, computer, botId) {
         botId?.let { MobileComposer.forBot(sessions, computer, it) }
     }
@@ -78,32 +80,38 @@ internal fun BotsScreen(
         if (botId != null && view?.loaded == true) transcript.scrollToItem(0)
     }
     Column(Modifier.fillMaxWidth()) {
+        if (profile != null) BotIdentity(computer, profile, reader)
         LazyColumn(Modifier.weight(1f), state = transcript, reverseLayout = botId != null && view?.loaded == true) {
             when {
                 fault -> item { BotText("Couldn’t load bots.") }
                 failure != null -> item { BotText(view.reason ?: failure.label) }
                 view?.loaded != true -> item { BotText(if (botId == null) "Loading bots…" else "Loading chat…") }
                 botId != null -> {
+                    view.activity?.let { status -> item { BotText("•••  $status") } }
                     view.reply?.let { item { BotText(it) } }
                     items(view.messages.asReversed(), key = { it.id }) { message ->
                         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                            Text(if (message.owner) "You" else botName, style = MaterialTheme.typography.labelSmall)
-                            if (message.text.isNotEmpty()) Text(message.text)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (!message.owner && profile != null) BotFace(computer, profile, reader)
+                                Text(if (message.owner) "You" else profile?.name ?: botName,
+                                    Modifier.padding(start = if (message.owner) 0.dp else MousseSpacing.small),
+                                    style = MaterialTheme.typography.labelMedium)
+                            }
+                            if (message.text.isNotEmpty()) Text(message.text,
+                                Modifier.background(
+                                    if (message.owner) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                                    MousseSpacing.bubble,
+                                ).padding(MousseSpacing.small))
                             message.placeholder?.let {
-                                Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(it, Modifier.background(MaterialTheme.colorScheme.surfaceContainer, MousseSpacing.card)
+                                    .padding(MousseSpacing.small), color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
                 }
                 view.bots.isEmpty() -> item { BotText(view.reason ?: "No bots") }
                 else -> items(view.bots, key = { it.id }) { bot ->
-                    Row(
-                        Modifier.fillMaxWidth().clickable { open(bot) }.padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        BotFace(computer, bot, reader)
-                        Text(bot.name, Modifier.padding(start = 12.dp))
-                    }
+                    BotIdentity(computer, bot, reader, Modifier.clickable { open(bot) })
                 }
             }
         }
@@ -114,6 +122,20 @@ internal fun BotsScreen(
         }
     }
 
+}
+
+@Composable
+private fun BotIdentity(owner: String, bot: MobileBotRow, watcher: MobileBots?, modifier: Modifier = Modifier) {
+    Row(modifier.fillMaxWidth().padding(horizontal = MousseSpacing.inset, vertical = MousseSpacing.small),
+        verticalAlignment = Alignment.CenterVertically) {
+        BotFace(owner, bot, watcher)
+        Column(Modifier.padding(start = MousseSpacing.inset)) {
+            Text(bot.name, style = MaterialTheme.typography.titleMedium)
+            bot.description?.let { Text(it, maxLines = 2, style = MaterialTheme.typography.bodySmall) }
+            bot.status?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelMedium) }
+        }
+    }
 }
 
 @Composable
