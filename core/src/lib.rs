@@ -1,7 +1,9 @@
+mod app_session;
 mod identity;
 mod pairing;
 mod session;
 mod status;
+pub use app_session::*;
 pub use session::*;
 pub use status::*;
 

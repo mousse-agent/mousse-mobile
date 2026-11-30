@@ -1,0 +1,137 @@
+import SwiftUI
+
+struct ComputerListsView: View {
+    let sessions: MobileSessions
+    let pairing: MobilePairing
+    @State private var computers: [ComputerStatus] = []
+    @State private var showingPairing = false
+    @State private var invitation: URL?
+
+    var body: some View {
+        NavigationView {
+            List {
+                if computers.isEmpty {
+                    Text("No paired computers")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(computers, id: \.identity) { computer in
+                    NavigationLink(destination: ComputerThreadsView(sessions: sessions, computer: computer)) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(computer.name)
+                            Text(computer.kind.label)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Computers")
+            .toolbar {
+                Button("Pair a computer") {
+                    invitation = nil
+                    showingPairing = true
+                }
+            }
+        }
+        .navigationViewStyle(.stack)
+        .task {
+            var current = sessions.statuses()
+            while !Task.isCancelled {
+                computers = current.computers
+                current = await sessions.nextStatuses(afterRevision: current.revision)
+            }
+        }
+        .onOpenURL { url in
+            guard url.scheme?.lowercased() == "mousse", url.host?.lowercased() == "pair" else { return }
+            invitation = url
+            showingPairing = true
+        }
+        .sheet(isPresented: $showingPairing) {
+            NavigationView {
+                PairingView(engine: pairing, invitationURL: invitation)
+                    .toolbar { Button("Done") { showingPairing = false } }
+            }
+            .navigationViewStyle(.stack)
+        }
+    }
+}
+
+private struct ComputerThreadsView: View {
+    let sessions: MobileSessions
+    let computer: ComputerStatus
+    @State private var state: MobileThreadList?
+    @State private var fault: String?
+    @State private var watcher: MobileLists?
+
+    var body: some View {
+        List {
+            if let fault { Text(fault).foregroundStyle(.secondary) }
+            if let state {
+                if let failure = state.failure {
+                    Text(state.reason ?? failure.label)
+                        .foregroundStyle(.secondary)
+                } else if !state.loaded {
+                    ProgressView("Loading threads…")
+                } else if state.threads.isEmpty {
+                    Text("No threads").foregroundStyle(.secondary)
+                }
+                ForEach(state.threads, id: \.id) { thread in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(thread.title)
+                        Text(thread.project ?? "No project")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        if state.failure == nil, let activity = thread.activity {
+                            Text(activity).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle(computer.name)
+        .task(id: computer.identity) {
+            do {
+                let lists = try MobileLists(sessions: sessions, computer: computer.identity)
+                watcher = lists
+                defer { lists.stop() }
+                var next = lists.current()
+                while !Task.isCancelled {
+                    state = next
+                    next = await lists.next(after: next.revision)
+                }
+            } catch {
+                fault = "Couldn’t load threads."
+            }
+        }
+        .onDisappear {
+            watcher?.stop()
+            watcher = nil
+        }
+    }
+}
+
+private extension ComputerStatusKind {
+    var label: String {
+        switch self {
+        case .online: return "Connected"
+        case .connecting: return "Connecting"
+        case .offline: return "Offline"
+        case .accessDenied: return "Access denied"
+        case .updateNeeded: return "Update needed"
+        }
+    }
+}
+
+private extension CallFailureKind {
+    var label: String {
+        switch self {
+        case .connecting: return "Connecting"
+        case .offline: return "Offline"
+        case .busy: return "Busy"
+        case .didNotAnswer: return "Didn’t answer"
+        case .accessDenied: return "Access denied"
+        case .updateNeeded: return "Update needed"
+        case .mayHaveHappened: return "May have happened"
+        }
+    }
+}

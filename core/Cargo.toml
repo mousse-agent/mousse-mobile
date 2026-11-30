@@ -22,6 +22,9 @@ mousse-net-io = { git = "https://github.com/mousse-agent/mousse-net", tag = "v1.
 uniffi = "=0.32.2"
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
+base64ct = { version = "=1.8.3", features = ["alloc"] }
+getrandom = "=0.4.3"
+sha2 = "=0.11.1"
 tokio = { version = "=1.54.1", features = ["macros", "rt-multi-thread", "sync", "time"] }
 zeroize = "=1.9.2"
 

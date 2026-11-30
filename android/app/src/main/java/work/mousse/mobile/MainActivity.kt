@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,6 +28,7 @@ import uniffi.mousse_mobile_core.MobileSessions
 class MainActivity : ComponentActivity() {
     private val identity by lazy { runCatching { openMobileIdentity(this) } }
     private var pairing: PairingScreenState? = null
+    private var showingPairing by mutableStateOf(false)
     private val scanner = registerForActivityResult(ScanContract()) { result ->
         result.contents?.let { pairing?.preview(it, InvitationArrival.IN_APP_SCAN) }
     }
@@ -52,11 +54,11 @@ class MainActivity : ComponentActivity() {
         val screen = activeIdentity?.let {
             runCatching { PairingScreenState(this, MobilePairing(it), Build.MODEL) }.getOrNull()
         }
-        activeIdentity?.let {
-            runCatching { MobileSessions(it, Build.MODEL) }.getOrNull()?.let { sessions ->
-                lifecycle.addObserver(SessionSignals(this, sessions))
-            }
+        val sessions = activeIdentity?.let {
+            runCatching { MobileSessions(it, Build.MODEL) }.getOrNull()
         }
+        sessions?.let { lifecycle.addObserver(SessionSignals(this, it)) }
+        showingPairing = savedInstanceState?.getBoolean("showingPairing") == true
         pairing = screen
         receiveLink(intent)
         setContent {
@@ -65,11 +67,22 @@ class MainActivity : ComponentActivity() {
                 primary = Color(0xFFC5A7D9),
             )) {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    if (screen == null) Text("Couldn’t open pairing on this device.")
-                    else PairingScreen(screen, ::scan)
+                    when {
+                        screen == null || sessions == null -> Text("Couldn’t open pairing on this device.")
+                        showingPairing -> {
+                            BackHandler { showingPairing = false }
+                            PairingScreen(screen, ::scan, onDone = { showingPairing = false })
+                        }
+                        else -> ComputerListsScreen(sessions, pair = { showingPairing = true })
+                    }
                 }
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("showingPairing", showingPairing)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -86,6 +99,7 @@ class MainActivity : ComponentActivity() {
         val link = intent.data ?: return
         if (intent.action == Intent.ACTION_VIEW && link.scheme == "mousse" && link.host == "pair") {
             intent.data = null
+            showingPairing = true
             pairing?.preview(link.toString(), InvitationArrival.LINK_OR_PASTE)
         }
     }

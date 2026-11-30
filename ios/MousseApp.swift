@@ -22,7 +22,7 @@ struct MousseApp: App {
                     .ignoresSafeArea()
                 switch engines {
                 case .success(let engines):
-                    PairingView(engine: engines.pairing)
+                    ComputerListsView(sessions: engines.sessions, pairing: engines.pairing)
                         .modifier(SessionSignals(sessions: engines.sessions))
                 case .failure:
                     Text("Couldn’t open this device’s key")

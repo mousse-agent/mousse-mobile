@@ -158,7 +158,7 @@ internal class PairingScreenState(
 private enum class Method { SCAN, LINK, IP }
 
 @Composable
-internal fun PairingScreen(state: PairingScreenState, scan: () -> Unit) {
+internal fun PairingScreen(state: PairingScreenState, scan: () -> Unit, onDone: () -> Unit) {
     var method by remember { mutableStateOf(Method.SCAN) }
     val attempt = state.attempt
     val current = state.status
@@ -173,6 +173,9 @@ internal fun PairingScreen(state: PairingScreenState, scan: () -> Unit) {
             .verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (attempt == null && preview == null && step == null) {
+            TextButton(onClick = onDone) { Text("Done") }
+        }
         Text("Use another computer", style = MaterialTheme.typography.headlineMedium)
         when {
             attempt != null -> {
@@ -197,7 +200,7 @@ internal fun PairingScreen(state: PairingScreenState, scan: () -> Unit) {
             step is PairingStep.Paired -> {
                 Text("Paired with ${step.name}")
                 step.sessionError?.let { Text(it.screenMessage()) }
-                Button(onClick = state::back) { Text("Done") }
+                Button(onClick = { state.back(); onDone() }) { Text("Done") }
             }
             step is PairingStep.Failed -> {
                 Text(state.failure(step), color = MaterialTheme.colorScheme.error)
