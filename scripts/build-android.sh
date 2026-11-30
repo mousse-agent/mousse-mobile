@@ -21,6 +21,12 @@ export CARGO_TARGET_DIR="$root/build/cargo"
 toolchain="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/darwin-x86_64/bin"
 out="$root/android/app/build/rust"
 lib=libmousse_mobile_core.so
+rust_profile=release
+cargo_profile=release
+if [[ "$kind" == debug ]]; then
+  rust_profile=debug
+  cargo_profile=dev
+fi
 
 cd "$root/core"
 cargo build --locked --release --features bindgen --bin uniffi-bindgen
@@ -34,9 +40,9 @@ export AR_x86_64_linux_android="$toolchain/llvm-ar"
 rm -rf "$out/kotlin" "$out/jniLibs"
 build_abi() {
   local target=$1 abi=$2
-  cargo build --locked --release --lib --target "$target"
+  cargo build --locked --profile "$cargo_profile" --lib --target "$target"
   mkdir -p "$out/jniLibs/$abi"
-  cp "$CARGO_TARGET_DIR/$target/release/$lib" "$out/jniLibs/$abi/"
+  cp "$CARGO_TARGET_DIR/$target/$rust_profile/$lib" "$out/jniLibs/$abi/"
 }
 build_abi aarch64-linux-android arm64-v8a
 build_abi x86_64-linux-android x86_64
