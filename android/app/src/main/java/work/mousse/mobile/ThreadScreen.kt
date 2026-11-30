@@ -1,45 +1,63 @@
 package work.mousse.mobile
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.background
-
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import uniffi.mousse_mobile_core.ComputerStatus
+import uniffi.mousse_mobile_core.MobileComposer
 import uniffi.mousse_mobile_core.MobileConversation
 import uniffi.mousse_mobile_core.MobileMessage
 import uniffi.mousse_mobile_core.MobileSessions
-import uniffi.mousse_mobile_core.heldHostRows
 import uniffi.mousse_mobile_core.MobileThread
+import uniffi.mousse_mobile_core.MobileThreadMedia
+import uniffi.mousse_mobile_core.MobileTurnEnd
+import uniffi.mousse_mobile_core.MobileWorkspace
+import uniffi.mousse_mobile_core.heldHostRows
 
 @Composable
-internal fun ThreadScreen(sessions: MobileSessions, computer: String, thread: String, computerName: String = "") {
+internal fun ThreadScreen(
+    sessions: MobileSessions,
+    computer: String,
+    thread: String,
+    title: String,
+    owner: ComputerStatus?,
+    back: () -> Unit,
+) {
     val core = LocalCoreObjects.current
     val workspace = remember(sessions, computer, thread) { core.workspace(sessions, computer, thread) }
     var showingFiles by rememberSaveable(computer, thread) { mutableStateOf(false) }
@@ -76,6 +94,8 @@ internal fun ThreadScreen(sessions: MobileSessions, computer: String, thread: St
     var expanded by remember(computer, thread) { mutableStateOf<String?>(null) }
     var fullText by remember(computer, thread) { mutableStateOf<String?>(null) }
     var textMissing by remember(computer, thread) { mutableStateOf(false) }
+    var openSteps by remember(computer, thread) { mutableStateOf(emptySet<String>()) }
+    var viewing by remember { mutableStateOf<Pair<Bitmap, String>?>(null) }
     val current = state
     val confirmed = remember(current?.messages) { current?.messages.orEmpty().flatMap { it.sendKeys } }
     val outgoing = rememberOutgoing(composer, confirmed)
@@ -87,108 +107,313 @@ internal fun ThreadScreen(sessions: MobileSessions, computer: String, thread: St
         }
     }
     val controls = remember(watcher) { watcher?.controls() }
-    Column(Modifier.fillMaxWidth()) {
-        if (computerName.isNotEmpty()) Text(computerName, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.labelMedium)
-        TextButton(onClick = { showingFiles = true }) { Text("Files") }
-        current?.failure?.let { Text(current.reason ?: it.label, Modifier.padding(16.dp)) }
-        if (current?.working == true) Text("Working…", Modifier.padding(16.dp))
-        if (current?.hasEarlier == true || current?.viewingHistory == true) {
-            Row {
-                if (current.hasEarlier) TextButton(onClick = { watcher?.earlier() }) { Text("Load earlier messages") }
-                Spacer(Modifier.weight(1f))
-                if (current.viewingHistory) TextButton(onClick = { watcher?.latest() }) { Text("Back to latest") }
-            }
-        }
-        when {
-            failed -> Text("Couldn’t open this thread.", Modifier.padding(16.dp))
-            current == null || (!current.loaded && current.failure == null) ->
-                Text("Loading conversation…", Modifier.padding(16.dp))
-            current.loaded && current.messages.isEmpty() && outgoing.isEmpty() && !current.hasEarlier ->
-                Text("No messages", Modifier.padding(16.dp))
-        }
-        if (current != null) {
-            val rows = remember(current.messages, outgoing) {
-                val held = heldHostRows(current.messages.map { it.sendKeys }, outgoing).toHashSet()
-                current.messages.filterIndexed { index, _ -> index.toUInt() !in held }.asReversed()
-            }
-            LazyColumn(modifier = Modifier.weight(1f), reverseLayout = true, state = transcript) {
-                items(outgoing.asReversed(), key = { it.id }) { OutgoingMessage(it) }
-                if (controls != null) item { ThreadControls(controls, current) }
-                itemsIndexed(rows) { index, row ->
-                    LaunchedEffect(row.id) {
-                        if (row.sendKeys.isNotEmpty()) sendTrace("host row composed")
+    val c = Mousse.colors
+
+    Screen {
+        DetailBar(
+            title, back,
+            subtitle = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (current?.working == true) {
+                        Spinner(10.dp, c.running)
+                        Spacer(Modifier.width(5.dp))
+                        Text("Working", style = Mousse.type.caption, color = c.running)
+                        if (owner != null) Text(" · ", style = Mousse.type.caption, color = c.textMuted)
                     }
-                    val isExpanded = expanded == row.id
-                    MessageRow(row, if (isExpanded) fullText ?: row.text else row.text) {
-                        if (row.shortened) {
-                            TextButton(onClick = {
-                                expanded = if (isExpanded) null else row.id
-                                fullText = null
-                                textMissing = false
-                            }) { Text(if (isExpanded) "Show less" else "Show more") }
-                            if (isExpanded && fullText == null) {
-                                Text(if (textMissing) "Couldn’t load the full message." else "Loading message…")
+                    if (owner != null) Text(owner.name, style = Mousse.type.caption, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            },
+        ) {
+            IconButton(MousseIcons.folder, "Files", { showingFiles = true })
+        }
+        current?.failure?.let { failure ->
+            Row(
+                Modifier.fillMaxWidth().background(failure.tone.color().fade(0.10f)).padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(failure.icon, failure.tone.color(), size = 16.dp)
+                Spacer(Modifier.width(8.dp))
+                Text(current.reason ?: failure.label, style = Mousse.type.footnote, color = c.text)
+            }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            when {
+                failed -> StateView(MousseIcons.alert, "Couldn’t open this thread.", tone = Tone.Danger)
+                current == null || (!current.loaded && current.failure == null) -> TranscriptSkeleton()
+                current.loaded && current.messages.isEmpty() && outgoing.isEmpty() && !current.hasEarlier && current.requests.isEmpty() ->
+                    StateView(MousseIcons.chat, "No messages", "Send a message to start.")
+            }
+            if (current != null) {
+                val entries = remember(current.messages, outgoing) { transcriptEntries(current.messages, outgoing) }
+                // Replies are parsed off the main thread ahead of drawing, newest first.
+                LaunchedEffect(current.messages) {
+                    MarkdownCache.warm(current.messages.asReversed().asSequence().filter { it.role == "assistant" }.take(80).map { it.text }.toList())
+                }
+                val streamingId = if (current.working) (entries.firstOrNull() as? Entry.Message)?.row?.takeIf { it.role == "assistant" }?.id else null
+                LazyColumn(
+                    Modifier.fillMaxSize(), reverseLayout = true, state = transcript,
+                    contentPadding = PaddingValues(top = 12.dp, bottom = 8.dp),
+                ) {
+                    if (current.working) item(key = "working") { WorkingRow() }
+                    if (controls != null && current.requests.isNotEmpty()) item(key = "requests") {
+                        Box(Modifier.padding(vertical = 6.dp)) { ThreadRequests(controls, current) }
+                    }
+                    items(outgoing.asReversed(), key = { "out-" + it.id }) { OutgoingMessage(it) }
+                    items(entries, key = { it.key }) { entry ->
+                        when (entry) {
+                            is Entry.Steps -> StepGroup(entry, open = openSteps, live = current.working && entry === entries.first()) {
+                                openSteps = if (it in openSteps) openSteps - it else openSteps + it
+                            }
+                            is Entry.Message -> {
+                                val row = entry.row
                                 LaunchedEffect(row.id) {
-                                    fullText = media.fullText(row.id, rows.getOrNull(index + 1)?.id, rows.getOrNull(index - 1)?.id)
-                                    textMissing = fullText == null
+                                    if (row.sendKeys.isNotEmpty()) sendTrace("host row composed")
+                                }
+                                val isExpanded = expanded == row.id
+                                MessageRow(row, if (isExpanded) fullText ?: row.text else row.text, streaming = row.id == streamingId) {
+                                    if (row.shortened) {
+                                        Text(
+                                            if (isExpanded) "Show less" else "Show more",
+                                            style = Mousse.type.subhead, color = c.accentText,
+                                            modifier = Modifier.heightIn(min = 40.dp).clip(MousseShapes.small)
+                                                .clickable(role = Role.Button) {
+                                                    expanded = if (isExpanded) null else row.id
+                                                    fullText = null
+                                                    textMissing = false
+                                                }
+                                                .padding(vertical = 10.dp),
+                                        )
+                                        if (isExpanded && fullText == null) {
+                                            Text(if (textMissing) "Couldn’t load the full message." else "Loading message…",
+                                                style = Mousse.type.footnote, color = c.textSecondary)
+                                            LaunchedEffect(row.id) {
+                                                fullText = media.fullText(row.id, entry.older, entry.newer)
+                                                textMissing = fullText == null
+                                            }
+                                        }
+                                    }
+                                    row.media.forEach { item ->
+                                        ThreadPicture(media, computer, thread, row.id, item) { bitmap, name -> viewing = bitmap to name }
+                                    }
+                                    if ((row.step == null || row.outcome != null) && row.text.isNotEmpty()) CopyButton {
+                                        // A shortened row copies the whole message, never the phone's excerpt.
+                                        if (!row.shortened) row.text else media.fullText(row.id, entry.older, entry.newer)
+                                    }
                                 }
                             }
                         }
-                        row.media.forEach { ThreadPicture(media, computer, thread, row.id, it) }
-                        if ((row.step == null || row.outcome != null) && row.text.isNotEmpty()) CopyButton {
-                            // A shortened row copies the whole message, never the phone's excerpt.
-                            if (!row.shortened) row.text
-                            else media.fullText(row.id, rows.getOrNull(index + 1)?.id, rows.getOrNull(index - 1)?.id)
+                    }
+                    if (current.hasEarlier) item(key = "earlier") {
+                        LaunchedEffect(current.viewingHistory) {
+                            if (!current.viewingHistory && current.messages.isNotEmpty()) watcher?.earlier()
+                        }
+                        Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                            Pill("Load earlier messages", MousseIcons.chevronDown) { watcher?.earlier() }
                         }
                     }
                 }
-                if (current.hasEarlier) item {
-                    LaunchedEffect(current.viewingHistory) {
-                        if (!current.viewingHistory && current.messages.isNotEmpty()) watcher?.earlier()
+                if (current.viewingHistory) {
+                    Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp)) {
+                        Pill("Back to latest", MousseIcons.arrowDown, raised = true) { watcher?.latest() }
                     }
                 }
             }
-            if (current.loaded) ThreadComposer(composer, current.working, controls, current.runId, settings = current, computer = computer)
+        }
+        if (current?.loaded == true) {
+            ThreadComposer(composer, current.working, controls, current.runId, settings = current, computer = computer)
+        } else {
+            Spacer(Modifier.padding(listPadding()))
+        }
+    }
+    viewing?.let { (bitmap, name) -> PictureViewer(bitmap, name) { viewing = null } }
+}
+
+/** What the transcript shows, newest first: single messages, and runs of steps folded together. */
+internal sealed interface Entry {
+    val key: String
+
+    data class Message(val row: MobileMessage, val older: String?, val newer: String?) : Entry {
+        override val key get() = row.id
+    }
+
+    data class Steps(val rows: List<MobileMessage>) : Entry {
+        override val key get() = "steps-" + rows.first().id
+    }
+}
+
+private fun transcriptEntries(messages: List<MobileMessage>, outgoing: List<uniffi.mousse_mobile_core.MobileOutgoing>): List<Entry> {
+    val held = heldHostRows(messages.map { it.sendKeys }, outgoing).toHashSet()
+    val rows = messages.filterIndexed { index, _ -> index.toUInt() !in held }
+    val entries = mutableListOf<Entry>()
+    var steps = mutableListOf<MobileMessage>()
+    fun flush() {
+        if (steps.isNotEmpty()) entries += Entry.Steps(steps)
+        steps = mutableListOf()
+    }
+    rows.forEachIndexed { index, row ->
+        if (row.hidden) return@forEachIndexed
+        // A turn's outcome (stopped, interrupted, failed) is a message of its own, never folded into the steps.
+        if (row.step != null && row.outcome == null) {
+            steps += row
+        } else {
+            flush()
+            entries += Entry.Message(row, rows.getOrNull(index - 1)?.id, rows.getOrNull(index + 1)?.id)
+        }
+    }
+    flush()
+    return entries.asReversed()
+}
+
+@Composable
+private fun MessageRow(row: MobileMessage, text: String, streaming: Boolean = false, details: @Composable () -> Unit) {
+    val c = Mousse.colors
+    when (row.role) {
+        "user" -> Column(Modifier.fillMaxWidth().padding(horizontal = MousseTokens.space4, vertical = 6.dp), horizontalAlignment = Alignment.End) {
+            if (text.isNotEmpty()) {
+                SelectionContainer(Modifier.widthIn(max = 520.dp).fillMaxWidth(0.86f).wrapEnd()) {
+                    Text(text, style = Mousse.type.body, color = c.text,
+                        modifier = Modifier.clip(MousseShapes.bubble).background(c.bubble).padding(horizontal = 14.dp, vertical = 10.dp))
+                }
+            }
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(top = if (text.isNotEmpty()) 6.dp else 0.dp)) { details() }
+        }
+        "assistant" -> Column(Modifier.fillMaxWidth().padding(horizontal = MousseTokens.space4, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (text.isNotEmpty()) SelectionContainer { Markdown(text, streaming = streaming) }
+            details()
+        }
+        else -> if (row.outcome != null) OutcomeRow(row, text, details) else Column(Modifier.fillMaxWidth().padding(horizontal = MousseTokens.space4, vertical = 6.dp)) {
+            Row(Modifier.fillMaxWidth().clip(MousseShapes.control).background(c.warning.fade(0.10f)).padding(12.dp)) {
+                Icon(MousseIcons.info, c.warning, size = 16.dp, modifier = Modifier.padding(top = 2.dp))
+                Spacer(Modifier.width(10.dp))
+                SelectionContainer { Text(text, style = Mousse.type.callout, color = c.text) }
+            }
+            Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { details() }
         }
     }
 }
 
-private val inline = Regex("\\*\\*([^*]+)\\*\\*|`([^`]+)`")
+/**
+ * How a turn ended early, in desktop's words: its title (Stopped, Interrupted, Provider error…) and what it says. A
+ * failure is tinted as an error; a stop or an interruption stays quiet.
+ */
+@Composable
+private fun OutcomeRow(row: MobileMessage, text: String, details: @Composable () -> Unit) {
+    val c = Mousse.colors
+    val failed = row.outcome == MobileTurnEnd.FAILED
+    val ink = if (failed) c.danger else c.textSecondary
+    Column(Modifier.fillMaxWidth().padding(horizontal = MousseTokens.space4, vertical = 6.dp)) {
+        Row(
+            Modifier.fillMaxWidth().clip(MousseShapes.control).background(if (failed) c.danger.fade(0.10f) else c.pressed)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        ) {
+            Icon(if (failed) MousseIcons.alert else MousseIcons.stop, ink, size = 16.dp, modifier = Modifier.padding(top = 2.dp))
+            Spacer(Modifier.width(10.dp))
+            Column {
+                Text(row.step.orEmpty(), style = Mousse.type.subhead, color = if (failed) c.danger else c.text)
+                if (text.isNotEmpty()) SelectionContainer { Text(text, style = Mousse.type.callout, color = c.textSecondary) }
+            }
+        }
+        Column(Modifier.padding(top = 2.dp)) { details() }
+    }
+}
+
+/** Desktop's step rows: one muted line each, folded into a count when there are many. */
+@Composable
+private fun StepGroup(entry: Entry.Steps, open: Set<String>, live: Boolean, toggle: (String) -> Unit) {
+    val c = Mousse.colors
+    val folded = entry.rows.size > 3 && entry.key !in open
+    Column(Modifier.fillMaxWidth().padding(horizontal = MousseTokens.space4, vertical = 4.dp)) {
+        if (entry.rows.size > 3) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 40.dp).clip(MousseShapes.small)
+                    .clickable(role = Role.Button, onClickLabel = if (folded) "Show steps" else "Hide steps") { toggle(entry.key) },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("${entry.rows.size} steps", style = Mousse.type.callout, color = c.textMuted)
+                Spacer(Modifier.width(4.dp))
+                Icon(MousseIcons.chevronRight, c.textMuted, size = 14.dp, modifier = Modifier.rotate(if (folded) 0f else 90f))
+                Spacer(Modifier.width(10.dp))
+                Box(Modifier.weight(1f).height(1.dp).background(c.line))
+            }
+        }
+        val shown = if (folded) (if (live) listOf(entry.rows.last()) else emptyList()) else entry.rows
+        for (row in shown) StepRow(row, row.id in open, active = live && row === entry.rows.last()) { toggle(row.id) }
+    }
+}
 
 @Composable
-private fun MessageRow(row: MobileMessage, text: String, details: @Composable () -> Unit) {
-    val palette = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().padding(horizontal = MousseSpacing.inset, vertical = 4.dp)
-        .background(if (row.role == "user") palette.primaryContainer else palette.surface, MousseSpacing.bubble)
-        .padding(horizontal = MousseSpacing.inset, vertical = MousseSpacing.small)) {
-        val label = row.step ?: when (row.role) {
-            "user" -> "You"
-            "assistant" -> "Mousse"
-            else -> "System"
+private fun StepRow(row: MobileMessage, open: Boolean, active: Boolean, toggle: () -> Unit) {
+    val c = Mousse.colors
+    val step = row.step.orEmpty()
+    val icon = when (step) {
+        "Thinking" -> MousseIcons.sparkle
+        "Warning" -> MousseIcons.alert
+        "Progress", "Loaded skill" -> MousseIcons.info
+        else -> MousseIcons.terminal
+    }
+    val hasText = row.text.isNotBlank()
+    Column {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 36.dp).clip(MousseShapes.small)
+                .then(if (hasText) Modifier.clickable(role = Role.Button, onClickLabel = if (open) "Hide details" else "Show details", onClick = toggle) else Modifier),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(icon, if (step == "Warning") c.warning else c.textMuted.fade(if (active) 1f else 0.8f), size = 16.dp)
+            Spacer(Modifier.width(10.dp))
+            Text(step, style = Mousse.type.callout, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            if (hasText) {
+                Spacer(Modifier.width(4.dp))
+                Icon(MousseIcons.chevronRight, c.textMuted.fade(0.7f), size = 13.dp, modifier = Modifier.rotate(if (open) 90f else 0f))
+            }
         }
-        Text(label, style = MaterialTheme.typography.labelMedium)
-        SelectionContainer {
-            Column {
-                text.split("```").forEachIndexed { index, block ->
-                    if (block.isNotEmpty() && index % 2 == 1) {
-                        Text(block.substringAfter('\n'), Modifier.horizontalScroll(rememberScrollState()), fontFamily = FontFamily.Monospace)
-                        CopyButton("Copy code") { block.substringAfter('\n').removeSuffix("\n") }
-                    } else if (block.isNotEmpty()) {
-                        Text(buildAnnotatedString {
-                            var end = 0
-                            for (match in inline.findAll(block)) {
-                                append(block.substring(end, match.range.first))
-                                val bold = match.groups[1]?.value
-                                val style = if (bold != null) SpanStyle(fontWeight = FontWeight.Bold) else SpanStyle(fontFamily = FontFamily.Monospace)
-                                withStyle(style) { append(bold ?: match.groupValues[2]) }
-                                end = match.range.last + 1
-                            }
-                            append(block.substring(end))
-                        })
-                    }
+        if (open && hasText) {
+            SelectionContainer {
+                if (step == "Thinking") {
+                    Text(row.text, style = Mousse.type.callout, color = c.textMuted, modifier = Modifier.padding(start = 26.dp, bottom = 8.dp))
+                } else {
+                    Text(row.text, style = Mousse.type.codeSmall, color = c.text,
+                        modifier = Modifier.padding(start = 26.dp, bottom = 8.dp).fillMaxWidth().clip(MousseShapes.code).background(c.sunken).padding(10.dp))
                 }
             }
         }
-        details()
+    }
+}
+
+@Composable
+private fun WorkingRow() {
+    Row(Modifier.fillMaxWidth().padding(horizontal = MousseTokens.space4, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        WorkingDots()
+        Spacer(Modifier.width(10.dp))
+        ShimmerText("Working…", Mousse.type.callout, Mousse.colors.textSecondary)
+    }
+}
+
+@Composable
+internal fun Pill(text: String, icon: MousseIcon, raised: Boolean = false, onClick: () -> Unit) {
+    val c = Mousse.colors
+    Row(
+        Modifier.heightIn(min = 40.dp)
+            .then(if (raised) Modifier.lit(MousseShapes.pill, c.elevated, LitKind.Pill) else Modifier.background(c.pressed, MousseShapes.pill))
+            .clip(MousseShapes.pill)
+            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, c.textSecondary, size = 15.dp)
+        Spacer(Modifier.width(6.dp))
+        Text(text, style = Mousse.type.subhead, color = c.text)
+    }
+}
+
+@Composable
+private fun TranscriptSkeleton() {
+    val shade = Mousse.colors.skeleton
+    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.Bottom)) {
+        Box(Modifier.align(Alignment.End).size(width = 210.dp, height = 44.dp).clip(MousseShapes.bubble).background(shade))
+        repeat(3) { index ->
+            Box(Modifier.fillMaxWidth(if (index == 2) 0.55f else 0.92f).height(14.dp).clip(MousseShapes.pill).background(shade))
+        }
+        Box(Modifier.align(Alignment.End).size(width = 150.dp, height = 44.dp).clip(MousseShapes.bubble).background(shade))
     }
 }

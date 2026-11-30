@@ -89,7 +89,8 @@ final class DemoWorld: @unchecked Sendable {
         return MobileThreadList(
             revision: 1, loaded: list.flag("loaded", true), modelRevision: "m1",
             threads: list.objects("threads").map {
-                MobileThreadRow(id: $0.text("id") ?? "", title: $0.text("title") ?? "", project: $0.text("project"), activity: $0.text("activity"))
+                MobileThreadRow(id: $0.text("id") ?? "", title: $0.text("title") ?? "", project: $0.text("project"), activity: $0.text("activity"),
+                                updatedAt: $0.text("updatedAt"))
             },
             failure: list.text("failure").map(Self.failureKind), reason: list.text("reason"))
     }
@@ -98,7 +99,7 @@ final class DemoWorld: @unchecked Sendable {
         for computer in (data.object("threadLists") ?? [:]).keys {
             if let row = threadList(computer).threads.first(where: { $0.id == id }) { return row }
         }
-        return MobileThreadRow(id: id, title: "Thread", project: nil, activity: nil)
+        return MobileThreadRow(id: id, title: "Thread", project: nil, activity: nil, updatedAt: nil)
     }
 
     func conversation(_ thread: String) -> DemoState<MobileConversation> {
@@ -124,7 +125,8 @@ final class DemoWorld: @unchecked Sendable {
             MobileBotRow(id: $0.text("id") ?? "", name: $0.text("name") ?? "",
                          colour: UInt32(($0.text("colour") ?? "#FF5245").dropFirst(), radix: 16) ?? 0xFF5245,
                          appearance: $0.text("appearance") ?? "", faceLayers: $0.strings("faceLayers"),
-                         description: $0.text("description"), status: $0.text("status"))
+                         description: $0.text("description"), status: $0.text("status"), state: $0.text("state"),
+                         lastOutcome: $0.text("lastOutcome"), faceDrawn: $0.flag("faceDrawn"))
         }
         let chat = bot.flatMap { data.object("botChats")?.object($0) } ?? [:]
         return MobileBotView(
@@ -471,7 +473,7 @@ private final class DemoStart: MobileThreadStart, @unchecked Sendable {
     override func projects() async -> MobileProjectChoices { world.projects() }
     override func create(project: String?) async -> MobileThreadStartResult {
         try? await Task.sleep(nanoseconds: 300_000_000)
-        return MobileThreadStartResult(thread: MobileThreadRow(id: "t-empty", title: "New thread", project: project, activity: nil), failure: nil)
+        return MobileThreadStartResult(thread: MobileThreadRow(id: "t-empty", title: "New thread", project: project, activity: nil, updatedAt: nil), failure: nil)
     }
 }
 

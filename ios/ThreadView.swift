@@ -3,16 +3,26 @@ import SwiftUI
 struct ThreadView: View {
     let sessions: MobileSessions
     let computer: String
-    let thread: MobileThreadRow
     var computerName = ""
+    let thread: MobileThreadRow
     @Environment(\.coreObjects) private var core
     @State private var state: MobileConversation?
     @State private var watcher: MobileThread?
     @State private var failed = false
     @State private var positioned = false
+    /// Pictures load after the transcript is placed and grow it; until this time each one keeps the end in view.
+    @State private var settleUntil = Date.distantPast
+    @State private var picturesShown = 0
+    @State private var repliesParsed = 0
     @State private var composer: MobileComposer?
     @State private var composing = false
     @State private var outbox: MobileOutbox?
+    @State private var media: MobileThreadMedia?
+    @State private var expanded: String?
+    @State private var fullText: String?
+    @State private var fullTextMissing = false
+    @State private var openSteps: Set<String> = []
+    @State private var showingFiles = false
 
     private var confirmed: [String] { state?.messages.flatMap(\.sendKeys) ?? [] }
     private var outgoing: [MobileOutgoing] {
@@ -25,12 +35,6 @@ struct ThreadView: View {
     private func confirmOutgoing() {
         composer?.confirmOutgoing(confirmed: confirmed)
     }
-    @State private var media: MobileThreadMedia?
-    @State private var expanded: String?
-    @State private var fullText: String?
-    @State private var fullTextMissing = false
-
-    @State private var showingFiles = false
 
     private var workspace: MobileWorkspace {
         core.workspace(sessions, computer: computer, thread: thread.id)
@@ -39,43 +43,70 @@ struct ThreadView: View {
     var body: some View {
         ScrollViewReader { scroll in
             List {
-                if !computerName.isEmpty { Text(computerName).font(.caption).foregroundStyle(.secondary) }
                 if let state {
                     if let failure = state.failure {
-                        Text(state.reason ?? failure.label).foregroundStyle(.secondary)
+                        HStack(spacing: 8) {
+                            IconView(icon: failure.icon, size: 16, color: failure.tone.color)
+                            Text(state.reason ?? failure.label).font(MousseType.footnote).foregroundStyle(MousseColor.text)
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(failure.tone.color.opacity(0.10), in: RoundedRectangle(cornerRadius: MousseTokens.radiusControl, style: .continuous))
+                        .plainRow(top: 8)
                     }
-                    if state.working { ProgressView("Working…") }
-                    if !state.loaded && state.failure == nil { ProgressView("Loading conversation…") }
-                    if state.loaded && state.messages.isEmpty && outgoing.isEmpty && !state.hasEarlier {
-                        Text("No messages").foregroundStyle(.secondary)
+                    if !state.loaded && state.failure == nil { TranscriptSkeleton().plainRow() }
+                    if state.loaded && state.messages.isEmpty && outgoing.isEmpty && !state.hasEarlier && state.requests.isEmpty {
+                        StateView(icon: MousseIcons.chat, title: "No messages", message: "Send a message to start.").plainRow()
                     }
                     if state.hasEarlier {
-                        Color.clear.frame(height: 1)
-                            .onAppear {
-                                if positioned && !state.viewingHistory && state.messages.count > 10 { watcher?.earlier() }
-                            }
-                            .accessibilityHidden(true)
+                        HStack {
+                            Spacer()
+                            Pill(text: "Load earlier messages", icon: MousseIcons.chevronDown) { watcher?.earlier() }
+                            Spacer()
+                        }
+                        .plainRow(top: 8, bottom: 8)
+                        .onAppear {
+                            if positioned && !state.viewingHistory && state.messages.count > 10 { watcher?.earlier() }
+                        }
                     }
-                    let held = Set(heldHostRows(rows: state.messages.map(\.sendKeys), outgoing: outgoing).map(Int.init))
-                    ForEach(Array(state.messages.enumerated()).filter { !held.contains($0.offset) }, id: \.offset) { index, message in
-                        messageRow(message, index: index, rows: state.messages)
-                            .listRowBackground(MousseTokens.canvas)
-                            .listRowSeparator(.hidden)
-                            .id(message.id + String(index))
-                            .onAppear {
-                                if !message.sendKeys.isEmpty { sendTrace("host row appeared") }
+                    let list = entries(state)
+                    let streaming = streamingId(state, list)
+                    ForEach(list) { entry in
+                        Group {
+                            switch entry.kind {
+                            case let .steps(rows):
+                                StepGroup(key: entry.id, rows: rows, open: $openSteps,
+                                          live: state.working && entry.id == list.last?.id)
+                            case let .message(row, index):
+                                messageRow(row, index: index, rows: state.messages, streaming: row.id == streaming)
+                                    .onAppear { if !row.sendKeys.isEmpty { sendTrace("host row appeared") } }
                             }
+                        }
+                        .plainRow()
+                        .id(entry.id)
                     }
-                    ForEach(outgoing, id: \.id) { OutgoingMessage(row: $0) }
-                    if let watcher { ThreadControls(controls: watcher.controls(), state: state) }
-                    Color.clear.frame(height: 1).id("latest-message")
+                    ForEach(outgoing, id: \.id) { OutgoingMessage(row: $0).plainRow(top: 6, bottom: 6) }
+                    if let watcher, !state.requests.isEmpty {
+                        ThreadRequests(controls: watcher.controls(), state: state).plainRow(top: 8, bottom: 8)
+                    }
+                    if state.working { WorkingRow().plainRow() }
+                    Color.clear.frame(height: 1).id("latest-message").plainRow(top: 0, bottom: 0)
                 } else if failed {
-                    Text("Couldn’t open this thread.")
+                    StateView(icon: MousseIcons.alert, title: "Couldn’t open this thread.", tone: .danger).plainRow()
                 } else {
-                    ProgressView("Loading conversation…")
+                    TranscriptSkeleton().plainRow()
                 }
             }
+            .listStyle(.plain)
+            .environment(\.defaultMinListRowHeight, 1)
+            .environment(\.markdownParsed, { repliesParsed += 1 })
             .mousseList()
+            .overlay(alignment: .bottom) {
+                if state?.viewingHistory == true {
+                    Pill(text: "Back to latest", icon: MousseIcons.arrowDown, raised: true) { watcher?.latest() }
+                        .padding(.bottom, 12)
+                }
+            }
             .mousseKeyboardAnchor(enabled: composing && state?.viewingHistory != true) {
                 scroll.scrollTo("latest-message", anchor: .bottom)
             }
@@ -83,13 +114,32 @@ struct ThreadView: View {
                 if id != nil {
                     if state?.viewingHistory == true { watcher?.latest() }
                     scroll.scrollTo("latest-message", anchor: .bottom)
+                    settleUntil = Date().addingTimeInterval(4)
                 }
+            }
+            .onChange(of: state?.messages.last?.id) { _ in
+                // The computer's copy of a send replaces the pending row; keep the end in view while it settles.
+                if Date() < settleUntil && state?.viewingHistory != true { scroll.scrollTo("latest-message", anchor: .bottom) }
             }
             .onChange(of: state?.loaded) { loaded in
                 if loaded == true {
                     scroll.scrollTo("latest-message", anchor: .bottom)
                     positioned = true
+                    settleUntil = Date().addingTimeInterval(3)
                 }
+            }
+            .onChange(of: state?.requests.count ?? 0) { count in
+                // A new question or approval comes into view, as Android's bottom-anchored transcript does.
+                if count > 0 && positioned && state?.viewingHistory != true {
+                    withAnimation { scroll.scrollTo("latest-message", anchor: .bottom) }
+                }
+            }
+            .onChange(of: picturesShown) { _ in
+                if Date() < settleUntil && state?.viewingHistory != true { scroll.scrollTo("latest-message", anchor: .bottom) }
+            }
+            .onChange(of: repliesParsed) { _ in
+                // A long reply parsed off the main thread grows its row; keep the end in view while the transcript settles.
+                if Date() < settleUntil && state?.viewingHistory != true { scroll.scrollTo("latest-message", anchor: .bottom) }
             }
             .onChange(of: state?.viewingHistory) { history in
                 if history == false { scroll.scrollTo("latest-message", anchor: .bottom) }
@@ -97,18 +147,24 @@ struct ThreadView: View {
         }
         .onChange(of: confirmed) { _ in confirmOutgoing() }
         .onChange(of: outbox?.revision) { _ in confirmOutgoing() }
+        .task(id: state?.revision) {
+            // Replies are parsed off the main thread ahead of drawing, newest first.
+            guard let messages = state?.messages else { return }
+            await MarkdownCache.warm(messages.reversed().lazy.filter { $0.role == "assistant" }.prefix(80).map(\.text))
+        }
         .task(id: composer.map(ObjectIdentifier.init)) {
             if let composer {
                 await watchOutbox(composer) { outbox = $0 }
             }
         }
         .safeAreaInset(edge: .bottom) {
-            if let composer, state?.loaded == true {
+            if let composer, let state, state.loaded {
+                let controls = watcher?.controls()
                 ThreadComposer(
                     composer: composer,
-                    working: state?.working == true,
-                    controls: watcher?.controls(),
-                    runId: state?.runId,
+                    working: state.working,
+                    controls: controls,
+                    runId: state.runId,
                     onFocusChange: { composing = $0 },
                     settings: state,
                     computer: computer
@@ -121,22 +177,27 @@ struct ThreadView: View {
             } label: { EmptyView() }
         }
         .navigationTitle(thread.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .mousseDetailBar()
         .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                Menu {
-                    Button("Files") { showingFiles = true }
-                } label: {
-                    Label("Workspace", systemImage: "ellipsis.circle")
+            ToolbarItem(placement: .principal) {
+                VStack(spacing: 1) {
+                    Text(thread.title).font(MousseType.headline).foregroundStyle(MousseColor.text).lineLimit(1)
+                    HStack(spacing: 4) {
+                        if state?.working == true {
+                            Spinner(size: 10, color: MousseColor.running)
+                            Text("Working").foregroundStyle(MousseColor.running)
+                            if !computerName.isEmpty { Text("·").foregroundStyle(MousseColor.textMuted) }
+                        }
+                        if !computerName.isEmpty { Text(computerName).foregroundStyle(MousseColor.textSecondary).lineLimit(1) }
+                    }
+                    .font(MousseType.caption)
                 }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
             }
-            ToolbarItemGroup(placement: .bottomBar) {
-                if state?.hasEarlier == true {
-                    Button("Load earlier messages") { watcher?.earlier() }
-                }
-                if state?.viewingHistory == true {
-                    Spacer()
-                    Button("Back to latest") { watcher?.latest() }
-                }
+            ToolbarItem(placement: .navigationBarTrailing) {
+                IconButton(icon: MousseIcons.folder, label: "Files") { showingFiles = true }
             }
         }
         .task(id: thread.id) {
@@ -161,67 +222,292 @@ struct ThreadView: View {
         }
     }
 
-    private func messageRow(_ row: MobileMessage, index: Int, rows: [MobileMessage]) -> some View {
+    private func entries(_ state: MobileConversation) -> [TranscriptEntry] {
+        transcriptEntries(state.messages, held: Set(heldHostRows(rows: state.messages.map(\.sendKeys), outgoing: outgoing).map(Int.init)))
+    }
+
+    /// The reply still coming in: the newest entry while the thread works, when it is a reply.
+    private func streamingId(_ state: MobileConversation, _ list: [TranscriptEntry]) -> String? {
+        guard state.working, case let .message(row, _)? = list.last?.kind, row.role == "assistant" else { return nil }
+        return row.id
+    }
+
+    @ViewBuilder private func messageRow(_ row: MobileMessage, index: Int, rows: [MobileMessage], streaming: Bool) -> some View {
+        let text = expanded == row.id ? fullText ?? row.text : row.text
+        switch row.role {
+        case "user":
+            VStack(alignment: .trailing, spacing: 6) {
+                if !text.isEmpty {
+                    Text(text).font(MousseType.body).foregroundStyle(MousseColor.text).textSelection(.enabled)
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .background(MousseColor.bubble, in: RoundedRectangle(cornerRadius: MousseTokens.radiusBubble, style: .continuous))
+                }
+                details(row, index: index, rows: rows)
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.leading, 48).padding(.vertical, 4)
+        case "assistant":
+            VStack(alignment: .leading, spacing: 8) {
+                if !text.isEmpty { MarkdownView(text: text, streaming: streaming).textSelection(.enabled) }
+                details(row, index: index, rows: rows)
+            }
+            .padding(.vertical, 6)
+        default:
+            if row.outcome != nil {
+                OutcomeRow(row: row, text: text) { details(row, index: index, rows: rows) }
+            } else {
+                notice(row, text: text, index: index, rows: rows)
+            }
+        }
+    }
+
+    @ViewBuilder private func notice(_ row: MobileMessage, text: String, index: Int, rows: [MobileMessage]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(row.step ?? (row.role == "user" ? "You" : row.role == "assistant" ? "Mousse" : "System"))
-                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            ForEach(Array((expanded == row.id ? fullText ?? row.text : row.text).components(separatedBy: "```").enumerated()), id: \.offset) { index, block in
-                if !block.isEmpty {
-                    if index.isMultiple(of: 2) {
-                        let rendered = try? AttributedString(markdown: block, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
-                        Text(rendered ?? AttributedString(block)).textSelection(.enabled)
-                    } else {
-                        let code = block.firstIndex(of: "\n").map { String(block[block.index(after: $0)...]) } ?? block
-                        ScrollView(.horizontal) {
-                            Text(code).font(.system(.body, design: .monospaced)).textSelection(.enabled)
-                        }
-                        CopyButton("Copy code", text: code.hasSuffix("\n") ? String(code.dropLast()) : code)
+            HStack(alignment: .top, spacing: 10) {
+                IconView(icon: MousseIcons.info, size: 16, color: MousseColor.warning).padding(.top, 2)
+                Text(text).font(MousseType.callout).foregroundStyle(MousseColor.text).textSelection(.enabled)
+                Spacer(minLength: 0)
+            }
+            .padding(12)
+            .background(MousseColor.warning.opacity(0.10), in: RoundedRectangle(cornerRadius: MousseTokens.radiusControl, style: .continuous))
+            details(row, index: index, rows: rows)
+        }
+        .padding(.vertical, 4)
+    }
+
+    @ViewBuilder private func details(_ row: MobileMessage, index: Int, rows: [MobileMessage]) -> some View {
+        if row.shortened, let media {
+            Button(expanded == row.id ? "Show less" : "Show more") {
+                if expanded == row.id {
+                    expanded = nil
+                    fullText = nil
+                } else {
+                    expanded = row.id
+                    fullText = nil
+                    fullTextMissing = false
+                }
+            }
+            .font(MousseType.subhead).foregroundStyle(MousseColor.accentText)
+            .buttonStyle(.plain)
+            .frame(minHeight: 40)
+            if expanded == row.id && fullText == nil {
+                Text(fullTextMissing ? "Couldn’t load the full message." : "Loading message…")
+                    .font(MousseType.footnote).foregroundStyle(MousseColor.textSecondary)
+            }
+            Color.clear.frame(height: 0).task(id: expanded == row.id) {
+                guard expanded == row.id, fullText == nil else { return }
+                let text = await media.fullText(message: row.id,
+                    previous: index > 0 ? rows[index - 1].id : nil,
+                    next: index + 1 < rows.count ? rows[index + 1].id : nil)
+                guard !Task.isCancelled, expanded == row.id else { return }
+                fullText = text
+                fullTextMissing = text == nil
+            }
+        }
+        if let media {
+            ForEach(Array(row.media.enumerated()), id: \.offset) { _, item in
+                ThreadPicture(media: media, owner: computer, thread: thread.id, message: row.id, item: item) { picturesShown += 1 }
+            }
+        }
+        if (row.step == nil || row.outcome != nil) && !row.text.isEmpty {
+            CopyButton {
+                // A shortened row copies the whole message, never the phone's excerpt.
+                guard row.shortened else { return row.text }
+                return await media?.fullText(message: row.id,
+                    previous: index > 0 ? rows[index - 1].id : nil,
+                    next: index + 1 < rows.count ? rows[index + 1].id : nil)
+            }
+            .padding(.leading, row.role == "assistant" ? -12 : 0)
+            .padding(.trailing, row.role == "user" ? -12 : 0)
+        }
+    }
+}
+
+/// How a turn ended early, in desktop's words: its title (Stopped, Interrupted, Provider error…) and what it says. A
+/// failure is tinted as an error; a stop or an interruption stays quiet.
+private struct OutcomeRow<Details: View>: View {
+    let row: MobileMessage
+    let text: String
+    @ViewBuilder let details: () -> Details
+
+    var body: some View {
+        let failed = row.outcome == .failed
+        let ink = failed ? MousseColor.danger : MousseColor.textSecondary
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .top, spacing: 10) {
+                IconView(icon: failed ? MousseIcons.alert : MousseIcons.stop, size: 16, color: ink).padding(.top, 2)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(row.step ?? "").font(MousseType.subhead).foregroundStyle(failed ? MousseColor.danger : MousseColor.text)
+                    if !text.isEmpty {
+                        Text(text).font(MousseType.callout).foregroundStyle(MousseColor.textSecondary).textSelection(.enabled)
                     }
                 }
+                Spacer(minLength: 0)
             }
-            if row.shortened, let media {
-                Button(expanded == row.id ? "Show less" : "Show more") {
-                    if expanded == row.id {
-                        expanded = nil
-                        fullText = nil
-                    } else {
-                        expanded = row.id
-                        fullText = nil
-                        fullTextMissing = false
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            .background(failed ? MousseColor.danger.opacity(0.10) : MousseColor.pressed,
+                        in: RoundedRectangle(cornerRadius: MousseTokens.radiusControl, style: .continuous))
+            details()
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+/// What the transcript shows: single messages, and runs of steps folded together.
+struct TranscriptEntry: Identifiable {
+    enum Kind {
+        case message(MobileMessage, Int)
+        case steps([MobileMessage])
+    }
+    let id: String
+    let kind: Kind
+}
+
+func transcriptEntries(_ messages: [MobileMessage], held: Set<Int>) -> [TranscriptEntry] {
+    var entries: [TranscriptEntry] = []
+    var steps: [MobileMessage] = []
+    func flush() {
+        if let first = steps.first { entries.append(TranscriptEntry(id: "steps-" + first.id, kind: .steps(steps))) }
+        steps = []
+    }
+    for (index, row) in messages.enumerated() where !held.contains(index) && !row.hidden {
+        // A turn's outcome (stopped, interrupted, failed) is a message of its own, never folded into the steps.
+        if row.step != nil && row.outcome == nil {
+            steps.append(row)
+        } else {
+            flush()
+            entries.append(TranscriptEntry(id: row.id, kind: .message(row, index)))
+        }
+    }
+    flush()
+    return entries
+}
+
+/// Desktop's step rows: one muted line each, folded into a count when there are many.
+private struct StepGroup: View {
+    let key: String
+    let rows: [MobileMessage]
+    @Binding var open: Set<String>
+    let live: Bool
+
+    var body: some View {
+        let folded = rows.count > 3 && !open.contains(key)
+        VStack(alignment: .leading, spacing: 0) {
+            if rows.count > 3 {
+                Button { toggle(key) } label: {
+                    HStack(spacing: 4) {
+                        Text("\(rows.count) steps").font(MousseType.callout).foregroundStyle(MousseColor.textMuted)
+                        IconView(icon: MousseIcons.chevronRight, size: 14, color: MousseColor.textMuted)
+                            .rotationEffect(.degrees(folded ? 0 : 90))
+                        Rectangle().fill(MousseColor.line).frame(height: 1).padding(.leading, 6)
                     }
+                    .frame(minHeight: 40)
+                    .contentShape(Rectangle())
                 }
-                if expanded == row.id && fullText == nil {
-                    if fullTextMissing { Text("Couldn’t load the full message.").font(.caption) }
-                    else { ProgressView() }
-                }
-                Color.clear.frame(height: 0).task(id: expanded == row.id) {
-                    guard expanded == row.id, fullText == nil else { return }
-                    let text = await media.fullText(message: row.id,
-                        previous: index > 0 ? rows[index - 1].id : nil,
-                        next: index + 1 < rows.count ? rows[index + 1].id : nil)
-                    guard !Task.isCancelled, expanded == row.id else { return }
-                    fullText = text
-                    fullTextMissing = text == nil
-                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(folded ? "Show \(rows.count) steps" : "Hide steps")
             }
-            if let media {
-                ForEach(Array(row.media.enumerated()), id: \.offset) { _, item in
-                    ThreadPicture(media: media, owner: computer, thread: thread.id, message: row.id, item: item)
-                }
+            let shown = folded ? (live ? Array(rows.suffix(1)) : []) : rows
+            ForEach(shown, id: \.id) { row in
+                StepRow(row: row, open: open.contains(row.id), active: live && row.id == rows.last?.id) { toggle(row.id) }
             }
-            if (row.step == nil || row.outcome != nil) && !row.text.isEmpty {
-                CopyButton {
-                    // A shortened row copies the whole message, never the phone's excerpt.
-                    guard row.shortened else { return row.text }
-                    return await media?.fullText(message: row.id,
-                        previous: index > 0 ? rows[index - 1].id : nil,
-                        next: index + 1 < rows.count ? rows[index + 1].id : nil)
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func toggle(_ id: String) {
+        if open.contains(id) { open.remove(id) } else { open.insert(id) }
+    }
+}
+
+private struct StepRow: View {
+    let row: MobileMessage
+    let open: Bool
+    let active: Bool
+    let toggle: () -> Void
+
+    var body: some View {
+        let step = row.step ?? ""
+        let icon = step == "Thinking" ? MousseIcons.sparkle : step == "Warning" ? MousseIcons.alert
+            : (step == "Progress" || step == "Loaded skill") ? MousseIcons.info : MousseIcons.terminal
+        let hasText = !row.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        VStack(alignment: .leading, spacing: 4) {
+            Button(action: toggle) {
+                HStack(spacing: 10) {
+                    IconView(icon: icon, size: 16, color: step == "Warning" ? MousseColor.warning : MousseColor.textMuted.opacity(active ? 1 : 0.8))
+                    Text(step).font(MousseType.callout).foregroundStyle(MousseColor.textMuted).lineLimit(1)
+                    if hasText {
+                        IconView(icon: MousseIcons.chevronRight, size: 13, color: MousseColor.textMuted.opacity(0.7))
+                            .rotationEffect(.degrees(open ? 90 : 0))
+                    }
+                    Spacer(minLength: 0)
+                }
+                .frame(minHeight: 36)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!hasText)
+            .accessibilityHint(hasText ? (open ? "Hides details" : "Shows details") : "")
+            if open && hasText {
+                if step == "Thinking" {
+                    Text(row.text).font(MousseType.callout).foregroundStyle(MousseColor.textMuted).textSelection(.enabled)
+                        .padding(.leading, 26).padding(.bottom, 8)
+                } else {
+                    Text(row.text).font(MousseType.codeSmall).foregroundStyle(MousseColor.text).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                        .background(MousseColor.sunken, in: RoundedRectangle(cornerRadius: MousseTokens.radiusCode, style: .continuous))
+                        .padding(.leading, 26).padding(.bottom, 8)
                 }
             }
         }
-        .padding(MousseTokens.gap)
-        .background(row.role == "user" ? MousseTokens.bubble : Color.clear,
-                    in: RoundedRectangle(cornerRadius: MousseTokens.bubbleRadius))
-        .padding(.vertical, 3)
+    }
+}
+
+private struct WorkingRow: View {
+    var body: some View {
+        HStack(spacing: 10) {
+            WorkingDots()
+            ShimmerText(text: "Working…", font: MousseType.callout, color: MousseColor.textSecondary)
+        }
+        .padding(.vertical, 10)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct Pill: View {
+    let text: String
+    let icon: MousseIcon
+    var raised = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                IconView(icon: icon, size: 15)
+                Text(text).font(MousseType.subhead).foregroundStyle(MousseColor.text)
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 40)
+            .background(Group {
+                if raised { LitSurface(shape: Capsule(), fill: MousseColor.elevated, kind: .pill) } else { Capsule().fill(MousseColor.pressed) }
+            })
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct TranscriptSkeleton: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack { Spacer(); RoundedRectangle(cornerRadius: 16).fill(MousseColor.skeleton).frame(width: 210, height: 44) }
+            ForEach(0..<3, id: \.self) { index in
+                Capsule().fill(MousseColor.skeleton).frame(height: 14).padding(.trailing, index == 2 ? 140 : 20)
+            }
+            HStack { Spacer(); RoundedRectangle(cornerRadius: 16).fill(MousseColor.skeleton).frame(width: 150, height: 44) }
+        }
+        .padding(.vertical, 16)
+        .accessibilityLabel("Loading conversation…")
     }
 }

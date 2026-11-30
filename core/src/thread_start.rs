@@ -80,6 +80,7 @@ impl MobileThreadStart {
                 title: row["name"].as_str().unwrap_or("New Thread").into(),
                 project: None,
                 activity: None,
+                updated_at: None,
             })
         }
         .await;

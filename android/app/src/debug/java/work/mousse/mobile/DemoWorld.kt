@@ -87,7 +87,7 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
         val list = computer?.let { lists.optJSONObject(it) }
             ?: return MobileThreadList(1u, true, "m1", emptyList(), null, null)
         val rows = list.getJSONArray("threads").objects().map {
-            MobileThreadRow(it.getString("id"), it.getString("title"), it.text("project"), it.text("activity"))
+            MobileThreadRow(it.getString("id"), it.getString("title"), it.text("project"), it.text("activity"), it.text("updatedAt"))
         }
         return MobileThreadList(
             1u, list.optBoolean("loaded", true), "m1",
@@ -169,6 +169,9 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
                 faceLayers = it.getJSONArray("faceLayers").strings(),
                 description = it.text("description"),
                 status = it.text("status"),
+                state = it.text("state"),
+                lastOutcome = it.text("lastOutcome"),
+                faceDrawn = it.optBoolean("faceDrawn"),
             )
         }
         val chat = bot?.let { data.getJSONObject("botChats").optJSONObject(it) } ?: JSONObject()
@@ -375,7 +378,7 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
         )
         override suspend fun create(project: String?): MobileThreadStartResult {
             delay(300)
-            val row = MobileThreadRow("t-new-${created.size + 1}", "New thread", project, null)
+            val row = MobileThreadRow("t-new-${created.size + 1}", "New thread", project, null, null)
             created.add(0, row)
             return MobileThreadStartResult(row, null)
         }

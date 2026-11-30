@@ -1,21 +1,24 @@
 package work.mousse.mobile
 
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import uniffi.mousse_mobile_core.*
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** Desktop's new-thread choice on a phone: pick a project on this computer (or none) and the thread opens. */
 @Composable
 internal fun NewThreadSheet(
     sessions: MobileSessions, computer: String, computerName: String,
@@ -44,21 +47,27 @@ internal fun NewThreadSheet(
         }
     }
 
-    ModalBottomSheet(onDismissRequest = { if (!creating) dismiss() }) {
-        Text("New thread", Modifier.padding(horizontal = MousseSpacing.inset), style = MaterialTheme.typography.titleLarge)
-        Text("Run on $computerName", Modifier.padding(horizontal = MousseSpacing.inset))
+    MousseSheet("New thread", { if (!creating) dismiss() }, subtitle = "Run on $computerName") {
         val current = choices
         val issue = failure ?: current?.failure
-        issue?.let { Text(it.reason, Modifier.padding(20.dp)) }
-        if (creating || current == null) {
-            Text(if (creating) "Creating thread…" else "Loading projects…", Modifier.padding(20.dp))
+        issue?.let { SheetNote(it.reason, tone = Tone.Danger) }
+        if (creating) {
+            Row(Modifier.padding(horizontal = MousseTokens.space5, vertical = MousseTokens.space2), verticalAlignment = Alignment.CenterVertically) {
+                Spinner(16.dp, Mousse.colors.accent)
+                Spacer(Modifier.width(MousseTokens.space2))
+                Text("Creating thread…", style = Mousse.type.callout, color = Mousse.colors.textSecondary)
+            }
+        } else if (current == null) {
+            androidx.compose.foundation.layout.Column(Modifier.semantics { contentDescription = "Loading projects…" }) {
+                SkeletonRows(4, leading = false)
+            }
         }
         if (current != null && current.failure == null) {
             val canCreate = !creating && issue?.kind != CallFailureKind.MAY_HAVE_HAPPENED
-            LazyColumn(Modifier.heightIn(max = 420.dp)) {
-                item { TextButton(enabled = canCreate, onClick = { create(null) }) { Text("No project") } }
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
+                item { ChoiceRow("No project", { create(null) }, enabled = canCreate, icon = MousseIcons.chat) }
                 items(current.projects, key = { it.id }) { project ->
-                    TextButton(enabled = canCreate, onClick = { create(project.id) }) { Text(project.name) }
+                    ChoiceRow(project.name, { create(project.id) }, enabled = canCreate, icon = MousseIcons.folder)
                 }
             }
         }

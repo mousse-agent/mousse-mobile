@@ -114,6 +114,30 @@ fn bot_chat_projects_its_transcript_and_updates_live() {
         }}
     }});
     assert!(state.event(&changed, subject, bot, false).unwrap());
+    assert_eq!(state.view.bots[0].state.as_deref(), Some("working"));
+    // Without a saved drawing or a finished run, neither shows.
+    assert_eq!(
+        (
+            state.view.bots[0].face_drawn,
+            state.view.bots[0].last_outcome.as_deref()
+        ),
+        (false, None)
+    );
+    let done = json!({"threadId":subject,"type":"bots.changed","data":{"botId":"shared",
+        "bot":{"id":"shared","name":"Shared","state":"idle","lastOutcome":"ok",
+            "facePicture":{"key":"mousse|yellow|crown|heart|full|512|7"},"look":{
+            "kind":"mousse","colour":"yellow","accessory":"crown","eyes":"heart"
+        }}
+    }});
+    assert!(state.event(&done, subject, bot, false).unwrap());
+    assert_eq!(
+        (
+            state.view.bots[0].face_drawn,
+            state.view.bots[0].last_outcome.as_deref()
+        ),
+        (true, Some("ok"))
+    );
+    assert!(state.event(&changed, subject, bot, false).unwrap());
     assert_eq!(
         state.view.bots[0].face_layers,
         [

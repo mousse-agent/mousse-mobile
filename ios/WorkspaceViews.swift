@@ -13,27 +13,38 @@ struct WorkspaceFilesView: View {
     var body: some View {
         List {
             if let error {
-                Text(error)
-                Button("Try again") { reload += 1 }
+                StateView(icon: MousseIcons.folder, title: error, tone: .danger, action: "Try again") { reload += 1 }.plainRow()
             } else if let files {
-                if files.isEmpty { Text("This folder is empty.").foregroundStyle(.secondary) }
-                ForEach(files, id: \.path) { file in
-                    NavigationLink {
-                        if file.directory {
-                            WorkspaceFilesView(workspace: workspace, path: file.path, title: file.name)
-                        } else {
-                            WorkspaceFileView(workspace: workspace, file: file)
+                if files.isEmpty { StateView(icon: MousseIcons.folder, title: "This folder is empty.").plainRow() }
+                Section {
+                    ForEach(files, id: \.path) { file in
+                        NavigationLink {
+                            if file.directory {
+                                WorkspaceFilesView(workspace: workspace, path: file.path, title: file.name)
+                            } else {
+                                WorkspaceFileView(workspace: workspace, file: file)
+                            }
+                        } label: {
+                            HStack(spacing: 12) {
+                                IconTile(icon: file.directory ? MousseIcons.folder : MousseIcons.file,
+                                         color: file.directory ? MousseColor.accentText : MousseColor.textSecondary, size: 32)
+                                Text(file.name).font(MousseType.callout).foregroundStyle(MousseColor.text).lineLimit(2)
+                            }
+                            .padding(.vertical, 2)
                         }
-                    } label: {
-                        Label(file.name, systemImage: file.directory ? "folder" : "doc")
+                        .listRowBackground(MousseColor.raised)
+                        .listRowSeparatorTint(MousseColor.line)
                     }
                 }
             } else {
-                ProgressView("Loading files…")
+                SkeletonRows(count: 8).plainRow()
             }
         }
+        .listStyle(.insetGrouped)
         .mousseList()
         .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .mousseDetailBar()
         .task(id: reload) {
             error = nil
             do { files = try await workspace.files(path: path) }
@@ -53,17 +64,21 @@ private struct WorkspaceFileView: View {
     var body: some View {
         Group {
             if let error {
-                Text(error).padding()
+                StateView(icon: MousseIcons.file, title: error, tone: .danger)
             } else if let text {
-                WorkspaceTextView(text: text)
+                WorkspaceTextView(text: text).ignoresSafeArea(edges: .bottom)
             } else if let image {
-                Image(uiImage: image).resizable().scaledToFit().accessibilityLabel(file.name)
+                ZoomableImage(image: image).accessibilityLabel(file.name)
             } else {
-                ProgressView("Opening file…")
+                SkeletonRows(count: 10, leading: false).padding(.horizontal, 16)
+                Spacer()
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(text == nil ? MousseColor.canvas : MousseColor.sunken)
         .navigationTitle(file.name)
         .navigationBarTitleDisplayMode(.inline)
+        .mousseDetailBar()
         .task(id: file.path) {
             do {
                 switch try await workspace.preview(path: file.path) {
@@ -87,19 +102,45 @@ private struct WorkspaceFileView: View {
     }
 }
 
+/// Large text files in a native text view, in Geist Mono on the code surface.
 private struct WorkspaceTextView: UIViewRepresentable {
     let text: String
 
     func makeUIView(context: Context) -> UITextView {
         let view = UITextView()
-        view.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
-        view.textColor = .label
-        view.backgroundColor = .systemBackground
+        let base = UIFont(name: "GeistMono-Regular", size: 13.5) ?? .monospacedSystemFont(ofSize: 13.5, weight: .regular)
+        view.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: base)
+        view.adjustsFontForContentSizeCategory = true
+        view.textColor = MousseStyle.uiColor(light: 0xFF1A1A1A, dark: 0xFFE6E6E6)
+        view.backgroundColor = MousseStyle.uiColor(light: 0xFFEFECF2, dark: 0xFF0D0D0D)
         view.isEditable = false
         view.isSelectable = true
-        view.textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
-        view.text = text
+        view.textContainerInset = UIEdgeInsets(top: 14, left: 12, bottom: 24, right: 12)
+        view.attributedText = numbered(text, font: view.font ?? base)
         return view
+    }
+
+    /// Each line after its number in a muted gutter, as on Android; a wrapped line continues past the gutter.
+    private func numbered(_ text: String, font: UIFont) -> NSAttributedString {
+        let lines = text.components(separatedBy: "\n")
+        let digits = String(lines.count).count
+        let gap = "  "
+        let gutter = (String(repeating: "0", count: digits) + gap as NSString).size(withAttributes: [.font: font]).width
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.headIndent = gutter
+        let body: [NSAttributedString.Key: Any] = [
+            .font: font, .paragraphStyle: paragraph,
+            .foregroundColor: MousseStyle.uiColor(light: 0xFF1A1A1A, dark: 0xFFE6E6E6),
+        ]
+        var number = body
+        number[.foregroundColor] = MousseStyle.uiColor(light: 0x8C1A1A1A, dark: 0x80E6E6E6)
+        let out = NSMutableAttributedString()
+        for (index, line) in lines.enumerated() {
+            let label = String(index + 1)
+            out.append(NSAttributedString(string: String(repeating: " ", count: digits - label.count) + label + gap, attributes: number))
+            out.append(NSAttributedString(string: index + 1 < lines.count ? line + "\n" : line, attributes: body))
+        }
+        return out
     }
 
     func updateUIView(_ view: UITextView, context: Context) {}

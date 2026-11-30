@@ -2,6 +2,9 @@ import SwiftUI
 import PhotosUI
 import ImageIO
 
+/// Desktop's composer on a phone: one raised, rounded field that grows with the text, the attach and send buttons inside
+/// it, and send turning into Stop while a turn runs. `safeAreaInset` keeps it directly on the keyboard. Below the field sit
+/// the thread's model, effort and access when the computer offers them.
 struct ThreadComposer: View {
     let composer: MobileComposer
     let working: Bool
@@ -21,83 +24,90 @@ struct ThreadComposer: View {
     @State private var pending = false
     @State private var notice: String?
     @State private var discarding = false
+    /// Desktop's agent chat composer: focusing it runs the rim glint once from 30% to the middle, then it rests there.
+    @State private var glintAt: CGFloat = 0.5
+    @MotionStill private var still
+
+    private var blank: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var locked: Bool { !enabled || pending || sending }
+    private var stopping: Bool { working && controls != nil && runId != nil && !pending && blank && photos.isEmpty }
+    private var canSteer: Bool { working && controls != nil && runId != nil && !pending && photos.isEmpty && !blank }
+    private var ready: Bool { enabled && !savingSettings && !sending && (pending || !blank || !photos.isEmpty) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let controls, let settings {
-                ComposerSettings(controls: controls, state: settings, computer: computer, enabled: enabled && !sending && !pending, saving: $savingSettings)
+            if let notice {
+                Text(notice).font(MousseType.footnote).foregroundStyle(MousseColor.danger).padding(.leading, 6)
             }
-            if let notice { Text(notice).font(.caption) }
-            ForEach(photos, id: \.path) { photo in
-                Button {
-                    discard(photo)
-                    photos.removeAll { $0.path == photo.path }
-                } label: {
-                    Label(photo.name, systemImage: "xmark.circle")
+            if enabled && pending && !sending {
+                HStack(spacing: 6) {
+                    IconView(icon: MousseIcons.alert, size: 16, color: MousseColor.warning)
+                    Text("Not sent yet").font(MousseType.footnote).foregroundStyle(MousseColor.textSecondary)
+                    Spacer()
+                    Button("Discard pending message") { discarding = true }
+                        .font(MousseType.footnote).foregroundStyle(MousseColor.danger).frame(minHeight: 44)
                 }
-                .disabled(sending || pending)
             }
-            if pending && !sending {
-                Button("Discard pending message") { discarding = true }.font(.caption)
-            }
-            HStack {
-                if photoLimit > 0 {
-                    Button { picking = true } label: { Image(systemName: "photo.on.rectangle") }
-                        .accessibilityLabel("Attach photos")
-                        .disabled(sending || pending || photos.count >= photoLimit)
-                }
-                TextField("Message", text: $text)
-                    .focused($messageFocused)
-                    .textFieldStyle(.plain)
-                    .padding(MousseTokens.gap)
-                    .background(MousseTokens.bubble, in: RoundedRectangle(cornerRadius: MousseTokens.cardRadius))
-                    .disabled(sending || pending)
-                Button(sending ? "Sending…" : pending ? "Retry" : working ? "Queue message" : "Send") {
-                    sending = true
-                    notice = nil
-                    sendTrace("tap")
-                    Task {
-                        let reply = pending ? await composer.retry() : await composer.send(text: text, photos: photos)
-                        sendTrace("finished")
-                        pending = composer.hasPending()
-                        sending = false
-                        if let failure = reply.failure {
-                            notice = reply.reason ?? failure.label
-                        } else {
-                            notice = "Sent"
-                            text = ""
-                            photos.forEach(discard)
-                            photos = []
+            VStack(spacing: 0) {
+                if !photos.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(photos, id: \.path) { photo in
+                                PhotoChip(photo: photo, removable: !locked) {
+                                    discard(photo)
+                                    photos.removeAll { $0.path == photo.path }
+                                }
+                            }
                         }
+                        .padding(.horizontal, 10).padding(.top, 10)
                     }
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(savingSettings || sending || (!pending && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && photos.isEmpty))
-            }
-            if working, let controls, let runId, !pending, photos.isEmpty {
-                Button("Steer") {
-                    sending = true
-                    notice = nil
-                    let draft = text
-                    Task {
-                        let failure = await controls.steer(run: runId, text: draft)
-                        sending = false
-                        if let failure {
-                            notice = failure.reason
-                        } else {
-                            text = ""
-                        }
+                HStack(alignment: .bottom, spacing: 0) {
+                    if photoLimit > 0 {
+                        IconButton(icon: MousseIcons.image, label: "Attach photos") { picking = true }
+                            .disabled(locked || photos.count >= photoLimit)
+                            .opacity(locked || photos.count >= photoLimit ? 0.4 : 1)
+                    } else {
+                        Spacer().frame(width: 12)
+                    }
+                    field
+                    if canSteer {
+                        Button("Steer", action: steer)
+                            .font(MousseType.subhead).foregroundStyle(savingSettings || sending ? MousseColor.textMuted : MousseColor.accentText)
+                            .padding(.horizontal, 12).padding(.vertical, 7)
+                            .background(MousseColor.accentTint, in: Capsule())
+                            .frame(minHeight: 44)
+                            .disabled(savingSettings || sending)
+                    }
+                    SendButton(kind: pending ? .retry : stopping ? .stop : working ? .queue : .send,
+                               ready: stopping ? !sending : ready, busy: sending) {
+                        if stopping { stop() } else { send() }
                     }
                 }
-                .disabled(savingSettings || sending || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .padding(4)
+                if let controls, let settings {
+                    ComposerSettings(controls: controls, state: settings, computer: computer,
+                                     enabled: enabled && !sending && !pending, saving: $savingSettings)
+                        .padding(.horizontal, 4).padding(.bottom, 2)
+                }
+            }
+            .lit(RoundedRectangle(cornerRadius: MousseTokens.radiusComposer, style: .continuous), kind: .composer, glintAt: glintAt)
+        }
+        .padding(.horizontal, MousseTokens.space3)
+        .padding(.top, 6)
+        .padding(.bottom, MousseTokens.space2)
+        // Opaque down to the screen's edge, so the transcript never shows under the composer or the home indicator.
+        .background(MousseColor.canvas.ignoresSafeArea(.container, edges: .bottom))
+        .onChange(of: messageFocused, perform: onFocusChange)
+        .onChange(of: messageFocused) { focused in
+            guard focused && !still else { return }
+            var snap = Transaction()
+            snap.disablesAnimations = true
+            withTransaction(snap) { glintAt = 0.3 }
+            DispatchQueue.main.async {
+                withAnimation(.timingCurve(0.4, 0, 0.2, 1, duration: 0.64)) { glintAt = 0.5 }
             }
         }
-        .onChange(of: messageFocused, perform: onFocusChange)
-        .disabled(!enabled)
-        .padding(MousseTokens.gap)
-        .background(MousseTokens.raised, in: RoundedRectangle(cornerRadius: MousseTokens.bubbleRadius))
-        .padding(.horizontal, MousseTokens.gap)
-        .background(MousseTokens.canvas)
         .onAppear { pending = composer.hasPending() }
         .confirmationDialog("Discard pending message?", isPresented: $discarding) {
             Button("Discard", role: .destructive) {
@@ -124,8 +134,180 @@ struct ThreadComposer: View {
         }
     }
 
+    @ViewBuilder private var field: some View {
+        Group {
+            if #available(iOS 16, *) {
+                TextField("Message", text: $text, axis: .vertical).lineLimit(1...6)
+            } else {
+                TextField("Message", text: $text)
+            }
+        }
+        .focused($messageFocused)
+        .font(MousseType.body)
+        .foregroundStyle(MousseColor.text)
+        .tint(MousseColor.accent)
+        .padding(.vertical, 12)
+        .frame(minHeight: 44)
+        .disabled(locked)
+        .accessibilityLabel("Message")
+    }
+
+    private func send() {
+        sending = true
+        notice = nil
+        sendTrace("tap")
+        Task {
+            let reply = pending ? await composer.retry() : await composer.send(text: text, photos: photos)
+            sendTrace("finished")
+            pending = composer.hasPending()
+            sending = false
+            if let failure = reply.failure {
+                notice = reply.reason ?? failure.label
+            } else {
+                text = ""
+                photos.forEach(discard)
+                photos = []
+            }
+        }
+    }
+
+    private func steer() {
+        guard let controls, let runId else { return }
+        sending = true
+        notice = nil
+        let draft = text
+        Task {
+            let failure = await controls.steer(run: runId, text: draft)
+            sending = false
+            if let failure { notice = failure.reason } else { text = "" }
+        }
+    }
+
+    private func stop() {
+        guard let controls, let runId else { return }
+        sending = true
+        Task {
+            notice = await controls.stopTurn(run: runId)?.reason
+            sending = false
+        }
+    }
+
     private func discard(_ photo: MobilePhoto) {
         try? FileManager.default.removeItem(atPath: photo.path)
+    }
+}
+
+private enum SendKind {
+    case send, queue, retry, stop
+
+    var label: String {
+        switch self {
+        case .send: return "Send"
+        case .queue: return "Queue message"
+        case .retry: return "Retry"
+        case .stop: return "Stop"
+        }
+    }
+}
+
+/// Desktop's round send button. Empty, it is a quiet neutral circle; once there is something to send it is the accent
+/// gradient lit like desktop's (a sheen from the top, a light top edge, a dark bottom edge and a soft accent glow). Stop is
+/// a neutral circle with the text colour's square.
+private struct SendButton: View {
+    let kind: SendKind
+    let ready: Bool
+    let busy: Bool
+    let action: () -> Void
+
+    var body: some View {
+        let filled = ready && kind != .stop
+        Button(action: action) {
+            ZStack {
+                if filled {
+                    Circle().fill(sendGradient)
+                        .shadow(color: MousseColor.sendGlow, radius: 6, x: 0, y: 2)
+                    Circle().fill(LinearGradient(stops: [
+                        .init(color: MousseColor.sendSheen, location: 0), .init(color: MousseColor.sendSheenMid, location: 0.24),
+                        .init(color: .clear, location: 0.52),
+                    ], startPoint: .top, endPoint: .bottom))
+                    // The inset light along the top and the shade along the bottom (--ui-specular-accent).
+                    EdgeArc(from: 200, to: 340).stroke(MousseColor.sendEdgeTop, lineWidth: 1)
+                    EdgeArc(from: 20, to: 160).stroke(MousseColor.sendEdgeBottom, lineWidth: 1)
+                } else {
+                    Circle().fill(MousseColor.pressed)
+                }
+                if busy {
+                    Spinner(size: 16, color: filled ? MousseColor.onAccent : MousseColor.textSecondary)
+                } else {
+                    IconView(icon: kind == .stop ? MousseIcons.stop : kind == .retry ? MousseIcons.refresh : MousseIcons.send,
+                             size: 19,
+                             color: filled ? MousseColor.onAccent : kind == .stop ? MousseColor.text : MousseColor.textMuted.opacity(ready ? 1 : 0.7),
+                             weight: 2.2)
+                }
+            }
+            .frame(width: MousseTokens.sendButton, height: MousseTokens.sendButton)
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!ready || busy)
+        .accessibilityLabel(kind.label)
+    }
+}
+
+/// A 1pt arc just inside a circle, between two angles measured clockwise from the right.
+private struct EdgeArc: Shape {
+    let from: Double
+    let to: Double
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.addArc(center: CGPoint(x: rect.midX, y: rect.midY), radius: (min(rect.width, rect.height) - 1) / 2,
+                    startAngle: .degrees(from), endAngle: .degrees(to), clockwise: false)
+        return path
+    }
+}
+
+private struct PhotoChip: View {
+    let photo: MobilePhoto
+    let removable: Bool
+    let remove: () -> Void
+    @State private var preview: UIImage?
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Group {
+                if let preview { Image(uiImage: preview).resizable().scaledToFill() } else { MousseColor.sunken }
+            }
+            .frame(width: 58, height: 58)
+            .clipShape(RoundedRectangle(cornerRadius: MousseTokens.radiusControl, style: .continuous))
+            .padding(.top, 6).padding(.trailing, 6)
+            .accessibilityLabel(photo.name)
+            if removable {
+                Button(action: remove) {
+                    IconView(icon: MousseIcons.close, size: 13, color: MousseColor.text, weight: 2.4)
+                        .frame(width: 24, height: 24)
+                        .background(MousseColor.elevated, in: Circle())
+                        .overlay(Circle().stroke(MousseColor.lineStrong, lineWidth: 1))
+                        .frame(width: 32, height: 32, alignment: .topTrailing)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Remove \(photo.name)")
+            }
+        }
+        .task(id: photo.path) {
+            preview = await Task.detached {
+                let url = URL(fileURLWithPath: photo.path)
+                guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                      let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                        kCGImageSourceCreateThumbnailFromImageAlways: true,
+                        kCGImageSourceCreateThumbnailWithTransform: true,
+                        kCGImageSourceThumbnailMaxPixelSize: 192,
+                      ] as CFDictionary) else { return nil }
+                return UIImage(cgImage: image)
+            }.value
+        }
     }
 }
 
@@ -135,29 +317,55 @@ func sendTrace(_ stage: String) {
     }
 }
 
+/// A message on its way: your bubble at once, with Sending…, Sent or Failed to send under it.
 struct OutgoingMessage: View {
     let row: MobileOutgoing
-
-    private var label: String {
-        switch row.status {
-        case .sending: return "You · Sending…"
-        case .sent: return "You · Sent"
-        case .failed: return "You · Failed to send"
-        }
-    }
+    var ownerTint = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label).font(.caption).foregroundStyle(.secondary)
-            if !row.text.isEmpty { Text(row.text) }
-            if row.photos == 1 { Text("Photo") }
-            if row.photos > 1 { Text("\(row.photos) photos") }
+        VStack(alignment: .trailing, spacing: 4) {
+            VStack(alignment: .leading, spacing: 6) {
+                if !row.text.isEmpty { Text(row.text).font(MousseType.body).foregroundStyle(MousseColor.text) }
+                if row.photos > 0 {
+                    HStack(spacing: 6) {
+                        IconView(icon: MousseIcons.image, size: 16, color: MousseColor.textSecondary)
+                        Text(row.photos == 1 ? "Photo" : "\(row.photos) photos").font(MousseType.footnote).foregroundStyle(MousseColor.textSecondary)
+                    }
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .background(ownerTint ? MousseColor.ownerBubble : MousseColor.bubble, in: BubbleShape(owner: ownerTint))
+            HStack(spacing: 4) {
+                switch row.status {
+                case .sending:
+                    Spinner(size: 10, color: MousseColor.textMuted)
+                    Text("Sending…").foregroundStyle(MousseColor.textMuted)
+                case .sent:
+                    IconView(icon: MousseIcons.check, size: 12, color: MousseColor.textMuted, weight: 2.4)
+                    Text("Sent").foregroundStyle(MousseColor.textMuted)
+                case .failed:
+                    IconView(icon: MousseIcons.alert, size: 12, color: MousseColor.danger, weight: 2.2)
+                    Text("Failed to send").foregroundStyle(MousseColor.danger)
+                }
+            }
+            .font(MousseType.caption)
+            .padding(.trailing, 4)
         }
-        .padding(MousseTokens.gap)
-        .background(MousseTokens.bubble, in: RoundedRectangle(cornerRadius: MousseTokens.bubbleRadius))
-        .listRowBackground(MousseTokens.canvas)
-        .listRowSeparator(.hidden)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.leading, 48)
         .onAppear { sendTrace("outbox row appeared") }
+    }
+}
+
+/// A message bubble; your messages in a bot chat keep the phone client's tucked corner.
+struct BubbleShape: Shape {
+    var owner = false
+    func path(in rect: CGRect) -> Path {
+        if !owner { return Path(roundedRect: rect, cornerRadius: MousseTokens.radiusBubble, style: .continuous) }
+        if #available(iOS 17, *) {
+            return UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 18, bottomTrailingRadius: 5, topTrailingRadius: 18, style: .continuous).path(in: rect)
+        }
+        return Path(roundedRect: rect, cornerRadius: 18, style: .continuous)
     }
 }
 
@@ -240,15 +448,19 @@ let threadPictures: NSCache<NSString, UIImage> = {
     return cache
 }()
 
+/// A picture in the transcript: a rounded thumbnail that opens full screen.
 struct ThreadPicture: View {
     let media: MobileThreadMedia
     let owner: String
     let thread: String
     let message: String
     let item: MobileMedia
+    /// Called once the picture is drawn at its real size, so the transcript can keep its end in view.
+    var shown: () -> Void = {}
     @State private var picture: UIImage?
     @State private var reason: String?
     @State private var retry = 0
+    @State private var viewing = false
 
     private var key: String {
         [owner, thread, message, item.index.map(String.init) ?? "", item.source ?? ""]
@@ -258,39 +470,66 @@ struct ThreadPicture: View {
     var body: some View {
         Group {
             if item.index == nil && item.source == nil {
-                Label(item.name, systemImage: "paperclip").font(.caption)
-                Text("Open this on the computer.").font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    IconView(icon: MousseIcons.file, size: 18)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.name).font(MousseType.subhead).foregroundStyle(MousseColor.text)
+                        Text("Open this on the computer.").font(MousseType.footnote).foregroundStyle(MousseColor.textSecondary)
+                    }
+                }
+                .padding(12)
+                .background(MousseColor.sunken, in: RoundedRectangle(cornerRadius: MousseTokens.radiusControl, style: .continuous))
             } else if let picture {
-                Image(uiImage: picture).resizable().scaledToFit()
-                    .frame(maxHeight: 360).accessibilityLabel(item.name.isEmpty ? "Picture" : item.name)
+                let ratio = min(2.4, max(0.5, picture.size.width / max(1, picture.size.height)))
+                Button { viewing = true } label: {
+                    Image(uiImage: picture).resizable().scaledToFill()
+                        .frame(width: ratio >= 1 ? 260 : 260 * ratio, height: ratio >= 1 ? 260 / ratio : 260)
+                        .clipShape(RoundedRectangle(cornerRadius: MousseTokens.radiusCard, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: MousseTokens.radiusCard, style: .continuous).stroke(MousseColor.line, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(item.name.isEmpty ? "Picture" : item.name)
+                .accessibilityHint("Opens the picture")
+                .fullScreenCover(isPresented: $viewing) {
+                    PictureViewer(picture: picture, name: item.name.isEmpty ? "Picture" : item.name) { viewing = false }
+                }
             } else if let reason {
                 Button { retry += 1 } label: {
-                    Label("Picture can’t load · \(reason)", systemImage: "photo")
+                    HStack(spacing: 8) {
+                        IconView(icon: MousseIcons.refresh, size: 16)
+                        Text("Picture can’t load · \(reason)").font(MousseType.footnote).foregroundStyle(MousseColor.textSecondary)
+                    }
+                    .padding(12)
+                    .background(MousseColor.sunken, in: RoundedRectangle(cornerRadius: MousseTokens.radiusControl, style: .continuous))
                 }
+                .buttonStyle(.plain)
             } else {
-                ProgressView("Loading picture…")
+                RoundedRectangle(cornerRadius: MousseTokens.radiusCard, style: .continuous).fill(MousseColor.skeleton)
+                    .frame(width: 180, height: 120)
+                    .accessibilityLabel("Loading picture…")
             }
         }
         .task(id: "\(key)/\(retry)") {
             guard item.index != nil || item.source != nil else { return }
             if let cached = threadPictures.object(forKey: key as NSString) {
                 picture = cached
+                shown()
                 return
             }
             reason = nil
             let reply = await media.image(message: message, item: item)
             guard !Task.isCancelled else { return }
             if let problem = reply.reason { reason = problem; return }
-            guard let shown = cachePicture(reply.bytes, key: key) else {
+            guard let image = cachePicture(reply.bytes, key: key) else {
                 reason = "Can’t be read"
                 return
             }
-            picture = shown
+            picture = image
+            shown()
         }
-        .onDisappear { picture = nil }
+        .onDisappear { if !viewing { picture = nil } }
     }
 }
-
 
 func cachePicture(_ bytes: Data, key: String) -> UIImage? {
     guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
@@ -302,4 +541,67 @@ func cachePicture(_ bytes: Data, key: String) -> UIImage? {
     let shown = UIImage(cgImage: image)
     threadPictures.setObject(shown, forKey: key as NSString, cost: image.bytesPerRow * image.height)
     return shown
+}
+
+/// A picture on its own, on black: native pinch and double-tap zoom.
+struct PictureViewer: View {
+    let picture: UIImage
+    let name: String
+    let close: () -> Void
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.black.ignoresSafeArea()
+            ZoomableImage(image: picture).ignoresSafeArea().accessibilityLabel(name)
+            HStack(spacing: 0) {
+                IconButton(icon: MousseIcons.close, label: "Close", color: .white, action: close)
+                Text(name).font(MousseType.subhead).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
+            }
+            .padding(.horizontal, 4)
+        }
+    }
+}
+
+struct ZoomableImage: UIViewRepresentable {
+    let image: UIImage
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UIScrollView {
+        let scroll = UIScrollView()
+        scroll.delegate = context.coordinator
+        scroll.maximumZoomScale = 6
+        scroll.minimumZoomScale = 1
+        scroll.showsVerticalScrollIndicator = false
+        scroll.showsHorizontalScrollIndicator = false
+        scroll.backgroundColor = .black
+        let view = UIImageView(image: image)
+        view.contentMode = .scaleAspectFit
+        view.translatesAutoresizingMaskIntoConstraints = false
+        scroll.addSubview(view)
+        NSLayoutConstraint.activate([
+            view.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
+            view.heightAnchor.constraint(equalTo: scroll.frameLayoutGuide.heightAnchor),
+            view.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
+            view.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
+            view.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
+            view.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
+        ])
+        context.coordinator.view = view
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.toggle(_:)))
+        tap.numberOfTapsRequired = 2
+        scroll.addGestureRecognizer(tap)
+        return scroll
+    }
+
+    func updateUIView(_ view: UIScrollView, context: Context) {}
+
+    final class Coordinator: NSObject, UIScrollViewDelegate {
+        weak var view: UIImageView?
+        func viewForZooming(in scrollView: UIScrollView) -> UIView? { view }
+        @objc func toggle(_ gesture: UITapGestureRecognizer) {
+            guard let scroll = gesture.view as? UIScrollView else { return }
+            scroll.setZoomScale(scroll.zoomScale > 1 ? 1 : 2.5, animated: true)
+        }
+    }
 }

@@ -7,17 +7,16 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import com.journeyapps.barcodescanner.ScanContract
-import com.journeyapps.barcodescanner.ScanOptions
 import java.io.File
 import uniffi.mousse_mobile_core.IdentityException
 import uniffi.mousse_mobile_core.InvitationArrival
@@ -28,9 +27,6 @@ class MainActivity : ComponentActivity() {
     private val identity by lazy { runCatching { openMobileIdentity(this) } }
     private var pairing: PairingScreenState? = null
     private var showingPairing by mutableStateOf(false)
-    private val scanner = registerForActivityResult(ScanContract()) { result ->
-        result.contents?.let { pairing?.preview(it, InvitationArrival.IN_APP_SCAN) }
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -67,7 +63,7 @@ class MainActivity : ComponentActivity() {
         pairing = screen
         receiveLink(intent)
         setContent {
-            MousseApp(screen, sessions, showingPairing, { showingPairing = it }, ::scan)
+            MousseApp(screen, sessions, showingPairing, { showingPairing = it })
         }
     }
 
@@ -94,15 +90,6 @@ class MainActivity : ComponentActivity() {
             pairing?.preview(link.toString(), InvitationArrival.LINK_OR_PASTE)
         }
     }
-
-    private fun scan() {
-        scanner.launch(ScanOptions().apply {
-            setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-            setPrompt("Scan the QR code shown on the other computer.")
-            setBeepEnabled(false)
-            setBarcodeImageEnabled(false)
-        })
-    }
 }
 
 @Composable
@@ -111,18 +98,22 @@ internal fun MousseApp(
     sessions: MobileSessions?,
     showingPairing: Boolean,
     setShowingPairing: (Boolean) -> Unit,
-    scan: () -> Unit,
     start: ListsStart = ListsStart(),
 ) {
     MousseTheme {
-        Surface(modifier = Modifier.fillMaxSize().imePadding()) {
-            when {
-                pairing == null || sessions == null -> Text("Couldn’t open pairing on this device.")
-                showingPairing -> {
-                    BackHandler { setShowingPairing(false) }
-                    PairingScreen(pairing, scan, onDone = { setShowingPairing(false) })
+        val sheets = remember { SheetHost() }
+        CompositionLocalProvider(LocalSheetHost provides sheets) {
+            Box(Modifier.fillMaxSize().background(Mousse.colors.canvas)) {
+                when {
+                    pairing == null || sessions == null ->
+                        StateView(MousseIcons.alert, "Couldn’t open pairing on this device.", tone = Tone.Danger)
+                    showingPairing -> {
+                        BackHandler { setShowingPairing(false) }
+                        PairingScreen(pairing, onDone = { setShowingPairing(false) })
+                    }
+                    else -> ComputerListsScreen(sessions, pair = { setShowingPairing(true) }, start = start)
                 }
-                else -> ComputerListsScreen(sessions, pair = { setShowingPairing(true) }, start = start)
+                SheetLayer(sheets)
             }
         }
     }

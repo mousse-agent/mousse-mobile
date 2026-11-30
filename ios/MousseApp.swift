@@ -15,6 +15,10 @@ struct MousseApp: App {
         )
     }
 
+    init() {
+        MousseStyle.applyChrome()
+    }
+
     var body: some Scene {
         WindowGroup {
             #if MOUSSE_DEMO
@@ -28,16 +32,16 @@ struct MousseApp: App {
 
     private var app: some View {
         ZStack {
-            MousseTokens.canvas
+            MousseColor.canvas
                 .ignoresSafeArea()
             switch engines {
             case .success(let engines):
                 ComputerListsView(sessions: engines.sessions, pairing: engines.pairing)
                     .modifier(SessionSignals(sessions: engines.sessions))
             case .failure:
-                Text("Couldn’t open this device’s key")
+                StateView(icon: MousseIcons.alert, title: "Couldn’t open this device’s key", tone: .danger)
             }
         }
-        .tint(MousseTokens.accent)
+        .tint(MousseColor.accentText)
     }
 }

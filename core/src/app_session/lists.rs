@@ -21,6 +21,8 @@ pub struct MobileThreadRow {
     pub title: String,
     pub project: Option<String>,
     pub activity: Option<String>,
+    /// The desktop's `updatedAt`, as sent, for the row's age.
+    pub updated_at: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
@@ -164,8 +166,12 @@ fn rows(
             Some("failed") => Some("Failed"),
             _ => None,
         };
-        bytes +=
-            id.len() + title.len() + project.map_or(0, str::len) + activity.map_or(0, str::len);
+        let updated_at = row["updatedAt"].as_str().filter(|value| value.len() <= 40);
+        bytes += id.len()
+            + title.len()
+            + project.map_or(0, str::len)
+            + activity.map_or(0, str::len)
+            + updated_at.map_or(0, str::len);
         if bytes > MAX_DISPLAY_BYTES {
             return Err(RpcError::protocol());
         }
@@ -177,6 +183,7 @@ fn rows(
                 title: title.into(),
                 project: project.map(str::to_owned),
                 activity: activity.map(str::to_owned),
+                updated_at: updated_at.map(str::to_owned),
             },
         ));
     }
@@ -490,7 +497,8 @@ mod tests {
                 id: "t".into(),
                 title: "Renamed".into(),
                 project: Some("Project".into()),
-                activity: Some("Working".into())
+                activity: Some("Working".into()),
+                updated_at: Some("2026-11-30".into())
             }]
         );
     }

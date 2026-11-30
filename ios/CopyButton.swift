@@ -1,7 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// Copies text and shows a check for two seconds, as the desktop does.
+/// Copies text and shows Copied with a check for two seconds, as the desktop does. At rest it is desktop's quiet copy
+/// icon in a 44pt target.
 struct CopyButton: View {
     let label: String
     let text: () async -> String?
@@ -23,6 +24,7 @@ struct CopyButton: View {
                 guard let value = await text() else { return }
                 UIPasteboard.general.string = value
                 copied = true
+                // Each copy restarts the two seconds.
                 resetting?.cancel()
                 resetting = Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 2_000_000_000)
@@ -30,10 +32,19 @@ struct CopyButton: View {
                 }
             }
         } label: {
-            Label(copied ? "Copied" : label, systemImage: copied ? "checkmark" : "doc.on.doc")
-                .font(.caption)
+            HStack(spacing: 5) {
+                IconView(icon: copied ? MousseIcons.check : MousseIcons.copy, size: 17,
+                         color: copied ? MousseColor.success : MousseColor.textMuted)
+                if copied {
+                    Text("Copied").font(MousseType.caption).foregroundStyle(MousseColor.success).lineLimit(1).fixedSize()
+                }
+            }
+            .padding(.horizontal, 12)
+            // A full 44pt target: SwiftUI takes taps only inside the frame, so the frame itself is 44pt.
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.plain)
         .accessibilityLabel(copied ? "Copied" : label)
     }
 }

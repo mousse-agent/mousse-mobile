@@ -89,4 +89,5 @@ dependencies {
     implementation("androidx.compose.material3:material3:1.3.2")
     implementation("net.java.dev.jna:jna:5.18.1@aar")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    testImplementation("junit:junit:4.13.2")
 }

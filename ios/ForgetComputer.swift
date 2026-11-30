@@ -10,14 +10,31 @@ struct ForgetComputerButton: View {
     @State private var failure: String?
 
     var body: some View {
-        Button("Forget computer", role: .destructive) { asking = true }
-            .confirmationDialog("Forget \(computer.name)?", isPresented: $asking, titleVisibility: .visible) {
-                Button("Forget", role: .destructive) { forget() }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("This phone deletes its pairing with \(computer.name) and what it keeps for it, including unsent messages. To use it again, pair again.")
+        VStack(alignment: .leading, spacing: 0) {
+            GroupCard {
+                Button { asking = true } label: {
+                    HStack(spacing: MousseTokens.space3) {
+                        IconTile(icon: MousseIcons.close, color: MousseColor.danger)
+                        Text("Forget computer").font(MousseType.rowTitle).foregroundStyle(MousseColor.danger).lineLimit(2)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, MousseTokens.space4).padding(.vertical, 12)
+                    .frame(minHeight: 64)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
-        if let failure { Text(failure).foregroundStyle(.secondary) }
+            if let failure {
+                Text(failure).font(MousseType.callout).foregroundStyle(MousseColor.danger)
+                    .padding(.horizontal, MousseTokens.space1).padding(.vertical, MousseTokens.space3)
+            }
+        }
+        .confirmationDialog("Forget \(computer.name)?", isPresented: $asking, titleVisibility: .visible) {
+            Button("Forget", role: .destructive) { forget() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This phone deletes its pairing with \(computer.name) and what it keeps for it, including unsent messages. To use it again, pair again.")
+        }
     }
 
     private func forget() {

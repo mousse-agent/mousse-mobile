@@ -142,27 +142,27 @@
         {
           "id": "b-plusie", "name": "Plusie", "colour": "#9150FF", "appearance": "mousse-purple-round-headphones",
           "faceLayers": [ "mousse-working-body-purple.webp", "mousse-working-acc-headphones.webp", "mousse-working-eyes-round-white.webp" ],
-          "description": "Looks after the phone app: builds, releases and the redesign.", "status": "Working on the release notes"
+          "description": "Looks after the phone app: builds, releases and the redesign.", "status": "Working on the release notes", "state": "working"
         },
         {
           "id": "b-scout", "name": "Scout", "colour": "#00B8A3", "appearance": "mouse-teal-dot-glasses",
           "faceLayers": [ "mouse-idle-body-teal.webp", "mouse-idle-eyes-dot.webp", "mouse-idle-acc-glasses.webp" ],
-          "description": "Reads the news and the issue tracker every morning.", "status": "Idle"
+          "description": "Reads the news and the issue tracker every morning.", "status": "Idle", "state": "idle"
         },
         {
           "id": "b-ledger", "name": "Ledger", "colour": "#FFC414", "appearance": "mousse-yellow-square-crown",
           "faceLayers": [ "mousse-needs_you-body-yellow.webp", "mousse-needs_you-acc-crown.webp", "mousse-needs_you-eyes-square.webp" ],
-          "description": "Sorts receipts and statements.", "status": "Needs you: a receipt it can't read"
+          "description": "Sorts receipts and statements.", "status": "Needs you: a receipt it can't read", "state": "needs_you"
         },
         {
           "id": "b-pager", "name": "Pager", "colour": "#FF5245", "appearance": "mouse-coral-pill-cap",
           "faceLayers": [ "mouse-stuck-body-coral.webp", "mouse-stuck-eyes-pill.webp", "mouse-stuck-acc-cap.webp" ],
-          "description": "Watches the servers and pings you when one goes down.", "status": "Stuck: can't reach the server"
+          "description": "Watches the servers and pings you when one goes down.", "status": "Stuck: can't reach the server", "state": "stuck"
         },
         {
           "id": "b-sleepy", "name": "Sleepy", "colour": "#2B74FF", "appearance": "mousse-blue-heart-beanie",
           "faceLayers": [ "mousse-paused-body-blue.webp", "mousse-paused-acc-beanie.webp", "mousse-paused-eyes-heart-white.webp" ],
-          "description": null, "status": "Paused"
+          "description": null, "status": "Paused", "state": "paused"
         }
       ]
     },

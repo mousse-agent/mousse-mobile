@@ -2,5 +2,5 @@
     <style name="MousseTheme" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/mousse_launch_background</item>
     </style>
-    <color name="mousse_launch_background">#F4EEF8</color>
+    <color name="mousse_launch_background">#F8F5FB</color>
 </resources>
