@@ -327,7 +327,8 @@ struct ComponentGallery: View {
                             FaceView(layers: flat ? [] : Self.layers(kind, state),
                                      look: (kind == "mousse" ? Self.mousse : Self.mouse).with(state: state),
                                      seed: Int32(index), label: "\(title), \(state)", happy: state == "happy")
-                            caption(state.replacingOccurrences(of: "_", with: " "))
+                            Text(state.replacingOccurrences(of: "_", with: " ")).font(MousseType.caption)
+                                .foregroundStyle(MousseColor.textMuted).multilineTextAlignment(.center)
                         }
                         .frame(maxWidth: .infinity)
                     }
