@@ -66,6 +66,7 @@ private struct ComputerThreadsView: View {
     @State private var creatingThread = false
     @State private var newThread: MobileThreadRow?
     @State private var showCreatedThread = false
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         List {
@@ -97,6 +98,7 @@ private struct ComputerThreadsView: View {
                     }
                 }
             }
+            Section { ForgetComputerButton(sessions: sessions, computer: computer) { dismiss() } }
         }
         .mousseList()
         .navigationTitle(computer.name)
@@ -144,7 +146,8 @@ private extension ComputerStatusKind {
         case .online: return "Connected"
         case .connecting: return "Connecting"
         case .offline: return "Offline"
-        case .accessDenied: return "Access denied"
+        // Refused at the connection: the computer removed this phone's pairing.
+        case .accessDenied: return "No longer accepts this phone"
         case .updateNeeded: return "Update needed"
         }
     }

@@ -120,6 +120,10 @@ internal fun BotsScreen(
                                     if (message.owner) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
                                     MousseSpacing.bubble,
                                 ).padding(MousseSpacing.small))
+                            if (message.text.isNotEmpty()) CopyButton { message.text }
+                            message.card?.let { card ->
+                                reader?.let { answers -> BotCard(card) { choice -> answers.answer(card.id, choice) } }
+                            }
                             message.placeholder?.let {
                                 Text(it, Modifier.background(MaterialTheme.colorScheme.surfaceContainer, MousseSpacing.card)
                                     .padding(MousseSpacing.small), color = MaterialTheme.colorScheme.onSurfaceVariant)

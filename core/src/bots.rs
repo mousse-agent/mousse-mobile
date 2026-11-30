@@ -1,4 +1,5 @@
 use super::{
+    bot_cards::{Answers, MobileBotCard, MobileBotCardKind, FULL_NEEDED},
     lists::has_stream,
     records::{Assembler, Binding, Cursor},
     rpc::{self, RpcError},
@@ -36,6 +37,8 @@ pub struct MobileBotMessage {
     pub text: String,
     pub placeholder: Option<String>,
     pub send_keys: Vec<String>,
+    /// An ask, question or held action this phone can answer.
+    pub card: Option<MobileBotCard>,
 }
 
 #[derive(Clone, Default, Debug, uniffi::Record)]
@@ -56,6 +59,8 @@ pub struct MobileBotView {
 pub struct MobileBots {
     sessions: Arc<MobileSessions>,
     computer: String,
+    bot: Option<String>,
+    answers: Answers,
     updates: watch::Receiver<MobileBotView>,
     stop: watch::Sender<bool>,
 }
@@ -73,13 +78,15 @@ impl MobileBots {
         runtime()?.spawn(run(
             sessions.clone(),
             computer.clone(),
-            bot,
+            bot.clone(),
             send,
             cancelled,
         ));
         Ok(Arc::new(Self {
             sessions,
             computer,
+            bot,
+            answers: Answers::default(),
             updates,
             stop,
         }))
@@ -122,6 +129,27 @@ impl MobileBots {
     pub fn stop(&self) {
         self.stop.send_replace(true);
     }
+
+    /// Answer an ask, question or held action shown in this chat, once.
+    pub async fn answer(&self, card: String, choice: String) -> Option<super::MobileActionFailure> {
+        let bot = self.bot.as_deref()?;
+        let shown = self
+            .updates
+            .borrow()
+            .messages
+            .iter()
+            .find_map(|message| message.card.clone().filter(|shown| shown.id == card));
+        let Some(shown) = shown else {
+            return Some(super::MobileActionFailure {
+                kind: CallFailureKind::DidNotAnswer,
+                reason: "This was already answered.".into(),
+            });
+        };
+        self.answers
+            .answer(&self.sessions, &self.computer, bot, &shown, &choice)
+            .await
+            .err()
+    }
 }
 
 async fn read_face(app: &super::AppConnection, bot: &str) -> Option<Vec<u8>> {
@@ -161,6 +189,9 @@ impl Drop for MobileBots {
         self.stop();
     }
 }
+
+/// Whether this chat may send and attach, and whether this device is at Full there.
+type Access = (bool, bool, Option<bool>);
 
 fn publish(send: &watch::Sender<MobileBotView>, mut view: MobileBotView) {
     view.revision = send.borrow().revision + 1;
@@ -377,12 +408,21 @@ impl Projection {
         if has_rows(&value["attachments"]) {
             unavailable.push("Attachment");
         }
+        let bot = self
+            .view
+            .bots
+            .first()
+            .map_or("This bot", |row| row.name.as_str());
+        let card = MobileBotCard::parse(value, bot);
+        if card.is_some() && !has_rows(&value["cards"]) {
+            unavailable.retain(|kind| *kind != "Card");
+        }
         let placeholder = (!unavailable.is_empty())
             .then(|| format!("{} · Open on your computer", unavailable.join(", ")));
         let raw = value["text"].as_str().ok_or_else(RpcError::protocol)?;
         // The host appends a Markdown fallback after this UTF-16 offset. The native
         // transcript already renders its own placeholder for the referenced applet.
-        let words = if placeholder.is_some() {
+        let words = if placeholder.is_some() || card.is_some() {
             value["plainFrom"]
                 .as_u64()
                 .and_then(|offset| {
@@ -421,6 +461,7 @@ impl Projection {
                 text: limited(words, TEXT_BYTES),
                 placeholder,
                 send_keys: super::send::bot_send_keys(value),
+                card,
             },
         );
         while self.messages.len() > MAX_MESSAGES {
@@ -522,11 +563,20 @@ impl Projection {
         }
     }
 
-    fn publish(&self, send: &watch::Sender<MobileBotView>, can_send: bool, can_attach: bool) {
+    fn publish(&self, send: &watch::Sender<MobileBotView>, (can_send, can_attach, full): Access) {
         let mut view = self.view.clone();
         view.can_send = can_send;
         view.can_attach = can_attach;
         view.messages = self.messages.values().cloned().collect();
+        // An ask needs this device at Full. Say so in the computer's words, not with a dead card.
+        if full == Some(false) {
+            for card in view.messages.iter_mut().filter_map(|row| row.card.as_mut()) {
+                if card.kind == MobileBotCardKind::Ask && card.open() {
+                    card.blocked = Some(FULL_NEEDED.into());
+                    card.choices.clear();
+                }
+            }
+        }
         view.reply = self.live.as_ref().map(|reply| reply.text.clone());
         publish(send, view);
     }
@@ -549,6 +599,7 @@ async fn run(
         ),
         None => ("bots", "mousse:bots".into(), "bridge.bots.open", json!({})),
     };
+    let chat = bot.is_some();
     loop {
         statuses.borrow_and_update();
         let result = tokio::select! {
@@ -567,15 +618,25 @@ async fn run(
                         let head = Cursor::parse(&opened["head"])?;
                         let channel = Channel::open(&app.transport, "mousse.botsub").await?;
                         let can_send = info["bots"]["bots.chat.send"].as_u64().unwrap_or(0) >= 1;
-                        Ok((binding, head, channel, can_send, super::send::bot_upload_supported(info)))
+                        // This device's bot level there. Unknown on an older computer or when
+                        // the computer can't say now; every answer is still checked there.
+                        let full = if chat && info["access"].as_u64().unwrap_or(0) >= 1 {
+                            rpc::access_mine(&app.transport)
+                                .await
+                                .ok()
+                                .and_then(|mine| mine["bots"].as_str().map(|level| level == "full"))
+                        } else {
+                            None
+                        };
+                        Ok((binding, head, channel, (can_send, super::send::bot_upload_supported(info), full)))
                     }.await)
                 }
             }) => result.map_err(|error| rpc::call_failure(error.kind)).and_then(|result| result),
         };
         let error = match result {
-            Ok((binding, head, channel, can_send, can_attach)) => tokio::select! {
+            Ok((binding, head, channel, access)) => tokio::select! {
                 _ = stop.changed() => return,
-                result = follow(channel, binding, head, &subject, bot.as_deref(), &send, (can_send, can_attach)) => result.unwrap_err(),
+                result = follow(channel, binding, head, &subject, bot.as_deref(), &send, access) => result.unwrap_err(),
             },
             Err(error) => error,
         };
@@ -610,11 +671,12 @@ async fn follow(
     subject: &str,
     bot: Option<&str>,
     send: &watch::Sender<MobileBotView>,
-    (can_send, can_attach): (bool, bool),
+    (can_send, can_attach, full): Access,
 ) -> Result<std::convert::Infallible, RpcError> {
     if head.epoch == 0 {
         return Err(RpcError::protocol());
     }
+    let access = (bot.is_some() && can_send, bot.is_some() && can_attach, full);
     let mut state = Projection::default();
     let mut cursor = Cursor {
         epoch: head.epoch,
@@ -635,7 +697,7 @@ async fn follow(
     loop {
         let frame = tokio::select! {
             _ = &mut deadline, if !caught => return Err(rpc::call_failure(CallFailureKind::DidNotAnswer)),
-            _ = tick.tick(), if dirty && caught => { state.publish(send, bot.is_some() && can_send, bot.is_some() && can_attach); dirty = false; continue; }
+            _ = tick.tick(), if dirty && caught => { state.publish(send, access); dirty = false; continue; }
             frame = channel.read() => frame?,
         };
         let tag = frame.header["t"].as_str().ok_or_else(RpcError::protocol)?;
@@ -648,7 +710,7 @@ async fn follow(
             }
             "caughtUp" if !recovering && installed => {
                 caught = true;
-                state.publish(send, bot.is_some() && can_send, bot.is_some() && can_attach);
+                state.publish(send, access);
                 dirty = false;
             }
             "snapshotRequired" if !recovering => {

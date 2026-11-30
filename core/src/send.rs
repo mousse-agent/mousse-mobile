@@ -294,6 +294,13 @@ pub struct MobileComposer {
     outbox: Arc<Outbox>,
 }
 
+/// The folder holding every unsent message for one computer.
+pub(crate) fn outbox_root(sandbox: &Path, computer: &str) -> PathBuf {
+    sandbox
+        .join("outbox")
+        .join(format!("computer-{}", hex(&Sha256::digest(computer))))
+}
+
 // Several screen instances can briefly hold the same outbox during navigation.
 fn outbox(path: &Path) -> Arc<Outbox> {
     use std::collections::HashMap;
@@ -402,8 +409,15 @@ impl MobileComposer {
         } else {
             serde_json::to_vec(&(&computer, &thread))
         };
-        let key = Sha256::digest(target.unwrap());
-        let path = sessions.identity.sandbox.join("outbox").join(hex(&key));
+        let key = hex(&Sha256::digest(target.unwrap()));
+        let path = outbox_root(&sessions.identity.sandbox, &computer).join(&key);
+        // Earlier builds kept every outbox directly under `outbox/`. Move one into
+        // its computer's folder when it is first opened, so Forget can find it.
+        let legacy = sessions.identity.sandbox.join("outbox").join(&key);
+        if legacy.is_dir() && !path.exists() {
+            let _ = fs::create_dir_all(path.parent().expect("outbox has a parent"))
+                .and_then(|_| fs::rename(&legacy, &path));
+        }
         Arc::new(Self {
             sessions,
             computer,
@@ -643,7 +657,7 @@ impl MobileComposer {
                 .await)
             })
             .await
-            .map_err(|error| (error.kind, None))
+            .map_err(|error| rpc_failure(rpc::call_failure(error.kind)))
             .and_then(|result| result);
         if let Err((kind, _)) = &result {
             if marker.is_file()
@@ -776,7 +790,7 @@ impl MobileComposer {
                     Ok(put(&app.transport, name, file, offset, item.size).await)
                 })
                 .await
-                .map_err(|error| (error.kind, None))?
+                .map_err(|error| rpc_failure(rpc::call_failure(error.kind)))?
                 .map_err(rpc_failure)?;
         }
         Ok(open)

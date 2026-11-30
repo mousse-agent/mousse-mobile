@@ -77,6 +77,22 @@ is needed.
 - **Question and approval:** Trigger a model question and a tool approval,
   answer the question and resolve the approval from the phone. The desktop run
   should receive each choice and continue or stop according to it.
+- **Bot asks, questions and held actions:** In a shared bot's chat, have the
+  bot ask a question, ask for a permission and hold an action. Answer the
+  question on the phone; the bot should continue. Send one held action and
+  say Not now to another; the desktop should show each as sent or not sent.
+  Answer a card on the desktop first; the phone card should settle without
+  the phone sending anything. With the phone below Full access, a permission
+  ask should show the computer's reason instead of Allow.
+- **Turn outcomes:** Stop a running turn and make one fail at the provider.
+  The phone should show Stopped and the provider error (with its reference)
+  where the desktop shows them.
+- **Copy:** Copy a whole reply and a code block. Each button should show
+  Copied with a check for two seconds, and the clipboard should hold the
+  full text.
+- **Removed phone:** Remove the phone on the desktop. The phone should say the
+  computer removed it. Forget the computer on the phone, pair again, and
+  open a thread.
 - **Stop, Steer and model picker:** Pick a model and start a long reply. Send a
   steer message while it runs, then stop it. The selected model should run,
   the steer should reach the run and Stop should end it.

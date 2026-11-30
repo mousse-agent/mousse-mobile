@@ -166,6 +166,35 @@ impl MobileSessions {
         }
     }
 
+    /// Delete what this phone keeps for one computer: its pin and route record,
+    /// relay credentials and manifest, and unsent messages. The phone's own key
+    /// stays because every pairing shares it. Pairing again starts clean.
+    pub fn forget(&self, computer: String) -> Result<(), PairingError> {
+        let pin = mousse_net_io::store::identity_from_hex(&computer)
+            .ok()
+            .filter(|pin| mousse_net_io::store::hex(pin.as_bytes()) == computer)
+            .ok_or(PairingError::WrongState)?;
+        {
+            let mut state = self.book.state.lock().unwrap();
+            self.identity
+                .peers()
+                .update(|peers| peers.retain(|peer| peer.identity != computer))?;
+            // Stops the session to that computer before its files go.
+            self.reconcile(&mut state)?;
+        }
+        let gone = |result: std::io::Result<()>| match result {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                Err(PairingError::Storage)
+            }
+            _ => Ok(()),
+        };
+        gone(self.identity.relay().forget(&pin))?;
+        gone(std::fs::remove_dir_all(crate::app_session::outbox_root(
+            &self.identity.sandbox,
+            &computer,
+        )))
+    }
+
     pub fn statuses(&self) -> SessionStatuses {
         self.book.statuses.borrow().clone()
     }

@@ -48,7 +48,13 @@ struct BotsView: View {
                                         Text(message.owner ? "You" : state.bots.first?.name ?? bot?.name ?? "Bot")
                                             .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                                     }
-                                    if !message.text.isEmpty { Text(message.text) }
+                                    if !message.text.isEmpty {
+                                        Text(message.text).textSelection(.enabled)
+                                        CopyButton(text: message.text)
+                                    }
+                                    if let card = message.card, let watcher {
+                                        BotCardView(card: card) { await watcher.answer(card: card.id, choice: $0) }
+                                    }
                                     if let placeholder = message.placeholder {
                                         Text(placeholder).font(.subheadline).foregroundStyle(.secondary)
                                             .padding(MousseTokens.gap)
