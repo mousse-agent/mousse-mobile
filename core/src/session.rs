@@ -626,13 +626,6 @@ async fn run_peer(
                 drop(timer);
                 let app = Arc::new(AppConnection::new(transport, hello));
                 let connection = &app.transport;
-                // The first screen needs what the computer offers; ask now.
-                tokio::spawn({
-                    let app = app.clone();
-                    async move {
-                        let _ = app.info().await;
-                    }
-                });
                 update(
                     &book,
                     &link,
