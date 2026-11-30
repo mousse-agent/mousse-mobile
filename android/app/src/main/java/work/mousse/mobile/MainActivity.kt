@@ -117,7 +117,7 @@ internal fun MousseApp(
                 when {
                     pairing == null || sessions == null ->
                         StateView(MousseIcons.alert, "Couldn’t open pairing on this device.", tone = Tone.Danger)
-                    !paired -> PairingScreen(pairing, onDone = { setShowingPairing(false) })
+                    !paired -> PairingScreen(pairing, onDone = { setShowingPairing(false) }, closable = false)
                     showingPairing -> {
                         BackHandler { setShowingPairing(false) }
                         PairingScreen(pairing, onDone = { setShowingPairing(false) })

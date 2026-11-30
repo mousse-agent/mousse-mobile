@@ -19,5 +19,7 @@ not available yet and have no date.
 - [ ] **M11** Terminals (deferred)
 - [ ] Voice dictation
 - [x] **M12** Local release builds and an Android test build on Releases
+- [x] **M21** One home across every paired computer: threads, bots and usage together, new threads in any project ([phone home](phone-home.md))
+- [ ] **M21** One pairing that brings in all of a desktop's linked computers (needs a desktop and mousse-net change; see [phone home](phone-home.md))
 - [ ] **M12** iPhone test build, and real-phone checks for every route
 - [ ] Google Play and TestFlight

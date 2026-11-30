@@ -101,10 +101,16 @@ const device = simctlSet ? {
   type: (text) => tool("mobile_type_keys", { text }),
   swipe: (direction) => tool("mobile_swipe_on_screen", { direction }),
   back: () => tool("mobile_press_button", { button: args.platform === "ios" ? "HOME" : "BACK" }),
-  // The launch splash has no text; wait until the app shows some.
+  // The launch splash has no text; wait until the app shows some. The status bar always has text (the clock), so it
+  // doesn't count, and while the launcher (or any other app, by its `package:id/` ids) still shows, it isn't the app.
   ready: async () => {
     for (let attempt = 0; attempt < 30; attempt++) {
-      if ((await elements()).some((item) => item.text || item.label)) return;
+      // A screen dump can fail while the app is still starting; try again.
+      const all = await elements().catch(() => []);
+      const shown = all.filter((item) => !item.identifier?.startsWith("com.android.systemui"));
+      const other = shown.some((item) => /^[\w.]+:id\//.test(item.identifier ?? "") &&
+        !item.identifier.startsWith("android:") && !item.identifier.startsWith(`${args.app}:`));
+      if (!other && shown.some((item) => item.text || item.label)) return;
       await sleep(300);
     }
   },

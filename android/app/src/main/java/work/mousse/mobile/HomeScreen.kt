@@ -186,7 +186,6 @@ private fun HomeTabs(
                 SelectionActions(view, home, selected)
             } else {
                 HomeTitleBar("Mousse") {
-                    if (tab == TAB_THREADS) IconButton(MousseIcons.plus, "New thread", newThread, tint = Mousse.colors.text)
                     IconButton(MousseIcons.settings, "Settings", { open(Above.Settings) }, tint = Mousse.colors.text)
                 }
             }
@@ -210,12 +209,16 @@ private fun HomeTabs(
     }
 }
 
-/** The quiet lines above a list for computers that can't be reached now. */
-private fun LazyListScope.unreachable(view: MobileHomeView) {
+/** The quiet lines above a list for computers that can't be reached now; [bots] for the Bots tab's list. */
+private fun LazyListScope.unreachable(view: MobileHomeView, bots: Boolean = false) {
     val quiet = view.computers.filter { it.kind != ComputerStatusKind.ONLINE && it.kind != ComputerStatusKind.CONNECTING }
     items(quiet, key = { "quiet-${it.id}" }) { computer ->
         val words = when (computer.kind) {
-            ComputerStatusKind.OFFLINE -> if (computer.threads > 0u) "${computer.name} is offline · showing saved threads" else "${computer.name} is offline"
+            ComputerStatusKind.OFFLINE -> when {
+                bots && view.bots.any { it.computer == computer.id } -> "${computer.name} is offline · showing saved bots"
+                !bots && computer.threads > 0u -> "${computer.name} is offline · showing saved threads"
+                else -> "${computer.name} is offline"
+            }
             ComputerStatusKind.UPDATE_NEEDED -> "${computer.name} needs an update"
             ComputerStatusKind.ACCESS_DENIED -> "${computer.name} no longer accepts this phone"
             else -> computer.name
@@ -497,7 +500,7 @@ private fun BotsTab(view: MobileHomeView, home: MobileHome, query: String, setQu
             item(key = "search") {
                 SearchField(query, setQuery, "Search bots", Modifier.padding(horizontal = MousseTokens.space4, vertical = MousseTokens.space2))
             }
-            unreachable(view)
+            unreachable(view, bots = true)
             when {
                 bots.isEmpty() && view.botsLoading -> item(key = "loading") { SkeletonRows(4) }
                 bots.isEmpty() && view.bots.isEmpty() -> item(key = "empty") {
