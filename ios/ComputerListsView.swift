@@ -17,7 +17,7 @@ struct ComputerListsView: View {
                 ForEach(computers, id: \.identity) { computer in
                     NavigationLink(destination: ComputerThreadsView(sessions: sessions, computer: computer)) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(computer.name)
+                            Text(computer.name).font(.headline)
                             Text(computer.kind.label)
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
@@ -25,6 +25,7 @@ struct ComputerListsView: View {
                     }
                 }
             }
+            .mousseList()
             .navigationTitle("Computers")
             .toolbar {
                 Button("Pair a computer") {
@@ -81,7 +82,7 @@ private struct ComputerThreadsView: View {
                 ForEach(state.threads, id: \.id) { thread in
                     NavigationLink(destination: ThreadView(sessions: sessions, computer: computer.identity, thread: thread)) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(thread.title)
+                            Text(thread.title).font(.headline)
                             Text(thread.project ?? "No project")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
@@ -93,6 +94,7 @@ private struct ComputerThreadsView: View {
                 }
             }
         }
+        .mousseList()
         .navigationTitle(computer.name)
         .task(id: computer.identity) {
             do {

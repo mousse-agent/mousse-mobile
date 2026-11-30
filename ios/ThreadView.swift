@@ -9,6 +9,7 @@ struct ThreadView: View {
     @State private var failed = false
     @State private var positioned = false
     @State private var composer: MobileComposer?
+    @State private var composing = false
     @State private var media: MobileThreadMedia?
     @State private var expanded: String?
     @State private var fullText: String?
@@ -41,6 +42,8 @@ struct ThreadView: View {
                     }
                     ForEach(Array(state.messages.enumerated()), id: \.offset) { index, message in
                         messageRow(message, index: index, rows: state.messages)
+                            .listRowBackground(MousseTokens.canvas)
+                            .listRowSeparator(.hidden)
                             .id(message.id + String(index))
                     }
                     if let watcher { ThreadControls(controls: watcher.controls(), state: state) }
@@ -50,6 +53,10 @@ struct ThreadView: View {
                 } else {
                     ProgressView("Loading conversation…")
                 }
+            }
+            .mousseList()
+            .mousseKeyboardAnchor(enabled: composing && state?.viewingHistory != true) {
+                scroll.scrollTo("latest-message", anchor: .bottom)
             }
             .onChange(of: state?.loaded) { loaded in
                 if loaded == true {
@@ -67,7 +74,8 @@ struct ThreadView: View {
                     composer: composer,
                     working: state?.working == true,
                     controls: watcher?.controls(),
-                    runId: state?.runId
+                    runId: state?.runId,
+                    onFocusChange: { composing = $0 }
                 )
             }
         }
@@ -165,6 +173,9 @@ struct ThreadView: View {
                 }
             }
         }
+        .padding(MousseTokens.gap)
+        .background(row.role == "user" ? MousseTokens.bubble : Color.clear,
+                    in: RoundedRectangle(cornerRadius: MousseTokens.bubbleRadius))
         .padding(.vertical, 3)
     }
 }

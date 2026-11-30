@@ -144,7 +144,7 @@ private fun Threads(sessions: MobileSessions, identity: String, openBots: () -> 
 @Composable
 private fun ListRow(title: String, detail: String? = null, activity: String? = null, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Text(title, style = MaterialTheme.typography.bodyLarge)
+        Text(title, style = MaterialTheme.typography.titleMedium)
         detail?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         activity?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     }

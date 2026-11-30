@@ -1,0 +1,7 @@
+<resources>
+    <style name="MousseTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/mousse_launch_background</item>
+        <item name="android:windowSplashScreenBackground">@color/mousse_launch_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+    </style>
+</resources>

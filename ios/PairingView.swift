@@ -61,6 +61,7 @@ struct PairingView: View {
             .padding(24)
             .frame(maxWidth: .infinity)
         }
+        .mousseList()
         .sheet(isPresented: $scanner) {
             VStack(alignment: .leading, spacing: 16) {
                 HStack {

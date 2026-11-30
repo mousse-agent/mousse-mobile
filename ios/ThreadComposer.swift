@@ -9,6 +9,8 @@ struct ThreadComposer: View {
     var runId: String? = nil
     var enabled = true
     var photoLimit = 16
+    var onFocusChange: (Bool) -> Void = { _ in }
+    @FocusState private var messageFocused: Bool
     @State private var text = ""
     @State private var photos: [MobilePhoto] = []
     @State private var picking = false
@@ -39,7 +41,10 @@ struct ThreadComposer: View {
                         .disabled(sending || pending || photos.count >= photoLimit)
                 }
                 TextField("Message", text: $text)
-                    .textFieldStyle(.roundedBorder)
+                    .focused($messageFocused)
+                    .textFieldStyle(.plain)
+                    .padding(MousseTokens.gap)
+                    .background(MousseTokens.bubble, in: RoundedRectangle(cornerRadius: MousseTokens.cardRadius))
                     .disabled(sending || pending)
                 Button(sending ? "Sending…" : pending ? "Retry" : working ? "Queue message" : "Send") {
                     sending = true
@@ -58,6 +63,7 @@ struct ThreadComposer: View {
                         }
                     }
                 }
+                .buttonStyle(.borderedProminent)
                 .disabled(sending || (!pending && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && photos.isEmpty))
             }
             if working, let controls, let runId, !pending, photos.isEmpty {
@@ -78,9 +84,12 @@ struct ThreadComposer: View {
                 .disabled(sending || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
+        .onChange(of: messageFocused, perform: onFocusChange)
         .disabled(!enabled)
-        .padding(8)
-        .background(.regularMaterial)
+        .padding(MousseTokens.gap)
+        .background(MousseTokens.raised, in: RoundedRectangle(cornerRadius: MousseTokens.bubbleRadius))
+        .padding(.horizontal, MousseTokens.gap)
+        .background(MousseTokens.canvas)
         .onAppear { pending = composer.hasPending() }
         .confirmationDialog("Discard pending message?", isPresented: $discarding) {
             Button("Discard", role: .destructive) {

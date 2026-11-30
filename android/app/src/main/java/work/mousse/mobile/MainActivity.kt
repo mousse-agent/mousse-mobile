@@ -8,15 +8,13 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import java.io.File
@@ -62,11 +60,8 @@ class MainActivity : ComponentActivity() {
         pairing = screen
         receiveLink(intent)
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme(
-                background = Color(0xFF1B1C23),
-                primary = Color(0xFFC5A7D9),
-            )) {
-                Surface(modifier = Modifier.fillMaxSize()) {
+            MousseTheme {
+                Surface(modifier = Modifier.fillMaxSize().imePadding()) {
                     when {
                         screen == null || sessions == null -> Text("Couldn’t open pairing on this device.")
                         showingPairing -> {

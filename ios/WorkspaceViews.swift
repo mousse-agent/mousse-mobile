@@ -32,6 +32,7 @@ struct WorkspaceFilesView: View {
                 ProgressView("Loading files…")
             }
         }
+        .mousseList()
         .navigationTitle(title)
         .task(id: reload) {
             error = nil
