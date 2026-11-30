@@ -56,9 +56,13 @@ struct ComposerSettings: View {
                         Text(error.reason)
                     } else if let catalog {
                         switch picker {
-                        case .model: modelRows(catalog.choices)
+                        case .model:
+                            if catalog.canSetModel { modelRows(catalog.choices) }
+                            else { Text("Update Mousse on this computer to change models.") }
                         case .effort:
-                            if let model, !model.efforts.isEmpty {
+                            if !catalog.canSetModel {
+                                Text("Update Mousse on this computer to change effort.")
+                            } else if let model, !model.efforts.isEmpty {
                                 Button("Default") { saveModel(model, effort: nil) }
                                 ForEach(model.efforts, id: \.self) { effort in
                                     Button(effort.capitalized) { saveModel(model, effort: effort) }

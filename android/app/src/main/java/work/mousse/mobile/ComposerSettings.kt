@@ -138,6 +138,8 @@ internal fun ComposerSettings(
         val error = current?.failure
         if (current == null || error != null) {
             Text(error?.reason ?: "Loading settings…", Modifier.padding(20.dp))
+        } else if (open != SettingsPicker.Access && !current.canSetModel) {
+            GroupLabel("Update Mousse on this computer to change ${open.name.lowercase()}.")
         } else when (open) {
             SettingsPicker.Model -> {
                 OutlinedTextField(query, { query = it }, singleLine = true, label = { Text("Search models") },

@@ -233,12 +233,28 @@ impl MobileModelSelection {
     }
 }
 
+fn settings_method_version(method: &str) -> Option<u64> {
+    match method {
+        "routed.threads.setModel" => Some(2),
+        "routed.threads.setPermissionMode" => Some(3),
+        _ => None,
+    }
+}
+
+fn offers_method(info: &Value, method: &str, minimum: u64) -> bool {
+    method
+        .strip_prefix("routed.")
+        .and_then(|name| info["routed"][name].as_u64())
+        .is_some_and(|version| version >= minimum)
+}
+
 const ACCESS: [&str; 4] = ["ask", "accept_edits", "auto", "full"];
 
 #[derive(Clone, Debug, Default, uniffi::Record)]
 pub struct MobileModels {
     pub revision: Option<String>,
     pub choices: Vec<MobileModel>,
+    pub can_set_model: bool,
     pub default_model: Option<MobileModelSelection>,
     pub default_access: Option<String>,
     pub access_choices: Vec<String>,
@@ -282,6 +298,16 @@ impl MobileThreadActions {
             &self.computer,
             true,
             |app| async move {
+                if let Some(required) = settings_method_version(method) {
+                    let info = match app.info().await {
+                        Ok(info) => info,
+                        Err(RpcError::App(super::AppError::Net(error))) => return Err(error),
+                        Err(error) => return Ok(Err(error)),
+                    };
+                    if !offers_method(info, method, required) {
+                        return Ok(Err(rpc::call_failure(CallFailureKind::UpdateNeeded)));
+                    }
+                }
                 if let Some(request) = answers_request {
                     if !state.borrow().requests.contains(&request) {
                         return Ok(Err(expired_request()));
@@ -349,19 +375,27 @@ impl MobileThreadActions {
             &self.computer,
             false,
             |app| async move {
+                let info = match app.info().await {
+                    Ok(info) => info,
+                    Err(RpcError::App(super::AppError::Net(error))) => return Err(error),
+                    Err(error) => return Ok(Err(error)),
+                };
+                let can_set_model = offers_method(info, "routed.threads.setModel", 2);
+                let can_set_access = offers_method(info, "routed.threads.setPermissionMode", 3);
                 Ok(rpc::routed(
                     &app.transport,
                     "routed.composer.options",
                     json!({"threadId":self.thread}),
                 )
-                .await)
+                .await
+                .map(|value| (value, can_set_model, can_set_access)))
             },
         ))
         .await
         .and_then(|result| result.map_err(|failure| rpc::call_failure(failure.kind)))
         .and_then(|result| result);
         match result {
-            Ok(value) => {
+            Ok((value, can_set_model, can_set_access)) => {
                 let choices = value["providers"]
                     .as_array()
                     .into_iter()
@@ -404,6 +438,7 @@ impl MobileThreadActions {
                     .map(str::to_owned);
                 let access_choices = permission["limit"]
                     .as_str()
+                    .filter(|_| can_set_access)
                     .and_then(|limit| ACCESS.iter().position(|mode| *mode == limit))
                     .map(|index| {
                         ACCESS[..=index]
@@ -415,6 +450,7 @@ impl MobileThreadActions {
                 MobileModels {
                     revision,
                     choices,
+                    can_set_model,
                     default_model: MobileModelSelection::parse(&value["defaultModel"]),
                     default_access,
                     access_choices,
