@@ -6,7 +6,6 @@ struct ThreadControls: View {
     let state: MobileConversation
     @State private var busy = false
     @State private var failure: String?
-    @State private var guidance = ""
     @State private var picking = false
     @State private var models: MobileModels?
 
@@ -15,16 +14,7 @@ struct ThreadControls: View {
         if let run = state.runId, state.working {
             Button("Stop", role: .destructive) { perform { await controls.stopTurn(run: run) } }
                 .disabled(busy)
-            TextField("Steer", text: $guidance)
-                .onChange(of: run) { _ in guidance = "" }
-            Button("Steer") {
-                let text = guidance
-                perform {
-                    let result = await controls.steer(run: run, text: text)
-                    if result == nil { guidance = "" }
-                    return result
-                }
-            }.disabled(busy || guidance.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
         }
         Button(state.modelId.map { "Model: \($0)" } ?? "Choose model") { picking = true }
             .disabled(busy || state.failure != nil || !state.loaded)

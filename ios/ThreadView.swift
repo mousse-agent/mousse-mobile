@@ -57,7 +57,12 @@ struct ThreadView: View {
         }
         .safeAreaInset(edge: .bottom) {
             if let composer, state?.loaded == true {
-                ThreadComposer(composer: composer, working: state?.working == true)
+                ThreadComposer(
+                    composer: composer,
+                    working: state?.working == true,
+                    controls: watcher?.controls(),
+                    runId: state?.runId
+                )
             }
         }
         .navigationTitle(thread.title)

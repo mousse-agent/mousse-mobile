@@ -22,7 +22,6 @@ internal fun ThreadControls(controls: MobileThreadActions, state: MobileConversa
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var failure by remember { mutableStateOf<String?>(null) }
-    var guidance by remember(state.runId) { mutableStateOf("") }
     var picking by remember { mutableStateOf(false) }
     fun perform(action: suspend () -> MobileActionFailure?) {
         if (busy) return
@@ -40,11 +39,7 @@ internal fun ThreadControls(controls: MobileThreadActions, state: MobileConversa
         failure?.let { Text(it) }
         state.runId?.takeIf { state.working }?.let { run ->
             TextButton(enabled = !busy, onClick = { perform { controls.stopTurn(run) } }) { Text("Stop") }
-            OutlinedTextField(guidance, { guidance = it }, label = { Text("Steer") })
-            TextButton(enabled = !busy && guidance.isNotBlank(), onClick = {
-                val message = guidance
-                perform { controls.steer(run, message).also { if (it == null) guidance = "" } }
-            }) { Text("Steer") }
+
         }
         TextButton(enabled = !busy && state.failure == null && state.loaded, onClick = { picking = true }) {
             Text(state.modelId?.let { "Model: $it" } ?: "Choose model")

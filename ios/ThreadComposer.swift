@@ -5,6 +5,8 @@ import ImageIO
 struct ThreadComposer: View {
     let composer: MobileComposer
     let working: Bool
+    let controls: MobileThreadActions?
+    let runId: String?
     @State private var text = ""
     @State private var photos: [MobilePhoto] = []
     @State private var picking = false
@@ -53,6 +55,23 @@ struct ThreadComposer: View {
                     }
                 }
                 .disabled(sending || (!pending && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && photos.isEmpty))
+            }
+            if working, let controls, let runId, !pending, photos.isEmpty {
+                Button("Steer") {
+                    sending = true
+                    notice = nil
+                    let draft = text
+                    Task {
+                        let failure = await controls.steer(run: runId, text: draft)
+                        sending = false
+                        if let failure {
+                            notice = failure.reason
+                        } else {
+                            text = ""
+                        }
+                    }
+                }
+                .disabled(sending || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         .padding(8)

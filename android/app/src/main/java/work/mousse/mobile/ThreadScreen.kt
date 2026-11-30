@@ -114,7 +114,7 @@ internal fun ThreadScreen(sessions: MobileSessions, computer: String, thread: St
                     }
                 }
             }
-            if (current.loaded) ThreadComposer(composer, current.working)
+            if (current.loaded) ThreadComposer(composer, current.working, controls, current.runId)
         }
     }
 }

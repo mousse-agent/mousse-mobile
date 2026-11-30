@@ -5,8 +5,8 @@
 use base64ct::{Base64, Encoding};
 use mousse_mobile_core::{
     CallFailureKind, ComputerStatusKind, IdentityError, InvitationArrival, MobileComposer,
-    MobileIdentity, MobilePairing, MobileSessions, MobileThread, PairingAttempt, PairingError, PairingStep,
-    PlatformIdentitySigner,
+    MobileIdentity, MobilePairing, MobileSessions, MobileThread, PairingAttempt, PairingError,
+    PairingStep, PlatformIdentitySigner,
 };
 use mousse_net_core::{
     grants::{OwnerRef, Role},
@@ -92,7 +92,9 @@ impl RpcFixture {
             fixture.handle(stream).await;
             return;
         }
-        let Self::Actions(fixture) = self else { unreachable!() };
+        let Self::Actions(fixture) = self else {
+            unreachable!()
+        };
         let (mut reader, writer) = stream.split();
         if let Some(reply) = fixture(read_rpc(&mut reader).await) {
             write_rpc(&writer, reply).await;
