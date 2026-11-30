@@ -10,6 +10,11 @@ mkdir -p "$out"
 cd "$root/core"
 cargo build --locked --release --features bindgen --bin uniffi-bindgen
 
+version=$(sed -n 's/^version=//p' "$root/version.properties")
+build=$(sed -n 's/^build=//p' "$root/version.properties")
+sdk=iphonesimulator
+swift_target=arm64-apple-ios15.0-simulator
+platform=iPhoneSimulator
 profile=release
 swift_optimization=(-O)
 if [[ "${1:-}" == --debug-simulator ]]; then
@@ -23,6 +28,13 @@ else
 fi
 
 sim="$CARGO_TARGET_DIR/aarch64-apple-ios-sim/$profile/$lib"
+app_lib="$sim"
+if [[ "${1:-}" == --release-device ]]; then
+  sdk=iphoneos
+  swift_target=arm64-apple-ios15.0
+  platform=iPhoneOS
+  app_lib="$CARGO_TARGET_DIR/aarch64-apple-ios/release/$lib"
+fi
 gen="$out/generated"
 headers="$out/headers"
 framework="$out/MousseMobileCore.xcframework"
@@ -39,13 +51,16 @@ if [[ "$profile" == release ]]; then
     -library "$sim" -headers "$headers" -output "$framework"
 fi
 
-xcrun -sdk iphonesimulator swiftc \
-  -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
-  -target arm64-apple-ios15.0-simulator -parse-as-library \
+xcrun -sdk "$sdk" swiftc \
+  -sdk "$(xcrun --sdk "$sdk" --show-sdk-path)" \
+  -target "$swift_target" -parse-as-library \
   -module-name Mousse -I "$headers" "${swift_optimization[@]}" \
   "$gen/mousse_mobile_core.swift" "$root"/ios/*.swift \
-  "$sim" -o "$app/Mousse"
+  "$app_lib" -o "$app/Mousse"
 cp "$root/ios/Info.plist" "$app/"
+plutil -replace CFBundleShortVersionString -string "$version" "$app/Info.plist"
+plutil -replace CFBundleVersion -string "$build" "$app/Info.plist"
+plutil -replace CFBundleSupportedPlatforms.0 -string "$platform" "$app/Info.plist"
 if [[ "${MOUSSE_IOS_SKIP_CODESIGN:-0}" != 1 ]]; then
   codesign --force --sign - --timestamp=none "$app"
 fi

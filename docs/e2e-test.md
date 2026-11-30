@@ -1,0 +1,96 @@
+# Test Mousse on real phones
+
+Use an arm64 Android phone and, where available, phones on iOS 15 and the latest
+iOS. Use a desktop with an existing long test thread and a working model.
+Record the app build, phone OS, desktop engine version and result for each row.
+
+## Install or rebuild
+
+- Android: copy `Mousse.apk` to the phone, open it and allow installs from the
+  app opening it if prompted. If Android reports a signature mismatch with a
+  debug install, uninstall the debug copy first. This erases its pairings.
+- iOS: unzip `Mousse.xcarchive.zip` on the Mac. Plug in a phone covered by
+  the provisioning profile, unlock it and trust the Mac. In Xcode, open
+  **Window → Devices and Simulators**, select the phone, and add
+  `Products/Applications/Mousse.app` from inside the archive. Enable Developer
+  Mode in **Settings → Privacy & Security** if prompted. Alternatively, on
+  current iOS use `xcrun devicectl device install app --device <device> <Mousse.app>`.
+- From the current main checkout, run `scripts/release-android.sh` or
+  `scripts/release-ios.sh`. Set `ANDROID_HOME` to the installed Android SDK on
+  the Mac and use JDK 17 for Android. Android reads the existing upload-key
+  properties from `MOUSSE_ANDROID_SIGNING_PROPERTIES` or the Mac keys folder.
+  For iOS, set `MOUSSE_IOS_PROFILE` to a local development or ad hoc profile
+  path and `MOUSSE_IOS_IDENTITY` to its certificate SHA-1 from
+  `security find-identity -v -p codesigning`. Without those settings the iOS
+  command makes an unsigned archive.
+- Both scripts write to `/Volumes/xt1/plusy/release/<version>/` by default.
+  Check each platform's files with `shasum -a 256 -c SHA256SUMS.android` or
+  `shasum -a 256 -c SHA256SUMS.ios` in that folder. Set the app version and
+  build in `version.properties` and increase the build for each new upload.
+
+Android uses Internet and network-state access for connections, the camera
+for QR codes and AndroidX's app-only receiver permission. The photo picker
+grants access to selected pictures. Android blocks platform cleartext
+traffic. Direct pairing uses the Rust engine's encrypted transport over raw
+TCP, and remote routes use secure WebSockets. No platform cleartext exception
+is needed.
+
+## Check on each phone
+
+- **QR:** Open the in-app scanner and accept camera access. Scan the desktop QR
+  and approve on the desktop if prompted. The computer should appear online.
+- **Wi-Fi only:** Turn off mobile data and remote routes, leave both devices
+  on the same Wi-Fi and pair with a fresh LAN invitation. On iOS allow Local
+  Network access. The computer should pair and its threads should open
+  without internet access.
+- **Link and code:** Open a fresh pairing link, enter the desktop's six-digit
+  code, and finish pairing. The correct computer should appear.
+- **Pair with IP:** This build pins engine 1.3 and cannot complete this flow.
+  When a build includes engine 1.4, enter the desktop IP, port and code, then
+  approve on the desktop. The phone should show Waiting for Allow, then connect.
+- **Wi-Fi and mobile data:** With a remote route available, open a thread,
+  turn off Wi-Fi, then turn it back on. The same thread should recover in
+  five seconds on mobile data and return to LAN without repeating a send.
+- **Lock and unlock:** Lock the phone while a thread is open. Unlock and return
+  to Mousse. The thread should reconnect and catch up.
+- **Cloudflare tunnel:** Force the tunnel route with the phone off the LAN.
+  Pair using its invitation, reopen the app and open a thread.
+- **Own relay:** Repeat with a self-hosted relay and its invitation. The
+  computer should reconnect and the thread should open.
+- **Mousse Plus relay:** Repeat with a host that has production Plus enabled
+  and no other reachable route. The thread should open after a cold start.
+  Production Plus still needs this check.
+- **Lists:** Open the computers and threads lists, then create a thread on
+  desktop. The phone should show the right computers and one new thread row.
+- **Large thread:** Open a thread with over 200 messages and tap Load earlier
+  messages. Recent messages should appear first and the earlier page should
+  add messages without duplicates.
+- **Live model:** Send a prompt that produces a few paragraphs. The reply
+  should grow on the phone and settle as a single reply.
+- **Text and photos:** Send text with pictures chosen in the native photo
+  picker. The desktop should receive one message with the selected photos.
+- **Interrupted upload:** Cut the connection during a large photo upload and
+  restore it. The upload should resume and deliver the message once.
+- **Bots:** Share a bot with the phone on desktop. Open Bots, tap the bot and
+  send a message. The list and chat should show its face and the chat should
+  show the reply.
+- **Question and approval:** Trigger a model question and a tool approval,
+  answer the question and resolve the approval from the phone. The desktop run
+  should receive each choice and continue or stop according to it.
+- **Stop, Steer and model picker:** Pick a model and start a long reply. Send a
+  steer message while it runs, then stop it. The selected model should run,
+  the steer should reach the run and Stop should end it.
+- **Terminal and files:** Open a terminal and run a harmless command,
+  then open and download a workspace file. The terminal should show the
+  output and the downloaded file should match the one on the computer.
+
+## Store uploads later
+
+- Google Play needs a Play Console app for `work.mousse.mobile`, Play App
+  Signing and the registered upload certificate. Upload the signed
+  `Mousse.aab` to the selected testing track when ready. A Play build can
+  replace the sideloaded APK only when both carry the same app-signing key.
+- TestFlight needs the registered `work.mousse.mobile` bundle ID, a matching
+  App Store Connect app, an Apple Distribution identity and an App Store
+  provisioning profile. Use that profile and identity to build the upload
+  IPA, then validate the app and its store assets before uploading.
