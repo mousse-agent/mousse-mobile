@@ -54,12 +54,7 @@ private struct WorkspaceFileView: View {
             if let error {
                 Text(error).padding()
             } else if let text {
-                ScrollView([.vertical, .horizontal]) {
-                    Text(text).font(.system(.footnote, design: .monospaced))
-                        .fixedSize(horizontal: true, vertical: true)
-                        .textSelection(.enabled)
-                        .padding()
-                }
+                WorkspaceTextView(text: text)
             } else if let image {
                 Image(uiImage: image).resizable().scaledToFit().accessibilityLabel(file.name)
             } else {
@@ -89,4 +84,22 @@ private struct WorkspaceFileView: View {
             catch { if !Task.isCancelled { self.error = "Couldn’t open this file." } }
         }
     }
+}
+
+private struct WorkspaceTextView: UIViewRepresentable {
+    let text: String
+
+    func makeUIView(context: Context) -> UITextView {
+        let view = UITextView()
+        view.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+        view.textColor = .label
+        view.backgroundColor = .systemBackground
+        view.isEditable = false
+        view.isSelectable = true
+        view.textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
+        view.text = text
+        return view
+    }
+
+    func updateUIView(_ view: UITextView, context: Context) {}
 }

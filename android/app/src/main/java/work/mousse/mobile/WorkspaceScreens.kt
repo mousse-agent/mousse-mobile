@@ -4,16 +4,13 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -123,12 +120,15 @@ private fun WorkspaceFile(workspace: MobileWorkspace, path: String) {
     val bitmap = image
     when {
         error != null -> Text(error.orEmpty(), Modifier.padding(16.dp))
-        text != null -> SelectionContainer {
-            Text(
-                text,
-                Modifier.verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState()).padding(12.dp),
-                fontFamily = FontFamily.Monospace,
-            )
+        text != null -> {
+            val lines = remember(text) { text.lineSequence().toList() }
+            SelectionContainer {
+                LazyColumn(Modifier.padding(horizontal = 12.dp)) {
+                    items(lines) { line ->
+                        Text(line.ifEmpty { " " }, fontFamily = FontFamily.Monospace)
+                    }
+                }
+            }
         }
         bitmap != null -> Image(bitmap.asImageBitmap(), path.substringAfterLast('/'), Modifier.fillMaxWidth())
         else -> Text("Opening file…", Modifier.padding(16.dp))
