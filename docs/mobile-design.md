@@ -22,3 +22,6 @@ Android uses the client's mipmap foreground, background and legacy round and
 square icons. The themed icon uses the foreground alpha. iOS uses the client's
 1024-pixel universal AppIcon and compiles platform icon sizes with actool.
 No fonts are bundled.
+
+The palette and dimensions live in `design/mobile-tokens.json`. Run
+`python3 scripts/generate-mobile-tokens.py` after changing them.

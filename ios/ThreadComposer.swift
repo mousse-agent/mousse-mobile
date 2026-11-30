@@ -40,8 +40,8 @@ struct ThreadComposer: View {
                 }
                 TextField("Message", text: $text)
                     .textFieldStyle(.plain)
-                    .padding(MousseStyle.gap)
-                    .background(MousseStyle.bubble, in: RoundedRectangle(cornerRadius: MousseStyle.cardRadius))
+                    .padding(MousseTokens.gap)
+                    .background(MousseTokens.bubble, in: RoundedRectangle(cornerRadius: MousseTokens.cardRadius))
                     .disabled(sending || pending)
                 Button(sending ? "Sending…" : pending ? "Retry" : working ? "Queue message" : "Send") {
                     sending = true
@@ -82,10 +82,10 @@ struct ThreadComposer: View {
             }
         }
         .disabled(!enabled)
-        .padding(MousseStyle.gap)
-        .background(MousseStyle.raised, in: RoundedRectangle(cornerRadius: MousseStyle.bubbleRadius))
-        .padding(.horizontal, MousseStyle.gap)
-        .background(MousseStyle.canvas)
+        .padding(MousseTokens.gap)
+        .background(MousseTokens.raised, in: RoundedRectangle(cornerRadius: MousseTokens.bubbleRadius))
+        .padding(.horizontal, MousseTokens.gap)
+        .background(MousseTokens.canvas)
         .onAppear { pending = composer.hasPending() }
         .confirmationDialog("Discard pending message?", isPresented: $discarding) {
             Button("Discard", role: .destructive) {

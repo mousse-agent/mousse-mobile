@@ -41,7 +41,7 @@ struct ThreadView: View {
                     }
                     ForEach(Array(state.messages.enumerated()), id: \.offset) { index, message in
                         messageRow(message, index: index, rows: state.messages)
-                            .listRowBackground(MousseStyle.canvas)
+                            .listRowBackground(MousseTokens.canvas)
                             .listRowSeparator(.hidden)
                             .id(message.id + String(index))
                     }
@@ -168,9 +168,9 @@ struct ThreadView: View {
                 }
             }
         }
-        .padding(MousseStyle.gap)
-        .background(row.role == "user" ? MousseStyle.bubble : Color.clear,
-                    in: RoundedRectangle(cornerRadius: MousseStyle.bubbleRadius))
+        .padding(MousseTokens.gap)
+        .background(row.role == "user" ? MousseTokens.bubble : Color.clear,
+                    in: RoundedRectangle(cornerRadius: MousseTokens.bubbleRadius))
         .padding(.vertical, 3)
     }
 }

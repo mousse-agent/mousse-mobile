@@ -72,6 +72,7 @@ internal fun BotsScreen(
     val view = state
     val failure = view?.failure
     val profile = view?.bots?.firstOrNull { it.id == botId }
+    val chatFace = profile?.let { loadBotFace(computer, it, reader) }
     val composer = remember(sessions, computer, botId) {
         botId?.let { MobileComposer.forBot(sessions, computer, it) }
     }
@@ -80,7 +81,7 @@ internal fun BotsScreen(
         if (botId != null && view?.loaded == true) transcript.scrollToItem(0)
     }
     Column(Modifier.fillMaxWidth()) {
-        if (profile != null) BotIdentity(computer, profile, reader)
+        if (profile != null) BotIdentity(profile, chatFace)
         LazyColumn(Modifier.weight(1f), state = transcript, reverseLayout = botId != null && view?.loaded == true) {
             when {
                 fault -> item { BotText("Couldn’t load bots.") }
@@ -92,7 +93,7 @@ internal fun BotsScreen(
                     items(view.messages.asReversed(), key = { it.id }) { message ->
                         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (!message.owner && profile != null) BotFace(computer, profile, reader)
+                                if (!message.owner && profile != null) BotFace(profile, chatFace)
                                 Text(if (message.owner) "You" else profile?.name ?: botName,
                                     Modifier.padding(start = if (message.owner) 0.dp else MousseSpacing.small),
                                     style = MaterialTheme.typography.labelMedium)
@@ -111,7 +112,7 @@ internal fun BotsScreen(
                 }
                 view.bots.isEmpty() -> item { BotText(view.reason ?: "No bots") }
                 else -> items(view.bots, key = { it.id }) { bot ->
-                    BotIdentity(computer, bot, reader, Modifier.clickable { open(bot) })
+                    BotIdentity(bot, loadBotFace(computer, bot, reader), Modifier.clickable { open(bot) })
                 }
             }
         }
@@ -125,10 +126,10 @@ internal fun BotsScreen(
 }
 
 @Composable
-private fun BotIdentity(owner: String, bot: MobileBotRow, watcher: MobileBots?, modifier: Modifier = Modifier) {
+private fun BotIdentity(bot: MobileBotRow, picture: Bitmap?, modifier: Modifier = Modifier) {
     Row(modifier.fillMaxWidth().padding(horizontal = MousseSpacing.inset, vertical = MousseSpacing.small),
         verticalAlignment = Alignment.CenterVertically) {
-        BotFace(owner, bot, watcher)
+        BotFace(bot, picture)
         Column(Modifier.padding(start = MousseSpacing.inset)) {
             Text(bot.name, style = MaterialTheme.typography.titleMedium)
             bot.description?.let { Text(it, maxLines = 2, style = MaterialTheme.typography.bodySmall) }
@@ -144,7 +145,7 @@ private fun BotText(value: String) {
 }
 
 @Composable
-private fun BotFace(owner: String, row: MobileBotRow, watcher: MobileBots?) {
+private fun loadBotFace(owner: String, row: MobileBotRow, watcher: MobileBots?): Bitmap? {
     val key = listOf("botFace", owner, row.id, row.appearance)
     var bitmap by remember(key) { mutableStateOf<Bitmap?>(pictureCache.get(key)) }
     LaunchedEffect(key, watcher) {
@@ -154,9 +155,13 @@ private fun BotFace(owner: String, row: MobileBotRow, watcher: MobileBots?) {
         cachePicture(key, decoded)
         bitmap = decoded
     }
-    val current = bitmap
-    if (current != null) {
-        Image(current.asImageBitmap(), contentDescription = null, modifier = Modifier.size(28.dp))
+    return bitmap
+}
+
+@Composable
+private fun BotFace(row: MobileBotRow, picture: Bitmap?) {
+    if (picture != null) {
+        Image(picture.asImageBitmap(), contentDescription = null, modifier = Modifier.size(28.dp))
     } else {
         DefaultBotFace(row.colour)
     }

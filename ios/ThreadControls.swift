@@ -136,8 +136,8 @@ private struct ThreadRequestCard: View {
                     .disabled(answers.values.contains(where: \.isEmpty))
             }
         }
-        .padding(MousseStyle.inset)
-        .background(MousseStyle.raised, in: RoundedRectangle(cornerRadius: MousseStyle.cardRadius))
+        .padding(MousseTokens.inset)
+        .background(MousseTokens.raised, in: RoundedRectangle(cornerRadius: MousseTokens.cardRadius))
         .disabled(busy)
     }
 }

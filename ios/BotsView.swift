@@ -8,6 +8,11 @@ struct BotsView: View {
     @State private var watcher: MobileBots?
     @State private var fault = false
     @State private var composer: MobileComposer?
+    @State private var chatFace: UIImage?
+
+    private var chatProfile: MobileBotRow? {
+        state?.bots.first { $0.id == bot?.id }
+    }
 
     var body: some View {
         ScrollViewReader { scroll in
@@ -19,12 +24,14 @@ struct BotsView: View {
                         Text(state.reason ?? failure.label).foregroundStyle(.secondary)
                     } else if state.loaded {
                         if bot != nil {
-                            if let profile = state.bots.first { identity(profile) }
+                            if let profile = state.bots.first {
+                                identity(profile, face: BotFace(row: profile, picture: chatFace))
+                            }
                             ForEach(state.messages, id: \.id) { message in
                                 VStack(alignment: .leading, spacing: 4) {
-                                    HStack(spacing: MousseStyle.gap) {
+                                    HStack(spacing: MousseTokens.gap) {
                                         if !message.owner, let profile = state.bots.first {
-                                            BotFace(owner: computer, row: profile, watcher: watcher)
+                                            BotFace(row: profile, picture: chatFace)
                                         }
                                         Text(message.owner ? "You" : state.bots.first?.name ?? bot?.name ?? "Bot")
                                             .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
@@ -32,14 +39,14 @@ struct BotsView: View {
                                     if !message.text.isEmpty { Text(message.text) }
                                     if let placeholder = message.placeholder {
                                         Text(placeholder).font(.subheadline).foregroundStyle(.secondary)
-                                            .padding(MousseStyle.gap)
-                                            .background(MousseStyle.raised, in: RoundedRectangle(cornerRadius: MousseStyle.cardRadius))
+                                            .padding(MousseTokens.gap)
+                                            .background(MousseTokens.raised, in: RoundedRectangle(cornerRadius: MousseTokens.cardRadius))
                                     }
                                 }
-                                .padding(MousseStyle.gap)
-                                .background(message.owner ? MousseStyle.bubble : Color.clear,
-                                            in: RoundedRectangle(cornerRadius: MousseStyle.bubbleRadius))
-                                .listRowBackground(MousseStyle.canvas)
+                                .padding(MousseTokens.gap)
+                                .background(message.owner ? MousseTokens.bubble : Color.clear,
+                                            in: RoundedRectangle(cornerRadius: MousseTokens.bubbleRadius))
+                                .listRowBackground(MousseTokens.canvas)
                                 .listRowSeparator(.hidden)
                             }
                             if let status = state.activity {
@@ -53,7 +60,7 @@ struct BotsView: View {
                             }
                             ForEach(state.bots, id: \.id) { row in
                                 NavigationLink(destination: BotsView(sessions: sessions, computer: computer, bot: row)) {
-                                    identity(row)
+                                    identity(row, face: BotListFace(owner: computer, row: row, watcher: watcher))
                                 }
                             }
                         }
@@ -82,7 +89,12 @@ struct BotsView: View {
                 }
             }
         }
-        .navigationTitle(bot?.name ?? "Bots")
+        .navigationTitle(chatProfile?.name ?? bot?.name ?? "Bots")
+        .task(id: chatProfile.map { BotFace.key(owner: computer, row: $0) }) {
+            guard let profile = chatProfile else { return }
+            let picture = await BotFace.load(owner: computer, row: profile, watcher: watcher)
+            if !Task.isCancelled { chatFace = picture }
+        }
         .task {
             if let bot {
                 composer = MobileComposer.forBot(sessions: sessions, computer: computer, bot: bot.id)
@@ -109,9 +121,9 @@ struct BotsView: View {
             watcher = nil
         }
     }
-    private func identity(_ row: MobileBotRow) -> some View {
-        HStack(spacing: MousseStyle.gap) {
-            BotFace(owner: computer, row: row, watcher: watcher)
+    private func identity(_ row: MobileBotRow, face: some View) -> some View {
+        HStack(spacing: MousseTokens.gap) {
+            face
             VStack(alignment: .leading, spacing: 4) {
                 Text(row.name).font(.headline)
                 if let description = row.description {
@@ -125,17 +137,36 @@ struct BotsView: View {
     }
 }
 
-/// A small native face derived from the desktop's display-safe look.
-private struct BotFace: View {
+private struct BotListFace: View {
     let owner: String
     let row: MobileBotRow
     let watcher: MobileBots?
     @State private var picture: UIImage?
 
+    var body: some View {
+        BotFace(row: row, picture: picture)
+            .task(id: watcher == nil ? nil : BotFace.key(owner: owner, row: row)) {
+                picture = await BotFace.load(owner: owner, row: row, watcher: watcher)
+            }
+    }
+}
+
+/// A small native face derived from the desktop's display-safe look.
+private struct BotFace: View {
+    let row: MobileBotRow
+    let picture: UIImage?
+
     private var colour: UInt32 { row.colour }
 
-    private var key: String {
+    static func key(owner: String, row: MobileBotRow) -> String {
         ["botFace", owner, row.id, row.appearance].map { "\($0.utf8.count):\($0)" }.joined()
+    }
+
+    static func load(owner: String, row: MobileBotRow, watcher: MobileBots?) async -> UIImage? {
+        let key = key(owner: owner, row: row)
+        if let cached = threadPictures.object(forKey: key as NSString) { return cached }
+        guard let bytes = await watcher?.face(bot: row.id), !Task.isCancelled else { return nil }
+        return cachePicture(bytes, key: key)
     }
 
     private var tint: Color {
@@ -154,11 +185,6 @@ private struct BotFace: View {
         }
         .frame(width: 28, height: 28)
         .accessibilityHidden(true)
-        .task(id: watcher == nil ? nil : key) {
-            picture = threadPictures.object(forKey: key as NSString)
-            guard picture == nil, let bytes = await watcher?.face(bot: row.id), !Task.isCancelled else { return }
-            picture = cachePicture(bytes, key: key)
-        }
     }
 
     private var fallback: some View {

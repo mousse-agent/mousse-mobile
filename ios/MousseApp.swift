@@ -18,7 +18,7 @@ struct MousseApp: App {
     var body: some Scene {
         WindowGroup {
             ZStack {
-                MousseStyle.canvas
+                MousseTokens.canvas
                     .ignoresSafeArea()
                 switch engines {
                 case .success(let engines):
@@ -28,7 +28,7 @@ struct MousseApp: App {
                     Text("Couldn’t open this device’s key")
                 }
             }
-            .tint(MousseStyle.accent)
+            .tint(MousseTokens.accent)
         }
     }
 }
