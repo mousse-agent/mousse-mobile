@@ -7,7 +7,7 @@ use std::sync::Arc;
 const IMAGE_LIMIT: usize = 16 * 1024 * 1024;
 const PIECE: usize = 24 * 1024;
 
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct MobileMedia {
     pub name: String,
     pub index: Option<u32>,

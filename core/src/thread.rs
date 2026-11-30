@@ -5,9 +5,14 @@ use super::{
     rpc::{self, RpcError},
     Channel, MobileRequest, MobileThreadActions,
 };
-use crate::{pairing::runtime, CallFailureKind, MobileSessions, PairingError};
+use crate::{cache, pairing::runtime, perf::Timer, CallFailureKind, MobileSessions, PairingError};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{sync::Arc, time::Duration};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio::{
     sync::{mpsc, watch},
     time,
@@ -16,8 +21,88 @@ use tokio::{
 const ROWS: usize = 200;
 const TEXT_BYTES: usize = 4096;
 const DELAY: Duration = Duration::from_millis(120);
+/// How long a closed thread's stream stays open on the computer, so opening it
+/// again only reads what changed. The computer keeps its own copy as long.
+const LEASE_KEEP: Duration = Duration::from_secs(240);
+/// How often a thread that keeps changing is written to the cache.
+const SAVE_EVERY: Duration = Duration::from_secs(5);
+/// A saved thread above this keeps only its newest rows, for showing only.
+const SAVED_BYTES: usize = 1_500_000;
+const SAVED_ROWS_TRIMMED: usize = 60;
 
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+/// Threads open on this phone, so a stream is closed only when nobody reopened it.
+#[derive(Default)]
+struct Opened {
+    generation: u64,
+    showing: usize,
+}
+
+static OPENED: Mutex<BTreeMap<(String, String), Opened>> = Mutex::new(BTreeMap::new());
+
+fn opened(computer: &str, thread: &str) -> u64 {
+    let mut open = OPENED.lock().unwrap();
+    let entry = open
+        .entry((computer.to_owned(), thread.to_owned()))
+        .or_default();
+    entry.generation += 1;
+    entry.showing += 1;
+    entry.generation
+}
+
+pub(super) fn is_showing(computer: &str, thread: &str) -> bool {
+    OPENED
+        .lock()
+        .unwrap()
+        .get(&(computer.to_owned(), thread.to_owned()))
+        .is_some_and(|entry| entry.showing > 0)
+}
+
+/// The `updatedAt` of the thread as the cache has it, when it is cached.
+pub(super) fn cached_updated_at(computer: &str, thread: &str) -> Option<String> {
+    cache::read::<Saved>(computer, "thread", thread)?.updated_at
+}
+
+/// Whether this reader was the last to open the thread, once nobody shows it.
+fn closed(computer: &str, thread: &str, generation: u64) -> bool {
+    let mut open = OPENED.lock().unwrap();
+    let key = (computer.to_owned(), thread.to_owned());
+    let Some(entry) = open.get_mut(&key) else {
+        return false;
+    };
+    entry.showing = entry.showing.saturating_sub(1);
+    entry.generation == generation && entry.showing == 0
+}
+
+fn release(computer: &str, thread: &str, generation: u64) -> bool {
+    let mut open = OPENED.lock().unwrap();
+    let key = (computer.to_owned(), thread.to_owned());
+    match open.get(&key) {
+        Some(entry) if entry.generation == generation && entry.showing == 0 => {
+            open.remove(&key);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// What the cache keeps for one thread: the projection at a stream position, so a
+/// later open shows it at once and then reads only the records after it.
+#[derive(Default, Deserialize, Serialize)]
+struct Saved {
+    rows: Vec<MobileMessage>,
+    before: Option<String>,
+    working: bool,
+    run_id: Option<String>,
+    requests: Vec<MobileRequest>,
+    settings_revision: Option<u64>,
+    model: Option<MobileModelSelection>,
+    access: Option<String>,
+    updated_at: Option<String>,
+    /// Absent when the rows were trimmed to fit: then they are only for showing.
+    resume: Option<(Binding, Cursor)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct MobileMessage {
     pub id: String,
     pub role: String,
@@ -33,7 +118,7 @@ pub struct MobileMessage {
     pub outcome: Option<MobileTurnEnd>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
 pub enum MobileTurnEnd {
     Stopped,
     Interrupted,
@@ -146,15 +231,31 @@ pub struct MobileThread {
     stop: watch::Sender<bool>,
 }
 
-#[uniffi::export]
 impl MobileThread {
-    #[uniffi::constructor]
-    pub fn new(
+    /// Open a reader. It shows what the cache kept at once, then reads live. The
+    /// returned watch turns true once it has caught up with the computer.
+    pub(super) fn start(
         sessions: Arc<MobileSessions>,
         computer: String,
         thread: String,
-    ) -> Result<Arc<Self>, PairingError> {
+        action: &str,
+    ) -> Result<(Arc<Self>, watch::Receiver<bool>), PairingError> {
+        let timer = Timer::start(action, &crate::perf::short(&thread));
+        let generation = opened(&computer, &thread);
         let (send, updates) = watch::channel(MobileConversation::default());
+        let mut state = Projection::default();
+        let mut resume = None;
+        if let Some(saved) = cache::read::<Saved>(&computer, "thread", &thread) {
+            resume = state.restore(saved);
+            state.publish(&send);
+            timer.mark("cache");
+            timer.note(if resume.is_some() {
+                "cache hit"
+            } else {
+                "cache shown"
+            });
+        }
+        let (live_send, live) = watch::channel(false);
         let (navigation, actions) = mpsc::channel(1);
         let (stop, cancelled) = watch::channel(false);
         let controls = Arc::new(MobileThreadActions::new(
@@ -163,13 +264,42 @@ impl MobileThread {
             thread.clone(),
             updates.clone(),
         ));
-        runtime()?.spawn(run(sessions, computer, thread, send, actions, cancelled));
-        Ok(Arc::new(Self {
-            updates,
-            controls,
-            navigation,
-            stop,
-        }))
+        runtime()?.spawn(run(
+            sessions,
+            Reader {
+                computer,
+                thread,
+                generation,
+                timer: Some(timer),
+                live: live_send,
+            },
+            state,
+            resume,
+            send,
+            actions,
+            cancelled,
+        ));
+        Ok((
+            Arc::new(Self {
+                updates,
+                controls,
+                navigation,
+                stop,
+            }),
+            live,
+        ))
+    }
+}
+
+#[uniffi::export]
+impl MobileThread {
+    #[uniffi::constructor]
+    pub fn new(
+        sessions: Arc<MobileSessions>,
+        computer: String,
+        thread: String,
+    ) -> Result<Arc<Self>, PairingError> {
+        Ok(Self::start(sessions, computer, thread, "open thread")?.0)
     }
 
     pub fn controls(&self) -> Arc<MobileThreadActions> {
@@ -269,7 +399,7 @@ fn message(value: &Value) -> Result<MobileMessage, RpcError> {
     })
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Page {
     rows: Vec<MobileMessage>,
     before: Option<String>,
@@ -334,15 +464,70 @@ struct Projection {
     access: Option<String>,
     failure: Option<CallFailureKind>,
     reason: Option<String>,
+    updated_at: Option<String>,
+    /// Shown from the cache and not yet confirmed live: running state and
+    /// requests are held back, since they may have changed.
+    cached: bool,
 }
 
 impl Projection {
+    fn restore(&mut self, saved: Saved) -> Option<(Binding, Cursor)> {
+        *self = Self {
+            live: Page {
+                rows: saved.rows,
+                before: saved.before,
+            },
+            loaded: true,
+            working: saved.working,
+            run_id: saved.run_id,
+            requests: saved.requests,
+            settings_revision: saved.settings_revision,
+            model: saved.model,
+            access: saved.access,
+            updated_at: saved.updated_at,
+            cached: true,
+            ..Self::default()
+        };
+        saved.resume
+    }
+
+    fn save(&self, resume: Option<&(Binding, Cursor)>) -> Option<Vec<u8>> {
+        if !self.loaded {
+            return None;
+        }
+        let mut saved = Saved {
+            rows: self.live.rows.clone(),
+            before: self.live.before.clone(),
+            working: self.working,
+            run_id: self.run_id.clone(),
+            requests: self.requests.clone(),
+            settings_revision: self.settings_revision,
+            model: self.model.clone(),
+            access: self.access.clone(),
+            updated_at: self.updated_at.clone(),
+            resume: resume.cloned(),
+        };
+        let bytes = serde_json::to_vec(&saved).ok()?;
+        if bytes.len() <= SAVED_BYTES {
+            return Some(bytes);
+        }
+        // Too large to keep whole: keep the newest rows to show, without a position.
+        let start = saved.rows.len().saturating_sub(SAVED_ROWS_TRIMMED);
+        saved.rows.drain(..start);
+        saved.before = Some(String::new());
+        saved.resume = None;
+        serde_json::to_vec(&saved)
+            .ok()
+            .filter(|bytes| bytes.len() <= SAVED_BYTES)
+    }
+
     fn install(&mut self, value: &Value, thread: &str) -> Result<(), RpcError> {
         if value["thread"]["id"] != thread {
             return Err(rpc::refusal(&json!({"code":"forbidden"})));
         }
         self.live = Page::read(value)?;
         self.volatile.clear();
+        self.cached = false;
         self.loaded = true;
         self.working = value["activeTurn"]["running"] == true;
         self.run_id = value["turnState"]["turnId"].as_str().map(str::to_owned);
@@ -354,6 +539,9 @@ impl Projection {
     }
 
     fn metadata(&mut self, row: &Value) {
+        if let Some(updated) = row["updatedAt"].as_str().filter(|value| value.len() <= 40) {
+            self.updated_at = Some(updated.to_owned());
+        }
         self.settings_revision = Some(row["settingsRevision"].as_u64().unwrap_or(0));
         self.model = MobileModelSelection::parse(&row["modelOverride"]);
         self.access = row["permissionMode"].as_str().map(str::to_owned);
@@ -474,9 +662,13 @@ impl Projection {
             let next = MobileConversation {
                 revision: old.revision,
                 loaded: self.loaded,
-                working: self.working,
-                run_id: self.run_id.clone(),
-                requests: self.requests.clone(),
+                working: self.working && !self.cached,
+                run_id: self.run_id.clone().filter(|_| !self.cached),
+                requests: if self.cached {
+                    Vec::new()
+                } else {
+                    self.requests.clone()
+                },
                 settings_revision: self.settings_revision,
                 model: self.model.clone(),
                 access: self.access.clone(),
@@ -590,19 +782,66 @@ enum Source {
     Stream(Binding, Cursor, Channel),
 }
 
-async fn run(
-    sessions: Arc<MobileSessions>,
+/// Who a reader is, and what it reports while opening.
+struct Reader {
     computer: String,
     thread: String,
+    generation: u64,
+    timer: Option<Timer>,
+    live: watch::Sender<bool>,
+}
+
+impl Reader {
+    fn mark(&self, name: &str) {
+        if let Some(timer) = &self.timer {
+            timer.mark(name);
+        }
+    }
+
+    fn save(&self, state: &Projection, resume: Option<&(Binding, Cursor)>) {
+        if let Some(bytes) = state.save(resume) {
+            cache::write_bytes(&self.computer, "thread", &self.thread, &bytes);
+        }
+    }
+}
+
+async fn run(
+    sessions: Arc<MobileSessions>,
+    mut reader: Reader,
+    mut state: Projection,
+    mut resume: Option<(Binding, Cursor)>,
     send: watch::Sender<MobileConversation>,
     mut actions: mpsc::Receiver<Navigate>,
     mut stop: watch::Receiver<bool>,
 ) {
+    let computer = reader.computer.clone();
+    let thread = reader.thread.clone();
     let target = json!({"kind":"thread","threadId":thread});
-    let mut state = Projection::default();
     let mut statuses = sessions.status_receiver();
+    // What the projection had at the saved position when the stream ended. Shown as
+    // unknown meanwhile, and put back if the next stream reads on from there.
+    let mut held: Option<(bool, Option<String>, Vec<MobileRequest>)> = None;
     loop {
-        statuses.borrow_and_update();
+        let reconnecting = statuses.borrow_and_update().computers.iter().any(|row| {
+            row.identity == computer
+                && matches!(
+                    row.kind,
+                    crate::ComputerStatusKind::Connecting | crate::ComputerStatusKind::Online
+                )
+        });
+        if reconnecting
+            && state.loaded
+            && matches!(
+                state.failure,
+                Some(CallFailureKind::Offline | CallFailureKind::DidNotAnswer)
+            )
+            && state.reason.is_none()
+        {
+            // Back on screen with the computer reconnecting: say so quietly over what
+            // is shown, not that it is offline.
+            state.failure = Some(CallFailureKind::Connecting);
+            state.publish(&send);
+        }
         let args = target.clone();
         let opened = tokio::select! {
             _ = stop.changed() => break,
@@ -624,24 +863,82 @@ async fn run(
         };
         let streamed = matches!(&opened, Ok(Source::Stream(..)));
         let result = match opened {
-            Ok(Source::Poll(snapshot)) => state.install(&snapshot, &thread),
+            Ok(Source::Poll(snapshot)) => {
+                let result = state.install(&snapshot, &thread);
+                if result.is_ok() {
+                    reader.mark("first content");
+                    reader.mark("live");
+                    reader.timer = None;
+                    reader.live.send_replace(true);
+                }
+                result
+            }
             Ok(Source::Stream(binding, head, channel)) => {
+                // Read on from where the cache stopped when it is the same stream and
+                // the computer still has that position; otherwise from the start.
+                let from = resume
+                    .as_ref()
+                    .filter(|(saved, at)| {
+                        *saved == binding && at.epoch == head.epoch && at.seq <= head.seq
+                    })
+                    .map(|(_, at)| *at);
+                if from.is_none() {
+                    resume = None;
+                } else if let Some((working, run_id, requests)) = held.take() {
+                    state.working = working;
+                    state.run_id = run_id;
+                    state.requests = requests;
+                }
                 let result = follow(
                     channel,
                     binding,
                     head,
+                    from,
+                    &mut resume,
                     &mut state,
                     &send,
                     &mut actions,
                     &mut stop,
                     &sessions,
-                    &computer,
-                    &thread,
+                    &mut reader,
                 )
                 .await;
+                if result.as_ref().is_err_and(|error| {
+                    !matches!(
+                        error.kind(),
+                        CallFailureKind::Offline | CallFailureKind::Connecting
+                    )
+                }) {
+                    // Something went wrong reading on: start over next time.
+                    resume = None;
+                }
+                reader.save(&state, resume.as_ref());
+                held = Some((state.working, state.run_id.clone(), state.requests.clone()));
                 state.requests.clear();
                 state.run_id = None;
                 state.publish(&send);
+                if *stop.borrow() {
+                    // Keep the computer's stream for a while: opening the thread again
+                    // soon then reads only what changed. It is closed later, unless the
+                    // thread was opened again by then.
+                    if closed(&computer, &thread, reader.generation) {
+                        let sessions = sessions.clone();
+                        let (computer, thread) = (computer.clone(), thread.clone());
+                        let generation = reader.generation;
+                        let target = target.clone();
+                        tokio::spawn(async move {
+                            time::sleep(LEASE_KEEP).await;
+                            if release(&computer, &thread, generation) {
+                                let _ = time::timeout(
+                                    Duration::from_secs(2),
+                                    read(&sessions, &computer, "routed.stream.close", target),
+                                )
+                                .await;
+                            }
+                        });
+                    }
+                    return;
+                }
                 // The subscription ends before releasing its allocation. A disconnected host
                 // expires its lease itself.
                 let _ = time::timeout(
@@ -655,6 +952,18 @@ async fn run(
         };
         if *stop.borrow() {
             break;
+        }
+        if let Err(error) = &result {
+            if matches!(
+                error.kind(),
+                CallFailureKind::AccessDenied | CallFailureKind::UpdateNeeded
+            ) {
+                resume = None;
+            }
+            // A computer that refuses this phone keeps nothing on it.
+            if error.kind() == CallFailureKind::AccessDenied {
+                let _ = cache::forget(&computer);
+            }
         }
         let recover = result.as_ref().err().is_some_and(RpcError::needs_snapshot);
         let delay = if result.is_ok() {
@@ -674,6 +983,7 @@ async fn run(
             .any(|owner| owner.identity == computer)
         {
             state = Projection::default();
+            resume = None;
             state.fail(
                 CallFailureKind::Offline,
                 Some("This computer is no longer paired."),
@@ -684,7 +994,7 @@ async fn run(
         tokio::pin!(until);
         loop {
             tokio::select! {
-                _ = stop.changed() => return,
+                _ = stop.changed() => break,
                 _ = &mut until => break,
                 _ = statuses.changed() => break,
                 Some(action) = actions.recv() => {
@@ -696,36 +1006,49 @@ async fn run(
                 }
             }
         }
+        if *stop.borrow() {
+            break;
+        }
     }
+    closed(&computer, &thread, reader.generation);
+    release(&computer, &thread, reader.generation);
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn follow(
     mut channel: Channel,
     binding: Binding,
     head: Cursor,
+    from: Option<Cursor>,
+    checkpoint: &mut Option<(Binding, Cursor)>,
     state: &mut Projection,
     send: &watch::Sender<MobileConversation>,
     actions: &mut mpsc::Receiver<Navigate>,
     stop: &mut watch::Receiver<bool>,
     sessions: &MobileSessions,
-    computer: &str,
-    thread: &str,
+    reader: &mut Reader,
 ) -> Result<(), RpcError> {
+    let computer = reader.computer.clone();
+    let thread = reader.thread.as_str().to_owned();
+    let (computer, thread) = (computer.as_str(), thread.as_str());
     if head.epoch == 0 {
         return Err(RpcError::protocol());
     }
-    let mut cursor = Cursor {
+    // From the cache's position the projection is already what the computer had
+    // there, so only the records after it are read.
+    let mut cursor = from.unwrap_or(Cursor {
         epoch: head.epoch,
         seq: 0,
-    };
+    });
     channel.send(binding.subscribe(cursor)).await?;
     let mut assembler = Assembler::default();
     let mut target = None;
     let mut pending = None;
     let mut recovering = false;
     let mut caught = false;
-    let mut installed = false;
+    let mut installed = from.is_some();
     let mut dirty = false;
+    let mut saved_at = time::Instant::now();
     let mut tick = time::interval(DELAY);
     tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
     let deadline = time::sleep(Duration::from_secs(20));
@@ -738,7 +1061,15 @@ async fn follow(
                 return Ok(());
             }
             _ = &mut deadline, if !caught => return Err(rpc::call_failure(CallFailureKind::DidNotAnswer)),
-            _ = tick.tick(), if dirty && caught => { state.publish(send); dirty = false; continue; }
+            _ = tick.tick(), if dirty && caught => {
+                state.publish(send);
+                dirty = false;
+                if saved_at.elapsed() >= SAVE_EVERY {
+                    saved_at = time::Instant::now();
+                    reader.save(state, checkpoint.as_ref());
+                }
+                continue;
+            }
             Some(action) = actions.recv(), if caught => {
                 if let Err(error) = navigate(action, state, sessions, computer, thread).await {
                     if error.needs_snapshot() { state.history = None; return Err(error); }
@@ -759,9 +1090,17 @@ async fn follow(
             }
             "caughtUp" if !recovering && installed => {
                 caught = true;
+                state.cached = false;
                 state.publish(send);
+                reader.mark("first content");
+                reader.mark("live");
+                reader.timer = None;
+                reader.live.send_replace(true);
+                saved_at = time::Instant::now();
+                reader.save(state, checkpoint.as_ref());
             }
             "snapshotRequired" if !recovering => {
+                *checkpoint = None;
                 state.requests.clear();
                 state.run_id = None;
                 state.publish(send);
@@ -819,6 +1158,11 @@ async fn follow(
                             state.install(&snapshot, thread)?;
                             installed = true;
                             dirty = true;
+                            if !caught {
+                                // Show the newest messages now; later records follow.
+                                state.publish(send);
+                                reader.mark("first content");
+                            }
                         }
                     }
                 }
@@ -833,6 +1177,9 @@ async fn follow(
                     dirty = true;
                     recovering = false;
                     channel.send(binding.subscribe(cursor)).await?;
+                }
+                if !recovering && installed && assembler.idle() {
+                    *checkpoint = Some((binding.clone(), cursor));
                 }
             }
             "delta" if caught => {

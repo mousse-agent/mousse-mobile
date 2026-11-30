@@ -341,3 +341,94 @@ fn turn_outcomes_project_in_desktop_words_not_as_steps() {
     assert_eq!(last.step.as_deref(), Some("Provider error"));
     assert_eq!(last.text, "Overloaded.");
 }
+
+fn view(state: &Projection) -> MobileConversation {
+    let (send, receive) = watch::channel(MobileConversation::default());
+    state.publish(&send);
+    let mut view = receive.borrow().clone();
+    view.revision = 0;
+    view
+}
+
+#[test]
+fn a_saved_thread_reads_on_from_its_position_to_what_a_fresh_read_shows() {
+    let request = json!({"requestId":"request-1","threadId":"thread-1",
+        "questions":[{"id":"color","prompt":"Which color?","options":[{"id":"blue","label":"Blue"}]}]});
+    let start = json!({"thread":{"id":"thread-1","updatedAt":"2026-12-01T10:00:00Z","settingsRevision":3},
+        "messages":[row("a","first"),row("b","second")],"activeTurn":{"running":true},
+        "turnState":{"turnId":"run-1"},"pendingQuestions":[request]});
+    let before = [event("thread.message", json!({"message":row("c","third")}))];
+    let after = [
+        event(
+            "thread.message-updated",
+            json!({"message":row("b","second, edited")}),
+        ),
+        event("thread.message", json!({"message":row("d","fourth")})),
+        event("turn.completed", json!({})),
+    ];
+    // Read live from the start: the snapshot, then every event.
+    let mut fresh = Projection::default();
+    fresh.install(&start, "thread-1").unwrap();
+    for item in before.iter().chain(&after) {
+        fresh.event(item, "thread-1", false).unwrap();
+    }
+    // Saved after the first event, as the cache keeps it.
+    let mut first = Projection::default();
+    first.install(&start, "thread-1").unwrap();
+    first.event(&before[0], "thread-1", false).unwrap();
+    let binding = Binding::for_subject(
+        &json!({"kind":"thread","subject":"thread-1","descriptor":{"kind":"node.thread",
+            "id":"str_00000000000000000000000001","authority":"nod_00000000000000000000000001"}}),
+        "thread",
+        "thread-1",
+    )
+    .unwrap();
+    let at = Cursor { epoch: 4, seq: 9 };
+    let bytes = first.save(Some(&(binding.clone(), at))).unwrap();
+    let mut reopened = Projection::default();
+    let resume = reopened.restore(serde_json::from_slice(&bytes).unwrap());
+    assert_eq!(resume, Some((binding, at)));
+    // Until the computer confirms it, the cached view shows no running turn or question.
+    let cached = view(&reopened);
+    assert!(cached.loaded && !cached.working && cached.requests.is_empty());
+    assert_eq!(cached.messages.len(), 3);
+    // Reading on from the saved position ends where a fresh read does.
+    for item in &after {
+        reopened.event(item, "thread-1", false).unwrap();
+    }
+    reopened.cached = false;
+    assert_eq!(view(&reopened), view(&fresh));
+    assert_eq!(view(&fresh).requests.len(), 1);
+    assert_eq!(reopened.updated_at.as_deref(), Some("2026-12-01T10:00:00Z"));
+}
+
+#[test]
+fn a_thread_too_large_to_save_whole_keeps_only_its_newest_rows_and_no_position() {
+    let big = "x".repeat(4000);
+    let rows = (0..200)
+        .map(|index| row(&format!("m{index}"), &big))
+        .collect::<Vec<_>>();
+    let mut state = Projection::default();
+    state.install(&snapshot(json!(rows)), "thread-1").unwrap();
+    // Media and keys make each saved row larger than its text; force the bound.
+    for row in &mut state.live.rows {
+        row.text = "y".repeat(8000);
+    }
+    let binding = Binding::for_subject(
+        &json!({"kind":"thread","subject":"thread-1","descriptor":{"kind":"node.thread",
+            "id":"str_00000000000000000000000001","authority":"nod_00000000000000000000000001"}}),
+        "thread",
+        "thread-1",
+    )
+    .unwrap();
+    let bytes = state
+        .save(Some(&(binding, Cursor { epoch: 1, seq: 2 })))
+        .unwrap();
+    assert!(bytes.len() <= SAVED_BYTES);
+    let mut shown = Projection::default();
+    assert_eq!(shown.restore(serde_json::from_slice(&bytes).unwrap()), None);
+    assert_eq!(shown.live.rows.len(), SAVED_ROWS_TRIMMED);
+    assert_eq!(shown.live.rows.last().unwrap().id, "m199");
+    // Older rows are read from the computer before paging back.
+    assert_eq!(shown.live.before.as_deref(), Some(""));
+}

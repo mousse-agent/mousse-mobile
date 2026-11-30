@@ -4,7 +4,10 @@ use super::{
     thread::limited,
     Channel,
 };
-use crate::{pairing::runtime, CallFailureKind, ComputerStatusKind, MobileSessions, PairingError};
+use crate::{
+    cache, pairing::runtime, perf::Timer, CallFailureKind, ComputerStatusKind, MobileSessions,
+    PairingError,
+};
 use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
@@ -15,6 +18,12 @@ use tokio::{sync::watch, time};
 
 const MAX_ROWS: usize = 10_000;
 const MAX_DISPLAY_BYTES: usize = 8 * 1024 * 1024;
+/// The newest threads read ahead into the cache once the list is live.
+const PREFETCH_THREADS: usize = 3;
+/// Let the screen that asked for the list finish its own reads first.
+const PREFETCH_AFTER: Duration = Duration::from_millis(800);
+/// A thread is read ahead at most this often.
+const PREFETCH_AGAIN: Duration = Duration::from_secs(180);
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct MobileThreadRow {
@@ -121,8 +130,21 @@ pub struct MobileLists {
 impl MobileLists {
     #[uniffi::constructor]
     pub fn new(sessions: Arc<MobileSessions>, computer: String) -> Result<Arc<Self>, PairingError> {
+        let timer = Timer::start("threads list", &crate::perf::short(&computer));
         let (send, updates) = watch::channel(ListState::default());
-        let task = runtime()?.spawn(watch_lists(sessions, computer, send));
+        // Show the list as the home last saved it, at once; the stream then reads it live.
+        let root = super::home_cache::root(&sessions.identity.sandbox);
+        if let Some((listed, _, _)) = super::home_cache::load(&root, &computer) {
+            publish(&send, true, Arc::new(listed), None, None, None);
+            timer.mark("cache");
+            timer.note("cache hit");
+        }
+        let task = runtime()?.spawn(watch_lists_with(
+            sessions,
+            computer,
+            send,
+            Some(Watcher { timer, root }),
+        ));
         Ok(Arc::new(Self { updates, task }))
     }
 
@@ -391,11 +413,31 @@ struct Resume {
     cursor: Cursor,
 }
 
+/// The thread list screen's own part: its timer, and where it saves the list.
+struct Watcher {
+    timer: Timer,
+    root: std::path::PathBuf,
+}
+
 pub(super) async fn watch_lists(
     sessions: Arc<MobileSessions>,
     computer: String,
     send: watch::Sender<ListState>,
 ) {
+    watch_lists_with(sessions, computer, send, None).await
+}
+
+async fn watch_lists_with(
+    sessions: Arc<MobileSessions>,
+    computer: String,
+    send: watch::Sender<ListState>,
+    watcher: Option<Watcher>,
+) {
+    let (mut timer, root) = match watcher {
+        Some(watcher) => (Some(watcher.timer), Some(watcher.root)),
+        None => (None, None),
+    };
+    let mut prefetched = false;
     let mut resume = Resume::default();
     let mut statuses = sessions.status_receiver();
     loop {
@@ -439,6 +481,10 @@ pub(super) async fn watch_lists(
             Ok(Ok(Read::Poll(rows))) => {
                 resume = Resume::default();
                 publish(&send, true, Arc::new(rows), None, None, None);
+                if let Some(timer) = timer.take() {
+                    timer.mark("first content");
+                    timer.mark("live");
+                }
                 Duration::from_secs(10)
             }
             Ok(Ok(Read::Stream(binding, head, channel))) => {
@@ -448,13 +494,42 @@ pub(super) async fn watch_lists(
                         cursor: Cursor::default(),
                     };
                 }
-                if let Err(error) = follow(channel, &binding, head, &mut resume.cursor, &send).await
+                let mut live = Live {
+                    computer: &computer,
+                    root: root.as_deref(),
+                    timer: &mut timer,
+                    caught: Box::new(|listed: &Listed| {
+                        if !prefetched {
+                            prefetched = true;
+                            let newest = listed
+                                .threads
+                                .iter()
+                                .filter(|row| !row.archived)
+                                .take(PREFETCH_THREADS)
+                                .map(|row| (row.id.clone(), row.updated_at.clone()))
+                                .collect();
+                            tokio::spawn(prefetch(sessions.clone(), computer.clone(), newest));
+                        }
+                    }),
+                };
+                if let Err(error) = follow(
+                    channel,
+                    &binding,
+                    head,
+                    &mut resume.cursor,
+                    &send,
+                    &mut live,
+                )
+                .await
                 {
                     if !matches!(
                         error.kind(),
                         CallFailureKind::Offline | CallFailureKind::Connecting
                     ) {
                         resume.cursor = Cursor::default();
+                    }
+                    if error.kind() == CallFailureKind::AccessDenied {
+                        let _ = cache::forget(&computer);
                     }
                     show_failure(&send, error.kind(), error.reason());
                 }
@@ -466,6 +541,9 @@ pub(super) async fn watch_lists(
             }
             Err(error) => {
                 let error = rpc::call_failure(error.kind);
+                if error.kind() == CallFailureKind::AccessDenied {
+                    let _ = cache::forget(&computer);
+                }
                 show_failure(&send, error.kind(), error.reason());
                 Duration::from_secs(3)
             }
@@ -519,14 +597,104 @@ fn show_failure(send: &watch::Sender<ListState>, kind: CallFailureKind, reason: 
         old.listed = Arc::default();
         old.loaded = false;
     }
+    // While the list is shown, a dropped or slow connection keeps it on screen; the
+    // computer's status says it is reconnecting, and the list refreshes once back.
+    let keep = old.loaded
+        && matches!(
+            kind,
+            CallFailureKind::Connecting
+                | CallFailureKind::Offline
+                | CallFailureKind::DidNotAnswer
+                | CallFailureKind::Busy
+        )
+        && reason.is_none();
     publish(
         send,
         old.loaded,
         old.listed,
-        Some(kind),
+        (!keep).then_some(kind),
         reason,
         old.model_revision,
     );
+}
+
+/// Called once the list has caught up with the computer.
+type Caught<'a> = Box<dyn FnMut(&Listed) + Send + 'a>;
+
+/// What a live list reports while it follows the stream.
+struct Live<'a> {
+    computer: &'a str,
+    /// Where the thread list screen saves the list; the home saves its own.
+    root: Option<&'a std::path::Path>,
+    timer: &'a mut Option<Timer>,
+    caught: Caught<'a>,
+}
+
+impl Live<'_> {
+    fn first_content(&self) {
+        if let Some(timer) = self.timer.as_ref() {
+            timer.mark("first content");
+        }
+    }
+
+    /// Save the list where the home keeps it, with the bots it saved.
+    fn save(&self, send: &watch::Sender<ListState>) {
+        let Some(root) = self.root else {
+            return;
+        };
+        let state = send.borrow().clone();
+        if state.loaded && state.failure.is_none() {
+            let bots = super::home_cache::load(root, self.computer)
+                .map(|(_, bots, _)| bots)
+                .unwrap_or_default();
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |at| at.as_millis() as i64);
+            let _ = super::home_cache::save(root, self.computer, &state.listed, &bots, now);
+        }
+    }
+}
+
+/// Whether this thread was not read ahead in the last few minutes. Marks it as read now.
+fn due_for_read_ahead(computer: &str, thread: &str) -> bool {
+    use std::{sync::Mutex, time::Instant};
+    static LAST: Mutex<Option<HashMap<(String, String), Instant>>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap();
+    let last = last.get_or_insert_with(HashMap::new);
+    last.retain(|_, at| at.elapsed() < PREFETCH_AGAIN);
+    last.insert((computer.to_owned(), thread.to_owned()), Instant::now())
+        .is_none()
+}
+
+/// Read the newest threads ahead into the cache, so opening one shows it at once and
+/// its stream reads on from where this left it. Threads already cached at the same
+/// `updatedAt`, read ahead recently or open now are skipped. Then the bots and their chats.
+async fn prefetch(
+    sessions: Arc<MobileSessions>,
+    computer: String,
+    newest: Vec<(String, Option<String>)>,
+) {
+    time::sleep(PREFETCH_AFTER).await;
+    for (thread, updated_at) in newest {
+        if !due_for_read_ahead(&computer, &thread)
+            || super::thread::is_showing(&computer, &thread)
+            || (updated_at.is_some()
+                && super::thread::cached_updated_at(&computer, &thread) == updated_at)
+        {
+            continue;
+        }
+        let Ok((reader, mut live)) = super::MobileThread::start(
+            sessions.clone(),
+            computer.clone(),
+            thread,
+            "prefetch thread",
+        ) else {
+            return;
+        };
+        let _ = time::timeout(Duration::from_secs(20), live.wait_for(|live| *live)).await;
+        drop(reader);
+    }
+    super::bots::prefetch(sessions, computer).await;
 }
 
 async fn follow(
@@ -535,6 +703,7 @@ async fn follow(
     head: Cursor,
     checkpoint: &mut Cursor,
     send: &watch::Sender<ListState>,
+    live: &mut Live<'_>,
 ) -> Result<(), RpcError> {
     let mut cursor = if checkpoint.epoch == 0 {
         Cursor {
@@ -572,6 +741,13 @@ async fn follow(
                 let old = send.borrow().clone();
                 if old.loaded {
                     publish(send, true, old.listed, None, None, old.model_revision);
+                    live.first_content();
+                    live.save(send);
+                    if let Some(timer) = live.timer.take() {
+                        timer.mark("live");
+                    }
+                    let listed = send.borrow().listed.clone();
+                    (live.caught)(&listed);
                 }
             }
             "snapshotRequired" if !recovering => {
@@ -623,6 +799,11 @@ async fn follow(
                         } else {
                             *checkpoint = cursor;
                             publish(send, true, projected, None, None, models);
+                            if caught {
+                                live.save(send);
+                            } else {
+                                live.first_content();
+                            }
                         }
                     }
                 }
@@ -651,6 +832,30 @@ async fn follow(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shown_list_stays_through_a_dropped_connection_but_not_a_refusal() {
+        let listed = Arc::new(Listed {
+            threads: vec![ListedThread {
+                id: "t".into(),
+                title: "Thread".into(),
+                ..ListedThread::default()
+            }],
+            projects: Vec::new(),
+        });
+        let (send, list) = watch::channel(ListState::default());
+        show_failure(&send, CallFailureKind::Offline, None);
+        assert_eq!(list.borrow().failure, Some(CallFailureKind::Offline));
+        publish(&send, true, listed.clone(), None, None, None);
+        for kind in [CallFailureKind::Connecting, CallFailureKind::Offline] {
+            show_failure(&send, kind, None);
+            assert_eq!(list.borrow().failure, None);
+            assert_eq!(list.borrow().listed, listed);
+        }
+        show_failure(&send, CallFailureKind::AccessDenied, Some("removed"));
+        assert_eq!(list.borrow().failure, Some(CallFailureKind::AccessDenied));
+        assert!(!list.borrow().loaded && list.borrow().listed.threads.is_empty());
+    }
     #[test]
     fn discovery_uses_routed_versions() {
         assert!(has_stream(&json!({"routed":{"stream.open":1}})));

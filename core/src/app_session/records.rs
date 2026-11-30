@@ -28,7 +28,7 @@ impl Cursor {
 
 /// A descriptor received in direct response to opening this computer's own list.
 /// It has scope only on the authenticated connection that returned it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub(super) struct Binding {
     pub stream: String,
     authority: String,
@@ -121,6 +121,11 @@ struct Pending {
 }
 
 impl Assembler {
+    /// No snapshot is half received: a cursor taken now can be resumed from.
+    pub fn idle(&self) -> bool {
+        self.pending.is_none()
+    }
+
     pub fn apply(&mut self, envelope: Value) -> Result<Option<Value>, RpcError> {
         let body = &envelope["body"];
         let id = || body["snapshot"].as_str().ok_or_else(RpcError::protocol);

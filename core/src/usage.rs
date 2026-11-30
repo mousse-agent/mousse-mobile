@@ -10,7 +10,7 @@ use serde_json::Value;
 /// Desktop keeps at most this many limits per reading (`MAX_TALK_LIMITS`).
 const MAX_LIMITS: usize = 8;
 
-#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct MobileUsageLimit {
     /// Desktop's label for the window ("5-hour", "Weekly").
     pub label: String,
@@ -20,7 +20,7 @@ pub struct MobileUsageLimit {
     pub resets_at: Option<i64>,
 }
 
-#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct MobileTalkUsage {
     /// `shown`, `reading`, `no_info`, `read_failed` or `no_model`, as desktop says.
     pub state: String,

@@ -30,6 +30,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Speed.processStarted()
         if (BuildConfig.DEBUG && intent.getStringExtra("demo") != null) {
             // Debug-only fixture mode for the agent UI loop (docs/agent-ui-loop.md).
             startActivity(Intent(intent).setClassName(this, "work.mousse.mobile.DemoActivity"))

@@ -10,7 +10,7 @@ pub(crate) const REMOVED: &str =
 const MAX_REPLY: usize = 32 * 1024 * 1024;
 
 #[derive(Debug)]
-pub(super) enum RpcError {
+pub(crate) enum RpcError {
     App(AppError),
     Gate(CallFailureKind),
     Refused {
@@ -249,6 +249,7 @@ pub(super) async fn exchange_on(
         Some("routed.orchestrator.send" | "bots.chat.send")
     ) && super::send::tracing();
     let mut channel = Channel::open(connection, lane).await?;
+    crate::perf::count_call();
     channel.send(header).await?;
     if trace_send {
         super::send::trace_event("call queued on live stream");
@@ -352,23 +353,18 @@ pub(super) async fn routed_call(
         body.extend(data);
         Ok(())
     };
-    if method == "routed.files.readAsset" {
-        // Keep a few page requests in flight for image ranges. Append and check
-        // them in index order even if the owner answers one early.
-        for index in (0..pages).step_by(4) {
-            let (a, b, c, d) = tokio::try_join!(
-                load_page(index),
-                load_page(index + 1),
-                load_page(index + 2),
-                load_page(index + 3)
-            )?;
-            for data in [a, b, c, d] {
-                append(data)?;
-            }
-        }
-    } else {
-        for index in 0..pages {
-            append(load_page(index).await?)?;
+    // Keep a few page requests in flight: each is a round trip, and the owner serves
+    // any page in any order. Append and check them in index order even if the owner
+    // answers one early.
+    for index in (0..pages).step_by(4) {
+        let (a, b, c, d) = tokio::try_join!(
+            load_page(index),
+            load_page(index + 1),
+            load_page(index + 2),
+            load_page(index + 3)
+        )?;
+        for data in [a, b, c, d] {
+            append(data)?;
         }
     }
     let digest = Sha256::digest(&body)

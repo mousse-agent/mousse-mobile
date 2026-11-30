@@ -6,20 +6,31 @@ use super::{
     thread::limited,
     Channel,
 };
-use crate::{pairing::runtime, CallFailureKind, MobileSessions, PairingError};
+use crate::{cache, pairing::runtime, perf::Timer, CallFailureKind, MobileSessions, PairingError};
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeMap, VecDeque},
-    sync::Arc,
-    time::Duration,
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 use tokio::{sync::watch, time};
+
+/// Bot chats read ahead after the bots, once the thread list is live.
+const PREFETCH_CHATS: usize = 2;
+/// Bots and their chats are read ahead at most this often per computer.
+const PREFETCH_EVERY: Duration = Duration::from_secs(600);
+/// A changed view is written to the cache after it settles this long.
+const SAVE_AFTER: Duration = Duration::from_secs(1);
+
+static PREFETCHED: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
+/// Faces checked with the computer since the app started.
+static FACES_CHECKED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
 const MAX_BOTS: usize = 256;
 const MAX_MESSAGES: usize = 200;
 const TEXT_BYTES: usize = 24 * 1024;
 
-#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct MobileBotRow {
     pub id: String,
     pub name: String,
@@ -54,7 +65,7 @@ pub struct MobileBotRow {
     pub usage: Option<super::MobileTalkUsage>,
 }
 
-#[derive(Clone, Debug, uniffi::Record)]
+#[derive(Clone, Debug, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct MobileBotMessage {
     pub id: String,
     pub owner: bool,
@@ -65,7 +76,7 @@ pub struct MobileBotMessage {
     pub card: Option<MobileBotCard>,
 }
 
-#[derive(Clone, Default, Debug, uniffi::Record)]
+#[derive(Clone, Default, Debug, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct MobileBotView {
     pub revision: u64,
     pub loaded: bool,
@@ -76,7 +87,10 @@ pub struct MobileBotView {
     pub reply: Option<String>,
     pub activity: Option<String>,
     /// One bot's chat: what the bot does now, for its panel (`bot_panel.rs`). Absent in the bots list.
+    /// Not kept in the cache: it is what the bot does at this moment.
+    #[serde(skip)]
     pub live: Option<super::MobileBotLive>,
+    #[serde(skip)]
     pub failure: Option<CallFailureKind>,
     pub reason: Option<String>,
 }
@@ -99,23 +113,12 @@ impl MobileBots {
         computer: String,
         bot: Option<String>,
     ) -> Result<Arc<Self>, PairingError> {
-        let (send, updates) = watch::channel(MobileBotView::default());
-        let (stop, cancelled) = watch::channel(false);
-        runtime()?.spawn(run(
-            sessions.clone(),
-            computer.clone(),
-            bot.clone(),
-            send,
-            cancelled,
-        ));
-        Ok(Arc::new(Self {
-            sessions,
-            computer,
-            bot,
-            answers: Answers::default(),
-            updates,
-            stop,
-        }))
+        let action = if bot.is_some() {
+            "open bot chat"
+        } else {
+            "bots list"
+        };
+        Self::start(sessions, computer, bot, action)
     }
 
     pub fn current(&self) -> MobileBotView {
@@ -130,22 +133,36 @@ impl MobileBots {
     }
 
     pub async fn face(self: Arc<Self>, bot: String) -> Option<Vec<u8>> {
-        if !self.updates.borrow().bots.iter().any(|row| row.id == bot) {
-            return None;
+        let key = {
+            let view = self.updates.borrow();
+            let row = view.bots.iter().find(|row| row.id == bot)?;
+            face_key(row)
+        };
+        // A face kept from before shows at once. It is checked with the computer once
+        // per app start, in the background, and the next showing uses what it says.
+        if let Some(bytes) = cache::read_bytes(&self.computer, "face", &key)
+            .filter(|bytes| bytes.starts_with(b"\x89PNG\r\n\x1a\n"))
+        {
+            let first = FACES_CHECKED
+                .lock()
+                .unwrap()
+                .get_or_insert_with(HashSet::new)
+                .insert(format!("{}\0{key}", self.computer));
+            if first {
+                runtime().ok()?.spawn(async move {
+                    if let Some(fresh) = self.fetch_face(&bot).await {
+                        cache::write_bytes(&self.computer, "face", &key, &fresh);
+                    }
+                });
+            }
+            return Some(bytes);
         }
         runtime()
             .ok()?
             .spawn(async move {
-                self.sessions
-                    .call_app_for(
-                        &self.computer,
-                        false,
-                        Duration::from_secs(15),
-                        |app| async move { Ok(read_face(&app, &bot).await) },
-                    )
-                    .await
-                    .ok()
-                    .flatten()
+                let bytes = self.fetch_face(&bot).await?;
+                cache::write_bytes(&self.computer, "face", &key, &bytes);
+                Some(bytes)
             })
             .await
             .ok()
@@ -175,6 +192,175 @@ impl MobileBots {
             .answer(&self.sessions, &self.computer, bot, &shown, &choice)
             .await
             .err()
+    }
+}
+
+impl MobileBots {
+    fn start(
+        sessions: Arc<MobileSessions>,
+        computer: String,
+        bot: Option<String>,
+        action: &str,
+    ) -> Result<Arc<Self>, PairingError> {
+        let timer = Timer::start(
+            action,
+            &crate::perf::short(bot.as_deref().unwrap_or(&computer)),
+        );
+        let (kind, id) = cache_key(bot.as_deref());
+        let (send, updates) = watch::channel(MobileBotView::default());
+        if let Some(mut view) = cache::read::<MobileBotView>(&computer, kind, id) {
+            // Shown until the computer answers: nothing here can be sent or answered.
+            view.loaded = true;
+            view.can_send = false;
+            view.can_attach = false;
+            view.reply = None;
+            view.activity = None;
+            view.failure = None;
+            view.reason = None;
+            for card in view.messages.iter_mut().filter_map(|row| row.card.as_mut()) {
+                card.choices.clear();
+            }
+            publish(&send, view);
+            timer.mark("cache");
+            timer.note("cache hit");
+        }
+        let (stop, cancelled) = watch::channel(false);
+        let rt = runtime()?;
+        rt.spawn(keep(updates.clone(), computer.clone(), bot.clone(), timer));
+        rt.spawn(run(
+            sessions.clone(),
+            computer.clone(),
+            bot.clone(),
+            send,
+            cancelled,
+        ));
+        Ok(Arc::new(Self {
+            sessions,
+            computer,
+            bot,
+            answers: Answers::default(),
+            updates,
+            stop,
+        }))
+    }
+
+    async fn fetch_face(&self, bot: &str) -> Option<Vec<u8>> {
+        let bot = bot.to_owned();
+        self.sessions
+            .call_app_for(
+                &self.computer,
+                false,
+                Duration::from_secs(15),
+                |app| async move { Ok(read_face(&app, &bot).await) },
+            )
+            .await
+            .ok()
+            .flatten()
+    }
+}
+
+fn cache_key(bot: Option<&str>) -> (&'static str, &str) {
+    match bot {
+        Some(bot) => ("bot", bot),
+        None => ("bots", ""),
+    }
+}
+
+/// A face is kept per look: a new look is a new file.
+fn face_key(row: &MobileBotRow) -> String {
+    format!(
+        "{}\0{}\0{}\0{}\0{}",
+        row.id,
+        row.appearance,
+        row.face_layers.join("\u{1}"),
+        row.colour,
+        row.face_drawn
+    )
+}
+
+/// Write each settled live view to the cache, and time the first one.
+async fn keep(
+    mut updates: watch::Receiver<MobileBotView>,
+    computer: String,
+    bot: Option<String>,
+    timer: Timer,
+) {
+    let mut timer = Some(timer);
+    let (kind, id) = cache_key(bot.as_deref());
+    // What the cache showed is not news.
+    updates.borrow_and_update();
+    while updates.changed().await.is_ok() {
+        let shown = updates.borrow().clone();
+        if shown.loaded && shown.failure.is_none() {
+            if let Some(timer) = timer.take() {
+                timer.mark("first content");
+                timer.mark("live");
+            }
+        } else if shown.failure.is_some() {
+            // A computer that refuses this phone keeps nothing on it.
+            if shown.failure == Some(CallFailureKind::AccessDenied) {
+                let _ = cache::forget(&computer);
+            }
+            continue;
+        }
+        time::sleep(SAVE_AFTER).await;
+        let view = updates.borrow_and_update().clone();
+        if view.loaded && view.failure.is_none() {
+            cache::write(&computer, kind, id, &view);
+        }
+    }
+}
+
+/// Read the bots and the first few bot chats ahead into the cache, at most every
+/// few minutes per computer.
+pub(super) async fn prefetch(sessions: Arc<MobileSessions>, computer: String) {
+    {
+        let mut last = PREFETCHED.lock().unwrap();
+        let last = last.get_or_insert_with(HashMap::new);
+        if last
+            .get(&computer)
+            .is_some_and(|at| at.elapsed() < PREFETCH_EVERY)
+        {
+            return;
+        }
+        last.insert(computer.clone(), Instant::now());
+    }
+    let settled = |bots: Arc<MobileBots>| async move {
+        let mut updates = bots.updates.clone();
+        let seeded = updates.borrow().revision;
+        let _ = time::timeout(
+            Duration::from_secs(20),
+            updates
+                .wait_for(|view| view.failure.is_some() || (view.loaded && view.revision > seeded)),
+        )
+        .await;
+        let view = updates.borrow().clone();
+        // Let the cache writer see the settled view before the reader stops.
+        time::sleep(SAVE_AFTER + Duration::from_millis(200)).await;
+        (bots, view)
+    };
+    let Ok(list) = MobileBots::start(sessions.clone(), computer.clone(), None, "prefetch bots")
+    else {
+        return;
+    };
+    let (list, view) = settled(list).await;
+    if view.failure.is_some() {
+        return;
+    }
+    for row in view.bots.iter() {
+        let _ = list.clone().face(row.id.clone()).await;
+    }
+    drop(list);
+    for row in view.bots.iter().take(PREFETCH_CHATS) {
+        let Ok(chat) = MobileBots::start(
+            sessions.clone(),
+            computer.clone(),
+            Some(row.id.clone()),
+            "prefetch bot chat",
+        ) else {
+            return;
+        };
+        let _ = settled(chat).await;
     }
 }
 
@@ -669,21 +855,25 @@ pub(super) async fn run(
                         if !has_stream(info) {
                             return Err(rpc::call_failure(CallFailureKind::UpdateNeeded));
                         }
-                        let opened = rpc::bot(&app.transport, method, params).await?;
+                        // This device's bot level there. Unknown on an older computer or when
+                        // the computer can't say now; every answer is still checked there.
+                        // Asked at the same time as the chat opens, not after it.
+                        let full = async {
+                            if chat && info["access"].as_u64().unwrap_or(0) >= 1 {
+                                rpc::access_mine(&app.transport)
+                                    .await
+                                    .ok()
+                                    .and_then(|mine| mine["bots"].as_str().map(|level| level == "full"))
+                            } else {
+                                None
+                            }
+                        };
+                        let (opened, full) = tokio::join!(rpc::bot(&app.transport, method, params), full);
+                        let opened = opened?;
                         let binding = Binding::for_subject(&opened, kind, &subject)?;
                         let head = Cursor::parse(&opened["head"])?;
                         let channel = Channel::open(&app.transport, "mousse.botsub").await?;
                         let can_send = info["bots"]["bots.chat.send"].as_u64().unwrap_or(0) >= 1;
-                        // This device's bot level there. Unknown on an older computer or when
-                        // the computer can't say now; every answer is still checked there.
-                        let full = if chat && info["access"].as_u64().unwrap_or(0) >= 1 {
-                            rpc::access_mine(&app.transport)
-                                .await
-                                .ok()
-                                .and_then(|mine| mine["bots"].as_str().map(|level| level == "full"))
-                        } else {
-                            None
-                        };
                         Ok((binding, head, channel, (can_send, super::send::bot_upload_supported(info), full)))
                     }.await)
                 }
@@ -704,14 +894,37 @@ pub(super) async fn run(
             }
             other => other,
         };
-        publish(
-            &send,
-            MobileBotView {
-                failure: Some(error.kind()),
-                reason: error.reason().map(str::to_owned),
-                ..MobileBotView::default()
-            },
-        );
+        let shown = send.borrow().clone();
+        let transient = matches!(
+            error.kind(),
+            CallFailureKind::Connecting
+                | CallFailureKind::Offline
+                | CallFailureKind::DidNotAnswer
+                | CallFailureKind::Busy
+        ) && error.reason().is_none();
+        if shown.loaded && transient {
+            // Keep what is shown through a dropped or slow connection; the computer's
+            // status says it is reconnecting. Nothing can be sent until it is back.
+            publish(
+                &send,
+                MobileBotView {
+                    can_send: false,
+                    can_attach: false,
+                    reply: None,
+                    activity: None,
+                    ..shown
+                },
+            );
+        } else {
+            publish(
+                &send,
+                MobileBotView {
+                    failure: Some(error.kind()),
+                    reason: error.reason().map(str::to_owned),
+                    ..MobileBotView::default()
+                },
+            );
+        }
         tokio::select! {
             _ = stop.changed() => return,
             _ = statuses.changed() => {},

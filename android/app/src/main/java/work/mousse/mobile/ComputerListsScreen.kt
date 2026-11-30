@@ -142,6 +142,7 @@ private data class Destination(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ComputersScreen(computers: List<ComputerStatus>, pair: () -> Unit, open: (ComputerStatus) -> Unit) {
+    LaunchedEffect(Unit) { Speed.coldStartMark("home shown") }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     Screen(Modifier.nestedScroll(scroll.nestedScrollConnection)) {
         LargeTitleBar("Computers", scroll) {
@@ -193,6 +194,7 @@ private fun ThreadsScreen(
                 while (true) {
                     state = current
                     if (current.loaded || current.failure != null) refreshing = false
+                    if (current.loaded) Speed.coldStartMark("threads shown", last = true)
                     current = watcher.next(current.revision)
                 }
             } finally {
@@ -244,7 +246,10 @@ private fun ThreadsScreen(
                     }
                 }
                 if (computer != null) item(key = "forget") {
-                    Column(Modifier.padding(top = MousseTokens.space6)) { ForgetComputerButton(sessions, computer, back) }
+                    Column(Modifier.padding(top = MousseTokens.space6)) {
+                        ConnectionAndSpeed(sessions, computer)
+                        ForgetComputerButton(sessions, computer, back)
+                    }
                 }
             }
         }
