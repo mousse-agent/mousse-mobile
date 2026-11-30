@@ -1,70 +1,43 @@
 package work.mousse.mobile
 
-import android.content.res.Configuration
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.isImeVisible
-import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,12 +57,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.VisualTransformation
@@ -98,7 +68,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /** A line icon from design/mobile-icons.json: ops on a 24-unit grid (see the generator). */
-internal class MousseIcon(
+class MousseIcon(
     val name: String,
     val stroke: FloatArray? = null,
     val fill: FloatArray? = null,
@@ -124,7 +94,7 @@ private fun opsPath(ops: FloatArray): Path = Path().apply {
 }
 
 @Composable
-internal fun Icon(icon: MousseIcon, tint: Color, modifier: Modifier = Modifier, size: Dp = 20.dp, weight: Float = 1.75f) {
+fun Icon(icon: MousseIcon, tint: Color, modifier: Modifier = Modifier, size: Dp = 20.dp, weight: Float = 1.75f) {
     Canvas(modifier.size(size)) {
         val unit = this.size.minDimension / 24f
         val line = Stroke(width = weight * unit, cap = StrokeCap.Round, join = StrokeJoin.Round)
@@ -151,7 +121,7 @@ internal fun Icon(icon: MousseIcon, tint: Color, modifier: Modifier = Modifier, 
 
 /** An icon-only button: a 48dp touch target, a 40dp lit circle when pressed, and a spoken label. */
 @Composable
-internal fun IconButton(
+fun IconButton(
     icon: MousseIcon,
     label: String,
     onClick: () -> Unit,
@@ -176,11 +146,11 @@ internal fun IconButton(
     }
 }
 
-internal enum class ButtonKind { Primary, Neutral, Quiet, Danger }
+enum class ButtonKind { Primary, Neutral, Quiet, Danger }
 
 /** Desktop's buttons: neutral fills by default, one accent-tinted primary at most. */
 @Composable
-internal fun MousseButton(
+fun MousseButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -227,7 +197,7 @@ internal fun MousseButton(
 
 /** A soft-filled field with a hairline, used for every text entry outside the composer. */
 @Composable
-internal fun MousseTextField(
+fun MousseTextField(
     value: String,
     onValueChange: (String) -> Unit,
     label: String,
@@ -274,10 +244,10 @@ internal fun MousseTextField(
     }
 }
 
-internal enum class Tone { Neutral, Running, Success, Warning, Danger, NeedsYou, Accent }
+enum class Tone { Neutral, Running, Success, Warning, Danger, NeedsYou, Accent }
 
 @Composable
-internal fun Tone.color(): Color = when (this) {
+fun Tone.color(): Color = when (this) {
     Tone.Neutral -> Mousse.colors.textSecondary
     Tone.Running -> Mousse.colors.running
     Tone.Success -> Mousse.colors.success
@@ -289,7 +259,7 @@ internal fun Tone.color(): Color = when (this) {
 
 /** A small status chip: a dot and a word, tinted by its tone. */
 @Composable
-internal fun StatusChip(text: String, tone: Tone, modifier: Modifier = Modifier) {
+fun StatusChip(text: String, tone: Tone, modifier: Modifier = Modifier) {
     val ink = tone.color()
     Row(
         modifier.clip(MousseShapes.pill).background(ink.fade(0.12f))
@@ -304,17 +274,17 @@ internal fun StatusChip(text: String, tone: Tone, modifier: Modifier = Modifier)
 
 /** One lit surface for a group of rows, with hairlines between them (never nested). */
 @Composable
-internal fun GroupCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+fun GroupCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Column(modifier.fillMaxWidth().lit(MousseShapes.card).clip(MousseShapes.card), content = content)
 }
 
 @Composable
-internal fun Hairline(modifier: Modifier = Modifier, inset: Dp = 0.dp) {
+fun Hairline(modifier: Modifier = Modifier, inset: Dp = 0.dp) {
     Box(modifier.padding(start = inset).fillMaxWidth().height(1.dp).background(Mousse.colors.line))
 }
 
 @Composable
-internal fun SectionLabel(text: String, modifier: Modifier = Modifier) {
+fun SectionLabel(text: String, modifier: Modifier = Modifier) {
     Text(text, style = Mousse.type.caption, color = Mousse.colors.textSecondary,
         modifier = modifier.padding(start = MousseTokens.space4 + 4.dp, end = MousseTokens.space4, top = MousseTokens.space4, bottom = 6.dp)
             .semantics { heading() })
@@ -322,7 +292,7 @@ internal fun SectionLabel(text: String, modifier: Modifier = Modifier) {
 
 /** Empty, offline and error states: an icon in a soft tile, a title, one line, and at most one action. */
 @Composable
-internal fun StateView(
+fun StateView(
     icon: MousseIcon,
     title: String,
     message: String? = null,
@@ -359,7 +329,7 @@ private fun RoundedCornerShapeOf(radius: Dp) = androidx.compose.foundation.shape
 
 /** Placeholder rows while a list loads; still when motion is reduced. */
 @Composable
-internal fun SkeletonRows(count: Int = 6, modifier: Modifier = Modifier, leading: Boolean = true) {
+fun SkeletonRows(count: Int = 6, modifier: Modifier = Modifier, leading: Boolean = true) {
     val pulse = if (Mousse.reduceMotion) 1f else {
         val motion = rememberInfiniteTransition(label = "Skeleton")
         val value by motion.animateFloat(0.55f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "Skeleton pulse")
@@ -386,7 +356,7 @@ internal fun SkeletonRows(count: Int = 6, modifier: Modifier = Modifier, leading
 
 /** A small accent spinner, or a still ring when motion is reduced. */
 @Composable
-internal fun Spinner(size: Dp = 14.dp, color: Color = Mousse.colors.running, modifier: Modifier = Modifier) {
+fun Spinner(size: Dp = 14.dp, color: Color = Mousse.colors.running, modifier: Modifier = Modifier) {
     val angle = if (Mousse.reduceMotion) 0f else {
         val motion = rememberInfiniteTransition(label = "Spinner")
         val value by motion.animateFloat(0f, 360f, infiniteRepeatable(tween(900, easing = LinearEasing)), label = "Spinner turn")
@@ -403,7 +373,7 @@ internal fun Spinner(size: Dp = 14.dp, color: Color = Mousse.colors.running, mod
 
 /** Desktop's live-step dots: three 4dp dots on a 1.2s cycle, still when motion is reduced. */
 @Composable
-internal fun WorkingDots(color: Color = Mousse.colors.accent, modifier: Modifier = Modifier) {
+fun WorkingDots(color: Color = Mousse.colors.accent, modifier: Modifier = Modifier) {
     val phase = if (Mousse.reduceMotion) -1f else {
         val motion = rememberInfiniteTransition(label = "Working")
         val value by motion.animateFloat(0f, 3f, infiniteRepeatable(tween(1200, easing = LinearEasing)), label = "Working dots")
@@ -417,72 +387,9 @@ internal fun WorkingDots(color: Color = Mousse.colors.accent, modifier: Modifier
     }
 }
 
-/** The top bar for list screens: a large title that collapses as the list scrolls (Material's native behaviour). */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun LargeTitleBar(
-    title: String,
-    scroll: TopAppBarScrollBehavior,
-    onBack: (() -> Unit)? = null,
-    actions: @Composable RowScope.() -> Unit = {},
-) {
-    val c = Mousse.colors
-    LargeTopAppBar(
-        title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() }) },
-        navigationIcon = { if (onBack != null) IconButton(MousseIcons.back, "Back", onBack, tint = c.text) },
-        actions = actions,
-        scrollBehavior = scroll,
-        windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top),
-        colors = TopAppBarDefaults.largeTopAppBarColors(
-            containerColor = c.canvas, scrolledContainerColor = c.chrome,
-            titleContentColor = c.text, navigationIconContentColor = c.text, actionIconContentColor = c.textSecondary,
-        ),
-    )
-}
-
-/** The top bar for detail screens: back, a title with an optional subtitle line, and actions. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun DetailBar(
-    title: String,
-    onBack: () -> Unit,
-    subtitle: (@Composable () -> Unit)? = null,
-    leading: (@Composable () -> Unit)? = null,
-    actions: @Composable RowScope.() -> Unit = {},
-) {
-    val c = Mousse.colors
-    if (typingInLandscape()) {
-        // Typing in landscape: the bar gives its height to the conversation; system Back still leaves.
-        Box(Modifier.fillMaxWidth().background(c.chrome).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)))
-        return
-    }
-    Column {
-        TopAppBar(
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (leading != null) {
-                        leading()
-                        Spacer(Modifier.width(10.dp))
-                    }
-                    Column {
-                        Text(title, style = Mousse.type.headline, color = c.text, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
-                        if (subtitle != null) subtitle()
-                    }
-                }
-            },
-            navigationIcon = { IconButton(MousseIcons.back, "Back", onBack, tint = c.text) },
-            actions = actions,
-            windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top),
-            colors = TopAppBarDefaults.topAppBarColors(containerColor = c.chrome, titleContentColor = c.text),
-        )
-        Hairline()
-    }
-}
-
 /** A list row: leading art, a title with a detail line, and trailing content; at least 56dp tall. */
 @Composable
-internal fun ListRow(
+fun ListRow(
     title: String,
     modifier: Modifier = Modifier,
     detail: (@Composable () -> Unit)? = null,
@@ -520,7 +427,7 @@ internal fun ListRow(
 
 /** A soft tile holding an icon, used as a row's leading art. */
 @Composable
-internal fun IconTile(icon: MousseIcon, tint: Color = Mousse.colors.accentText, size: Dp = 36.dp) {
+fun IconTile(icon: MousseIcon, tint: Color = Mousse.colors.accentText, size: Dp = 36.dp) {
     Box(
         Modifier.size(size).clip(RoundedCornerShapeOf(10.dp)).background(tint.fade(0.13f)),
         contentAlignment = Alignment.Center,
@@ -528,138 +435,19 @@ internal fun IconTile(icon: MousseIcon, tint: Color = Mousse.colors.accentText, 
 }
 
 @Composable
-internal fun Chevron() {
+fun Chevron() {
     Icon(MousseIcons.chevronRight, Mousse.colors.textMuted.fade(0.7f), size = 18.dp)
-}
-
-/** The screen background with edge-to-edge content; children decide their own insets. */
-@Composable
-internal fun Screen(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(
-        modifier.fillMaxSize().background(Mousse.colors.canvas)
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
-        content = content,
-    )
 }
 
 /** A gradient send button fill, as desktop's --gradient-accent. */
 @Composable
-internal fun sendBrush(): Brush = Brush.linearGradient(listOf(Mousse.colors.sendStart, Mousse.colors.sendEnd))
+fun sendBrush(): Brush = Brush.linearGradient(listOf(Mousse.colors.sendStart, Mousse.colors.sendEnd))
 
-internal fun Modifier.minTouch(): Modifier = this.sizeIn(minWidth = MousseTokens.touch, minHeight = MousseTokens.touch)
-
-/** Where sheets draw: above every screen, in the app's own window, so they move with the keyboard like the composer. */
-internal class SheetHost {
-    internal var shown by mutableStateOf<Pair<Any, @Composable () -> Unit>?>(null)
-}
-
-internal val LocalSheetHost = staticCompositionLocalOf { SheetHost() }
-
-/** Draws the open sheet, if any; placed last in the app's root so it covers the screens. */
-@Composable
-internal fun SheetLayer(host: SheetHost) {
-    host.shown?.second?.invoke()
-}
-
-/**
- * A bottom sheet on desktop's elevated surface: a short handle, a title, an optional line under it, then the content.
- * Tapping outside or Back closes it.
- */
-@Composable
-internal fun MousseSheet(
-    title: String,
-    onDismiss: () -> Unit,
-    subtitle: String? = null,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    val host = LocalSheetHost.current
-    val token = remember { Any() }
-    val sheet: @Composable () -> Unit = { SheetSurface(title, onDismiss, subtitle, content) }
-    SideEffect { host.shown = token to sheet }
-    DisposableEffect(host) {
-        onDispose { if (host.shown?.first === token) host.shown = null }
-    }
-}
-
-@Composable
-private fun SheetSurface(title: String, onDismiss: () -> Unit, subtitle: String?, content: @Composable ColumnScope.() -> Unit) {
-    val c = Mousse.colors
-    BackHandler(onBack = onDismiss)
-    val outside = remember { MutableInteractionSource() }
-    val entering = remember { MutableTransitionState(false).apply { targetState = true } }
-    val reduceMotion = Mousse.reduceMotion
-    Box(
-        Modifier.fillMaxSize().background(c.scrim)
-            .clickable(interactionSource = outside, indication = null, onClickLabel = "Close", onClick = onDismiss)
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
-        contentAlignment = Alignment.BottomCenter,
-    ) {
-        AnimatedVisibility(entering, enter = if (reduceMotion) fadeIn(tween(0)) else slideInVertically(tween(220)) { it / 3 } + fadeIn(tween(160))) {
-            Column(
-                Modifier.widthIn(max = 640.dp).fillMaxWidth()
-                    .lit(RoundedCornerShape(topStart = MousseTokens.radiusSheet, topEnd = MousseTokens.radiusSheet), c.elevated, LitKind.Sheet)
-                    .clip(RoundedCornerShape(topStart = MousseTokens.radiusSheet, topEnd = MousseTokens.radiusSheet))
-                    .pointerInput(Unit) { detectTapGestures { } } // taps on the sheet stay on it
-                    .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom))
-                    .padding(bottom = MousseTokens.space4),
-            ) {
-                Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 10.dp, bottom = 10.dp)
-                    .size(width = 36.dp, height = 4.dp).clip(MousseShapes.pill).background(c.lineStrong))
-                Text(title, style = Mousse.type.headline, color = c.text,
-                    modifier = Modifier.padding(horizontal = MousseTokens.space5).semantics { heading() })
-                if (subtitle != null) {
-                    Text(subtitle, style = Mousse.type.footnote, color = c.textSecondary,
-                        modifier = Modifier.padding(start = MousseTokens.space5, end = MousseTokens.space5, top = 2.dp))
-                }
-                Spacer(Modifier.height(MousseTokens.space3))
-                content()
-            }
-        }
-    }
-}
-
-/** One choice in a sheet: its name, an optional line under it, and a check when it is the current one. */
-@Composable
-internal fun ChoiceRow(
-    title: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    detail: String? = null,
-    selected: Boolean = false,
-    enabled: Boolean = true,
-    icon: MousseIcon? = null,
-) {
-    val c = Mousse.colors
-    Row(
-        modifier.fillMaxWidth()
-            .padding(horizontal = MousseTokens.space2)
-            .heightIn(min = MousseTokens.touch)
-            .then(if (selected) Modifier.selectedBand(MousseShapes.control) else Modifier)
-            .clip(MousseShapes.control)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .semantics { this.selected = selected }
-            .alpha(if (enabled) 1f else 0.45f)
-            .padding(horizontal = MousseTokens.space3, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (icon != null) {
-            Icon(icon, c.textSecondary, size = 19.dp)
-            Spacer(Modifier.width(MousseTokens.space3))
-        }
-        Column(Modifier.weight(1f)) {
-            Text(title, style = Mousse.type.body, color = c.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (detail != null) Text(detail, style = Mousse.type.footnote, color = c.textSecondary)
-        }
-        if (selected) {
-            Spacer(Modifier.width(MousseTokens.space2))
-            Icon(MousseIcons.check, c.accentText, size = 18.dp)
-        }
-    }
-}
+fun Modifier.minTouch(): Modifier = this.sizeIn(minWidth = MousseTokens.touch, minHeight = MousseTokens.touch)
 
 /** A soft-filled, borderless search field with a leading icon. */
 @Composable
-internal fun SearchField(value: String, onValueChange: (String) -> Unit, label: String, modifier: Modifier = Modifier) {
+fun SearchField(value: String, onValueChange: (String) -> Unit, label: String, modifier: Modifier = Modifier) {
     val c = Mousse.colors
     BasicTextField(
         value = value,
@@ -686,18 +474,5 @@ internal fun SearchField(value: String, onValueChange: (String) -> Unit, label: 
     )
 }
 
-/** A quiet line inside a sheet: a note, an empty result, or a refusal. */
-@Composable
-internal fun SheetNote(text: String, modifier: Modifier = Modifier, tone: Tone = Tone.Neutral) {
-    Text(text, style = Mousse.type.callout, color = tone.color(),
-        modifier = modifier.fillMaxWidth().padding(horizontal = MousseTokens.space5, vertical = MousseTokens.space3))
-}
-
-/** True while the keyboard is up in landscape, where only a strip of the screen stays above it. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun typingInLandscape(): Boolean =
-    WindowInsets.isImeVisible && LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-
 /** Dims a colour by [factor] of its own alpha, so translucent tokens get lighter instead of being reset. */
-internal fun Color.fade(factor: Float): Color = copy(alpha = alpha * factor)
+fun Color.fade(factor: Float): Color = copy(alpha = alpha * factor)

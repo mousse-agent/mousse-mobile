@@ -42,8 +42,9 @@ gen="$out/generated"
 headers="$out/headers"
 framework="$out/MousseMobileCore.xcframework"
 app="$out/Mousse.app"
-rm -rf "$gen" "$headers" "$framework" "$app"
-mkdir -p "$gen" "$headers" "$app"
+ui="$out/MousseUI"
+rm -rf "$gen" "$headers" "$framework" "$app" "$ui"
+mkdir -p "$gen" "$headers" "$app" "$ui"
 "$CARGO_TARGET_DIR/release/uniffi-bindgen" generate --library "$sim" --language swift --out-dir "$gen" --no-format
 cp "$gen"/*.h "$headers/"
 cp "$gen/mousse_mobile_coreFFI.modulemap" "$headers/module.modulemap"
@@ -54,12 +55,20 @@ if [[ "$profile" == release ]]; then
     -library "$sim" -headers "$headers" -output "$framework"
 fi
 
+# The UI library (ios/MousseUI) first, as its own module and static library for the same SDK and target.
 xcrun -sdk "$sdk" swiftc \
   -sdk "$(xcrun --sdk "$sdk" --show-sdk-path)" \
   -target "$swift_target" -parse-as-library \
-  -module-name Mousse -I "$headers" "${swift_optimization[@]}" \
+  -module-name MousseUI -emit-module -emit-module-path "$ui/MousseUI.swiftmodule" \
+  -emit-library -static "${swift_optimization[@]}" \
+  "$root"/ios/MousseUI/Sources/MousseUI/*.swift -o "$ui/libMousseUI.a"
+# Then the app on top of it; force_load keeps every conformance in the library linked.
+xcrun -sdk "$sdk" swiftc \
+  -sdk "$(xcrun --sdk "$sdk" --show-sdk-path)" \
+  -target "$swift_target" -parse-as-library \
+  -module-name Mousse -I "$headers" -I "$ui" "${swift_optimization[@]}" \
   "$gen/mousse_mobile_core.swift" "$root"/ios/*.swift ${demo[@]+"${demo[@]}"} \
-  "$app_lib" -o "$app/Mousse"
+  -Xlinker -force_load -Xlinker "$ui/libMousseUI.a" "$app_lib" -o "$app/Mousse"
 cp "$root/ios/Info.plist" "$app/"
 cp -R "$root/assets/bot-faces" "$app/"
 if [[ "$with_demo" == 1 ]]; then cp -R "$root/fixtures/demo" "$app/"; fi

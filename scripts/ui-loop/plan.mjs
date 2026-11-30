@@ -3,6 +3,18 @@
 // Step kinds: tap (regex on text or label), type, wait (ms), swipe (up|down|left|right),
 // back, shot (extra screenshot suffix), record { name, seconds, steps }.
 export const plan = [
+  // The UI library's gallery: every component in its states. Swipes capture it top to bottom; the sections that
+  // move or open a sheet also have their own route, so a walk that can't swipe (iOS through simctl) still sees them.
+  {
+    name: "components", route: "components",
+    steps: [
+      { shot: "1" }, { swipe: "up" }, { shot: "2" }, { swipe: "up" }, { shot: "3" }, { swipe: "up" }, { shot: "4" },
+      { swipe: "up" }, { shot: "5" }, { swipe: "up" }, { shot: "6" }, { swipe: "up" }, { shot: "7" }, { swipe: "up" },
+      { shot: "8" }, { swipe: "up" },
+    ],
+  },
+  { name: "components-faces", route: "components/faces" },
+  { name: "components-sheet", route: "components/sheet" },
   { name: "computers", route: "computers" },
   { name: "computers-empty", route: "computers", world: "empty" },
   { name: "pairing", route: "pairing" },

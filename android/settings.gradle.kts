@@ -16,4 +16,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "mousse-mobile"
-include(":app")
+include(":app", ":ui")

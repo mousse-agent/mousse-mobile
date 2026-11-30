@@ -59,9 +59,7 @@ struct NewThreadSheet: View {
 
     /// A quiet line inside the sheet: a refusal or a failure.
     private func note(_ text: String) -> some View {
-        Text(text).font(MousseType.callout).foregroundStyle(MousseColor.danger)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, MousseTokens.space5).padding(.vertical, MousseTokens.space3)
+        SheetNote(text: text, tone: .danger)
     }
 
     private func create(_ project: String?) {
