@@ -249,6 +249,19 @@ fn a_project_on_several_computers_is_one_entry_and_new_threads_go_where_they_sho
                 "{name}: the preferred place comes first"
             );
         }
+        // "Last used" only where this phone last started one, never for a fallback choice.
+        let last_used: Vec<_> = project
+            .places
+            .iter()
+            .filter(|p| p.last_used)
+            .map(|p| p.computer.as_str())
+            .collect();
+        let want: Vec<&str> = if *name == "remembered" {
+            vec!["a"]
+        } else {
+            vec![]
+        };
+        assert_eq!(last_used, want, "{name}");
         let project_ids: Vec<_> = project
             .places
             .iter()

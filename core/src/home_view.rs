@@ -67,6 +67,9 @@ pub struct MobileProjectPlace {
     pub available: bool,
     /// Where a new thread goes unless the person picks another.
     pub preferred: bool,
+    /// This phone last started a thread for it here (the reason it is preferred, when it is).
+    #[uniffi(default)]
+    pub last_used: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -290,22 +293,24 @@ fn prefer(places: &mut [MobileProjectPlace], last: Option<&str>, newest: &HashMa
             .then_with(|| a.computer_name.cmp(&b.computer_name))
             .then_with(|| a.computer.cmp(&b.computer))
     });
-    let index = places
+    let remembered = places
         .iter()
-        .position(|place| place.available && Some(place.computer.as_str()) == last)
-        .or_else(|| {
-            places
-                .iter()
-                .enumerate()
-                .filter(|(_, place)| place.available)
-                .max_by(|(ai, a), (bi, b)| {
-                    let at = |place: &MobileProjectPlace| {
-                        newest.get(&place.computer).copied().unwrap_or(0)
-                    };
-                    at(a).cmp(&at(b)).then_with(|| bi.cmp(ai))
-                })
-                .map(|(index, _)| index)
-        });
+        .position(|place| place.available && Some(place.computer.as_str()) == last);
+    if let Some(index) = remembered {
+        places[index].last_used = true;
+    }
+    let index = remembered.or_else(|| {
+        places
+            .iter()
+            .enumerate()
+            .filter(|(_, place)| place.available)
+            .max_by(|(ai, a), (bi, b)| {
+                let at =
+                    |place: &MobileProjectPlace| newest.get(&place.computer).copied().unwrap_or(0);
+                at(a).cmp(&at(b)).then_with(|| bi.cmp(ai))
+            })
+            .map(|(index, _)| index)
+    });
     if let Some(index) = index {
         places[index].preferred = true;
         places[..=index].rotate_right(1);
@@ -421,6 +426,7 @@ pub(crate) fn merge(sources: &[Source], recents: &Recents) -> MobileHomeView {
             project_id,
             available: source.available(),
             preferred: false,
+            last_used: false,
         }
     };
     let mut merged: Vec<MobileHomeProject> = projects
