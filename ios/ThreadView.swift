@@ -5,6 +5,8 @@ struct ThreadView: View {
     let computer: String
     var computerName = ""
     let thread: MobileThreadRow
+    /// Opens the new-thread sheet, for the composer's `/new`.
+    var newThread: (() -> Void)? = nil
     @Environment(\.coreObjects) private var core
     @State private var state: MobileConversation?
     @State private var watcher: MobileThread?
@@ -167,7 +169,8 @@ struct ThreadView: View {
                     runId: state.runId,
                     onFocusChange: { composing = $0 },
                     settings: state,
-                    computer: computer
+                    computer: computer,
+                    newThread: newThread
                 )
             }
         }

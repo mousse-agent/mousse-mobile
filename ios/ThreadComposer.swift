@@ -15,7 +15,17 @@ struct ThreadComposer: View {
     var onFocusChange: (Bool) -> Void = { _ in }
     var settings: MobileConversation?
     var computer = ""
+    /// Opens the new-thread sheet, for `/new`; the command is left out without it.
+    var newThread: (() -> Void)? = nil
     @FocusState private var messageFocused: Bool
+    @State private var commands: ComposerCommands?
+    @State private var listShowing = false
+    /// Where the composer's top is on screen, for the room the list has above it.
+    @State private var composerTop: CGFloat = 0
+    @Environment(\.verticalSizeClass) private var verticalSize
+    /// Typing in landscape on an iPhone leaves no room above the composer (the navigation bar covers it), so the list
+    /// takes the control row's place inside the composer instead.
+    private var listInside: Bool { verticalSize == .compact }
     @State private var savingSettings = false
     @State private var text = ""
     @State private var photos: [MobilePhoto] = []
@@ -31,8 +41,14 @@ struct ThreadComposer: View {
     private var blank: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var locked: Bool { !enabled || pending || sending }
     private var stopping: Bool { working && controls != nil && runId != nil && !pending && blank && photos.isEmpty }
-    private var canSteer: Bool { working && controls != nil && runId != nil && !pending && photos.isEmpty && !blank }
-    private var ready: Bool { enabled && !savingSettings && !sending && (pending || !blank || !photos.isEmpty) }
+    private var canSteer: Bool {
+        working && controls != nil && runId != nil && !pending && photos.isEmpty && !blank && commands?.command(text) == nil
+    }
+    /// As on desktop, a picked skill needs words to go with it.
+    private var noWords: Bool {
+        (commands?.skill(in: text)?.text ?? text).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    private var ready: Bool { enabled && !savingSettings && !sending && (pending || !noWords || !photos.isEmpty) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -49,6 +65,7 @@ struct ThreadComposer: View {
                 }
             }
             VStack(spacing: 0) {
+                if listInside { commandList(room: nil).padding([.horizontal, .top], 4) }
                 if !photos.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
@@ -72,7 +89,7 @@ struct ThreadComposer: View {
                     }
                     field
                     if canSteer {
-                        Button("Steer", action: steer)
+                        Button("Steer") { steer() }
                             .font(MousseType.subhead).foregroundStyle(savingSettings || sending ? MousseColor.textMuted : MousseColor.accentText)
                             .padding(.horizontal, 12).padding(.vertical, 7)
                             .background(MousseColor.accentTint, in: Capsule())
@@ -85,10 +102,15 @@ struct ThreadComposer: View {
                     }
                 }
                 .padding(4)
-                if let controls, let settings {
-                    ComposerSettings(controls: controls, state: settings, computer: computer,
-                                     enabled: enabled && !sending && !pending, saving: $savingSettings)
-                        .padding(.horizontal, 4).padding(.bottom, 2)
+                if let controls, let settings, !(listInside && listShowing) {
+                    HStack(alignment: .top, spacing: 0) {
+                        if let commands {
+                            ComposerCommandButton(commands: commands, enabled: enabled && !sending && !pending)
+                        }
+                        ComposerSettings(controls: controls, state: settings, computer: computer,
+                                         enabled: enabled && !sending && !pending, saving: $savingSettings)
+                    }
+                    .padding(.horizontal, 4).padding(.bottom, 2)
                 }
             }
             .lit(RoundedRectangle(cornerRadius: MousseTokens.radiusComposer, style: .continuous), kind: .composer, glintAt: glintAt)
@@ -96,6 +118,22 @@ struct ThreadComposer: View {
         .padding(.horizontal, MousseTokens.space3)
         .padding(.top, 6)
         .padding(.bottom, MousseTokens.space2)
+        // The list hangs above the composer from a line along its top, over the transcript, so the field and keyboard
+        // stay put.
+        .overlay(alignment: .top) {
+            Color.clear.frame(height: 0)
+                .background(GeometryReader { proxy in
+                    Color.clear.preference(key: ComposerTopKey.self, value: proxy.frame(in: .global).minY)
+                })
+                .overlay(alignment: .bottom) {
+                if !listInside {
+                    commandList(room: roomAbove)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, MousseTokens.space3)
+                        .padding(.bottom, 2)
+                }
+            }
+        }
         // Opaque down to the screen's edge, so the transcript never shows under the composer or the home indicator.
         .background(MousseColor.canvas.ignoresSafeArea(.container, edges: .bottom))
         .onChange(of: messageFocused, perform: onFocusChange)
@@ -109,6 +147,13 @@ struct ThreadComposer: View {
             }
         }
         .onAppear { pending = composer.hasPending() }
+        .task(id: controls.map(ObjectIdentifier.init)) {
+            if let controls, settings != nil, commands?.controls !== controls {
+                commands = ComposerCommands(controls: controls, computer: computer, canStartThread: newThread != nil)
+            }
+        }
+        .onChange(of: text) { _ in commands?.typed() }
+        .onPreferenceChange(ComposerTopKey.self) { composerTop = $0 }
         .confirmationDialog("Discard pending message?", isPresented: $discarding) {
             Button("Discard", role: .destructive) {
                 if composer.discardPending() {
@@ -152,12 +197,86 @@ struct ThreadComposer: View {
         .accessibilityLabel("Message")
     }
 
+    /// The room between the composer's top and the navigation bar.
+    private var roomAbove: CGFloat? {
+        guard composerTop > 0 else { return nil }
+        let window = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows).first { $0.isKeyWindow }
+        let navigationBar: CGFloat = 44
+        return composerTop - (window?.safeAreaInsets.top ?? 47) - navigationBar - 8
+    }
+
+    /// The `/` and `@` list, or the hint for a picked command, when the thread's computer offers them.
+    @ViewBuilder private func commandList(room: CGFloat?) -> some View {
+        if let commands, enabled, !pending {
+            ComposerCommandList(commands: commands, text: $text, onShowing: { listShowing = $0 }, room: room) { action in
+                switch action {
+                case .edit(let value):
+                    text = value
+                    messageFocused = true
+                case .run(let name):
+                    _ = runCommand(text, picked: name)
+                }
+            }
+        }
+    }
+
+    /// Runs a `/command` the thread's computer offers, as desktop's window does, instead of sending it: typed in full
+    /// (`message`) or picked from the list (`picked`). Returns what to send instead: nil when the command was handled, the
+    /// text after `/steer` when no turn runs, and `message` itself for anything that is not a command.
+    private func runCommand(_ message: String, picked: String? = nil) -> String? {
+        let found = picked == nil ? commands?.command(message) : nil
+        guard let name = picked ?? found?.item.name else { return message }
+        let rest = found?.argument ?? ""
+        let running = working && runId != nil && controls != nil
+        switch name {
+        case "stop":
+            if running { stop() } else { notice = "Nothing is running." }
+        case "new":
+            newThread?()
+        case "skills":
+            return nil
+        case "steer":
+            if rest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                notice = "Type what to tell the agent after /steer."
+            } else if running {
+                steer(rest)
+            } else {
+                // With no turn running, desktop sends the text as an ordinary message.
+                return rest
+            }
+            return nil
+        default:
+            return message
+        }
+        // A typed command is used up; a draft the list was opened over stays.
+        if picked == nil || slashQuery(text: message) != nil { text = "" }
+        return nil
+    }
+
     private func send() {
+        let message: String
+        if pending || !photos.isEmpty {
+            message = text
+        } else if let instead = runCommand(text) {
+            message = instead
+        } else {
+            return
+        }
+        // A picked skill is written `@name`; it goes with the message as its skill, as on desktop.
+        let skill = pending ? nil : commands?.skill(in: message)
         sending = true
         notice = nil
         sendTrace("tap")
         Task {
-            let reply = pending ? await composer.retry() : await composer.send(text: text, photos: photos)
+            let reply: MobileSendResult
+            if pending {
+                reply = await composer.retry()
+            } else if let skill {
+                reply = await composer.sendWithSkill(text: skill.text, photos: photos, skill: skill.skillId)
+            } else {
+                reply = await composer.send(text: message, photos: photos)
+            }
             sendTrace("finished")
             pending = composer.hasPending()
             sending = false
@@ -171,11 +290,11 @@ struct ThreadComposer: View {
         }
     }
 
-    private func steer() {
+    private func steer(_ draft: String? = nil) {
         guard let controls, let runId else { return }
         sending = true
         notice = nil
-        let draft = text
+        let draft = draft ?? text
         Task {
             let failure = await controls.steer(run: runId, text: draft)
             sending = false
@@ -604,4 +723,9 @@ struct ZoomableImage: UIViewRepresentable {
             scroll.setZoomScale(scroll.zoomScale > 1 ? 1 : 2.5, animated: true)
         }
     }
+}
+
+private struct ComposerTopKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }

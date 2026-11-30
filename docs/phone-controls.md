@@ -20,8 +20,8 @@ Mousse Net spec/app-session.md defines RPC framing, method discovery via net.inf
 | Voice chat and read aloud | Desktop offers a live voice turn, mute, interrupt and end. Legacy has remote speech playback. | The legacy speech relay can transcribe and synthesize. Continuous voice chat needs host coordination. | Later. Finish editable dictation first. |
 | Questions and approvals | Both show inline questions and approval choices. Desktop manages persistent rules. | pendingQuestions and answerQuestions. Host controls available answers. | Now for existing cards. Permanent rules stay on desktop. |
 | Attachments and quotes | Desktop supports files, images, clipboard, path suggestions and quotes. Legacy supports images and files. | Attachment staging and send fields. Quotes can be sent as text. | Now for existing attachments. Later for suggestions, quotes and previews. |
-| Slash commands and quick actions | Desktop offers workflow commands and shortcuts. Legacy shows slash suggestions and favorites. | composer.options lists portable commands and skills. Routed actions have separate project-scoped methods. | Later. Inline slash suggestions and a short recent-actions list. Desktop window commands stay there. |
-| Mentions | Desktop suggests threads, files and bots. | Thread lists, chatReferences.resolve and workspace reads. Sending rich chips needs the desktop message format. | Later. Inline suggestions after typing a mention. |
+| Slash commands and quick actions | Desktop's window runs its `/` commands itself before sending and lists the computer's skills. Bot chats have their own list. | composer.options lists portable commands and skills. Bot commands and quick actions are not listed to devices. | Now for thread commands and skills. See [Slash commands and mentions](#slash-commands-and-mentions). Later for bot chats. |
+| Mentions | Desktop suggests skills, files and (in bot chats) bots. | composer.options skills, routed files.search. Sending rich chips needs the desktop message format. | Now for skills and files, as plain `@` text. Later for bots and threads. |
 | New thread and checkout | Desktop chooses computer, project, worktree, base branch and model. Legacy picks computer, project, worktree and model. | threads.create takes project and checkout. Model and access are separate writes before first send. | Now for computer, project, model and effort. Later for advanced checkout choices. |
 | Private threads and expiry | Desktop can create local-only threads and set auto-archive. Legacy can set expiry from thread options. | threads.setExpiry is routed. The paired create method has no localOnly flag. | Later for expiry in the thread menu. Never for a desktop-local private thread in a paired portal. |
 | Fork, side chat and merge back | Desktop forks from a message or turn and can merge back. | thread.fork and thread.mergeBack are versioned. | Later. Message long-press. |
@@ -29,6 +29,29 @@ Mousse Net spec/app-session.md defines RPC framing, method discovery via net.inf
 | Bot settings | Desktop sets model, depth, time and access. Legacy has bot chats. | Native bot chat supports reading and sending. General bot settings are outside the routed thread API. | Later. Needs versioned host-authorized settings reads and writes. |
 | Workspace, terminal and hosting | Desktop has files, Git and terminal. Legacy has workspace surfaces. | Native workspace file reads exist. | Now for existing files. Terminal deferred. Never for hosting, listener setup or Mousse ID. |
 | Dictation | Desktop captures audio and runs a local speech worker or provider. Legacy uses a paired computer's speech relay. | Legacy speech.options, upload and transcribe support bounded upload and progress. Check paired endpoint availability before reuse. | Later. Reserve placement beside attachment and send. |
+
+## Slash commands and mentions
+
+Type `/` at the start of a thread's message, or tap the `/` button in the control row. A list docks on the composer with
+recent picks, then commands, then skills. Each row has an icon, the name and one line on what it does. Typing filters
+it: exact names, then prefixes, then names and descriptions that contain the text. The list comes from the thread's
+computer (`routed.composer.options` with the thread, the read that also gives the models). The phone keeps up to 24
+lists in memory, so the list opens at once and is read again in the background each time it opens.
+
+Desktop's window runs its commands itself; a `/compact` sent as text is refused by the computer. The phone does the
+same for the commands the computer offers to devices: `/stop` stops the turn, `/steer <prompt>` steers it (or sends
+the text when nothing runs), `/new` opens the new-thread sheet and `/skills` lists the skills. A command that takes
+text shows its hint above the field after it is picked. `/usage` is left out until the phone has a usage view. Any
+other `/word` is sent as written, so the computer's own rules apply (a `/skill-name` there runs that skill).
+
+A picked skill is written `@name` in the message, as on desktop. On send the first `@name` of a known skill is taken
+out and the message goes with `mode: {type: "skill", skillId}`; the computer checks the skill. Type `@` for skills and
+the thread's files (`routed.files.search`); a file is written `@path` relative to the thread's folder.
+
+Bot chats get no list yet. Desktop keeps its bot commands (`/clear`, `/stop`, `/status`, `/pause`, `/resume`,
+`/memory`, `/forget`, `/reset`, `/model`) in its window and runs them through bot methods; a device cannot read that
+list, and the same text sent to a bot is just a message. It needs a listed command set for devices in the bot method
+table, after which the phone can run them through the bot methods devices already reach.
 
 ## Dictation
 

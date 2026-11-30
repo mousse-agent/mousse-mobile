@@ -43,6 +43,7 @@ internal fun ComposerSettings(
     enabled: Boolean,
     saving: Boolean,
     setSaving: (Boolean) -> Unit,
+    leading: @Composable () -> Unit = {},
 ) {
     val c = Mousse.colors
     val scope = rememberCoroutineScope()
@@ -122,6 +123,7 @@ internal fun ComposerSettings(
     val showEffort = effort != null || model == null || model.efforts.isNotEmpty()
     Column(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, bottom = 2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            leading()
             val modelName = model?.label ?: selection?.id
             SettingButton(
                 modelName ?: "Model", modelName?.let { "Model, $it" } ?: "Model", available, { open(SettingsPicker.Model) },

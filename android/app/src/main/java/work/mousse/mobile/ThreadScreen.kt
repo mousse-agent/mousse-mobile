@@ -57,6 +57,7 @@ internal fun ThreadScreen(
     title: String,
     owner: ComputerStatus?,
     back: () -> Unit,
+    newThread: (() -> Unit)? = null,
 ) {
     val core = LocalCoreObjects.current
     val workspace = remember(sessions, computer, thread) { core.workspace(sessions, computer, thread) }
@@ -220,7 +221,8 @@ internal fun ThreadScreen(
             }
         }
         if (current?.loaded == true) {
-            ThreadComposer(composer, current.working, controls, current.runId, settings = current, computer = computer)
+            ThreadComposer(composer, current.working, controls, current.runId, settings = current, computer = computer,
+                newThread = newThread)
         } else {
             Spacer(Modifier.padding(listPadding()))
         }

@@ -111,7 +111,9 @@ internal fun ComputerListsScreen(sessions: MobileSessions, pair: () -> Unit, sta
                 botName = it.name
             }
             // A thread link in it opens that thread over it; Back comes back (ThreadLinks.kt).
-            shown.thread != null -> ThreadLinkHost(sessions, identity) { ThreadScreen(sessions, identity, shown.thread, shown.title, owner, back) }
+            shown.thread != null -> ThreadLinkHost(sessions, identity) {
+                ThreadScreen(sessions, identity, shown.thread, shown.title, owner, back, newThread = { creatingThread = true })
+            }
             else -> ThreadsScreen(sessions, identity, owner, back, openBots = { showingBots = true }, newThread = { creatingThread = true }) { id, title ->
                 threadTitle = title
                 threadId = id

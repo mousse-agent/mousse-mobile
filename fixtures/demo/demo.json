@@ -227,6 +227,22 @@
     { "id": "p-mousse", "name": "mousse" },
     { "id": "p-dash", "name": "dashboard" }
   ],
+  "composerOptions": {
+    "about": "The commands and skills part of desktop's composer.options answer (src/mms/bridge/remote/MmsBackend.ts).",
+    "commands": [
+      { "name": "new", "description": "Start a new thread", "argsHint": "[title]" },
+      { "name": "usage", "description": "Open subscription usage" },
+      { "name": "stop", "description": "Stop the running turn" },
+      { "name": "steer", "description": "Inject guidance mid-turn (after the next tool call)", "argsHint": "<prompt>" },
+      { "name": "skills", "description": "Pick a skill to use as the chat mode", "argsHint": "[filter]" }
+    ],
+    "skills": [
+      { "id": "review", "name": "review", "description": "Review a pull request or a diff in one pass", "scope": "project", "source": "mousse" },
+      { "id": "debug", "name": "debug", "description": "Find the cause of a bug before fixing it", "scope": "project", "source": "mousse" },
+      { "id": "test-the-claim", "name": "test-the-claim", "description": "Decide what to test for a change, and at which level", "scope": "project", "source": "mousse" },
+      { "id": "user:release-notes", "name": "release-notes", "description": "Write short release notes from merged pull requests", "scope": "user", "source": "claude" }
+    ]
+  },
   "models": {
     "canSetModel": true,
     "defaultModel": { "id": "claude-sonnet-5-5", "provider": "claude", "effort": "medium" },

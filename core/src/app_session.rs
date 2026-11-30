@@ -48,8 +48,11 @@ mod home_view;
 pub use home_view::*;
 #[path = "home_cache.rs"]
 pub(crate) mod home_cache;
+#[path = "suggestions.rs"]
+mod suggestions;
 #[path = "usage.rs"]
 mod usage;
+pub use suggestions::*;
 use tokio::sync::OnceCell;
 pub use usage::*;
 

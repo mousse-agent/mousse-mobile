@@ -42,6 +42,10 @@ import uniffi.mousse_mobile_core.MobileQuestion
 import uniffi.mousse_mobile_core.MobileRequest
 import uniffi.mousse_mobile_core.MobileSendResult
 import uniffi.mousse_mobile_core.MobileSessions
+import uniffi.mousse_mobile_core.MobileSuggestions
+import uniffi.mousse_mobile_core.MobileFileMatch
+import uniffi.mousse_mobile_core.MobileFileMatches
+import uniffi.mousse_mobile_core.suggestionsFromOptions
 import uniffi.mousse_mobile_core.MobileThread
 import uniffi.mousse_mobile_core.MobileThreadActions
 import uniffi.mousse_mobile_core.MobileThreadList
@@ -307,6 +311,18 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
             return null
         }
         override fun watchCatalog(): MobileLists = StaticList(MobileThreadList(1u, true, "m1", emptyList(), null, null))
+        override fun keptSuggestions() = MobileSuggestions(suggestionsFromOptions(data.getJSONObject("composerOptions").toString()), false, null)
+        override suspend fun suggestions(): MobileSuggestions {
+            delay(300)
+            return keptSuggestions().copy(fresh = true)
+        }
+        override suspend fun searchFiles(query: String): MobileFileMatches {
+            delay(200)
+            val files = data.getJSONObject("files")
+            val all = files.keys().asSequence().flatMap { files.getJSONArray(it).objects().asSequence() }
+                .map { MobileFileMatch(it.getString("path"), it.getBoolean("directory")) }
+            return MobileFileMatches(query, all.filter { it.path.contains(query, ignoreCase = true) }.take(20).toList(), null)
+        }
     }
 
     private class DemoComposer(private val deliver: suspend (String, String) -> Unit) : MobileComposer(NoHandle) {
@@ -323,6 +339,8 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
             }
         }
         override suspend fun retry() = MobileSendResult(null, null)
+        override suspend fun sendWithSkill(text: String, photos: List<MobilePhoto>, skill: String?) =
+            send(if (skill == null) text else "[$skill] $text", photos)
         override suspend fun send(text: String, photos: List<MobilePhoto>): MobileSendResult {
             val key = "demo-${++sent}"
             val row = MobileOutgoing(key, text, photos.size.toUInt(), MobileOutgoingStatus.SENDING, listOf(key), null)

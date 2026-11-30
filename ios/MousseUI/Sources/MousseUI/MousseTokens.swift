@@ -127,5 +127,10 @@ public enum MousseIcons {
     public static let search = MousseIcon(name: "search", stroke: [0, 15.6, 15.6, 1, 20, 20], circles: [10.5, 10.5, 6.5])
     public static let chat = MousseIcon(name: "chat", stroke: [0, 5, 7, 2, 5, 5.6, 6.1, 4.5, 7.5, 4.5, 1, 16.5, 4.5, 2, 17.9, 4.5, 19, 5.6, 19, 7, 1, 19, 13.5, 2, 19, 14.9, 17.9, 16, 16.5, 16, 1, 10.5, 16, 1, 6.5, 19.5, 1, 6.5, 16, 2, 5.6, 15.8, 5, 14.8, 5, 13.5, 3])
     public static let mouse = MousseIcon(name: "mouse", circles: [6.4, 7.2, 3, 17.6, 7.2, 3, 12, 13.8, 6.4], fillCircles: [9.6, 13.2, 1.05, 14.4, 13.2, 1.05, 12, 16.2, 0.9])
-    public static let all = [back, chevronRight, chevronDown, plus, close, check, image, send, stop, copy, folder, file, computer, refresh, more, scan, link, sparkle, terminal, alert, info, question, shield, arrowDown, code, lock, offline, search, chat, mouse]
+    public static let slash = MousseIcon(name: "slash", stroke: [0, 14.2, 7, 1, 9.8, 17], rects: [3.5, 3.5, 17, 17, 4.5])
+    public static let at = MousseIcon(name: "at", stroke: [0, 15.5, 12, 1, 15.5, 13.5, 2, 15.5, 14.9, 16.5, 15.9, 17.8, 15.9, 2, 19.4, 15.9, 20.5, 14.6, 20.5, 12.4, 1, 20.5, 12, 2, 20.5, 7.3, 16.7, 3.5, 12, 3.5, 2, 7.3, 3.5, 3.5, 7.3, 3.5, 12, 2, 3.5, 16.7, 7.3, 20.5, 12, 20.5, 2, 13.9, 20.5, 15.5, 19.9, 16.8, 19], circles: [12, 12, 3.5])
+    public static let steer = MousseIcon(name: "steer", stroke: [0, 5, 19.5, 1, 5, 15, 2, 5, 10.6, 8.6, 7, 13, 7, 1, 19, 7, 0, 15.5, 3.5, 1, 19, 7, 1, 15.5, 10.5])
+    public static let recent = MousseIcon(name: "recent", stroke: [0, 12, 7.5, 1, 12, 12, 1, 15, 14], circles: [12, 12, 8.5])
+    public static let skill = MousseIcon(name: "skill", stroke: [0, 13, 3.5, 1, 5.5, 13.5, 1, 11.5, 13.5, 1, 10.5, 20.5, 1, 18.5, 10, 1, 12.5, 10, 3])
+    public static let all = [back, chevronRight, chevronDown, plus, close, check, image, send, stop, copy, folder, file, computer, refresh, more, scan, link, sparkle, terminal, alert, info, question, shield, arrowDown, code, lock, offline, search, chat, mouse, slash, at, steer, recent, skill]
 }
