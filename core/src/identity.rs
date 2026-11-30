@@ -62,6 +62,7 @@ impl IdentitySigner for MobileSigner {
 pub struct MobileIdentity {
     signer: Arc<MobileSigner>,
     peers: PeerStore,
+    relay: Arc<crate::routes::RelayState>,
     direct: DirectRecordStore,
     sessions: Mutex<Weak<crate::MobileSessions>>,
 }
@@ -79,6 +80,10 @@ impl MobileIdentity {
         if let Some(sessions) = sessions {
             let _ = sessions.peers_changed();
         }
+    }
+
+    pub(crate) fn relay(&self) -> &Arc<crate::routes::RelayState> {
+        &self.relay
     }
 
     pub fn peers(&self) -> &PeerStore {
@@ -131,6 +136,7 @@ impl MobileIdentity {
                 platform,
             }),
             peers: PeerStore::in_dir(dir),
+            relay: Arc::new(crate::routes::RelayState::new(dir)),
             direct: DirectRecordStore::in_dir(dir),
             sessions: Mutex::new(Weak::new()),
         }))

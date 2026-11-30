@@ -1282,8 +1282,10 @@ dependencies = [
 name = "mousse-mobile-core"
 version = "0.1.0"
 dependencies = [
+ "jni",
  "mousse-net-core",
  "mousse-net-io",
+ "serde",
  "serde_json",
  "tokio",
  "uniffi",

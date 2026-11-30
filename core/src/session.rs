@@ -1,5 +1,6 @@
 use crate::{
     pairing::{hello, runtime},
+    routes::RelayState,
     CallFailure, CallFailureKind, ComputerStatus, ComputerStatusKind, MobileIdentity, PairingError,
 };
 use mousse_net_core::{identity::PublicKey, ErrorCode};
@@ -212,6 +213,7 @@ impl MobileSessions {
             if state.foreground {
                 rt.spawn(run_peer(
                     self.caller.clone(),
+                    self.identity.relay().clone(),
                     self.name.clone(),
                     record.clone(),
                     signal,
@@ -310,7 +312,7 @@ fn candidates(record: &PeerRecord) -> Search {
         .chain(&record.addresses)
         .chain(&record.routes)
     {
-        if let Ok(route @ Route::Tcp { .. }) = Route::parse(hint) {
+        if let Ok(route) = Route::parse(hint) {
             if let Some(route) = LocalRoute::from_route(route) {
                 if !routes.contains(&route) {
                     routes.push(route);
@@ -335,6 +337,7 @@ fn update(book: &Book, sender: &watch::Sender<Link>, link: Link) {
 
 async fn run_peer(
     caller: Arc<Caller>,
+    relay: Arc<RelayState>,
     name: String,
     record: PeerRecord,
     mut signal: watch::Receiver<()>,
@@ -360,7 +363,7 @@ async fn run_peer(
                 retry = Duration::from_secs(1);
                 continue;
             }
-            result = open(&caller, candidates(&record), pin, &name) => result,
+            result = open(&caller, &relay, &record, pin, &name) => result,
         };
         let kind = match opened {
             Ok(connection) => {
@@ -383,6 +386,11 @@ async fn run_peer(
                         continue;
                     }
                     reason = connection.closed() => reason,
+                    _ = relay.receive_manifests(&connection) => connection.closed().await,
+                    _ = async {
+                        relay.exchange_key(&connection).await;
+                        std::future::pending::<()>().await;
+                    } => unreachable!(),
                 };
                 CallFailureKind::from_net(&connection.closed_error(reason)).status()
             }
@@ -403,14 +411,22 @@ async fn run_peer(
 
 async fn open(
     caller: &Caller,
-    search: Search,
+    relay: &RelayState,
+    record: &PeerRecord,
     pin: PublicKey,
     name: &str,
 ) -> Result<Connection, CallFailureKind> {
-    let (connection, _) = caller
-        .search(search, pin)
-        .await
-        .map_err(|error| CallFailureKind::from_net(&error))?;
+    let connection = match caller.search(candidates(record), pin).await {
+        Ok((connection, _)) => connection,
+        Err(error) => {
+            let kind = CallFailureKind::from_net(&error);
+            if kind != CallFailureKind::Offline {
+                return Err(kind);
+            }
+            relay.reconnect(caller, pin, &record.routes).await
+                .map_err(|error| CallFailureKind::from_net(&error))?
+        }
+    };
     hello::exchange(&connection, name)
         .await
         .map_err(|error| match error {

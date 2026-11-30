@@ -224,7 +224,7 @@ struct PairingView: View {
                     guard pending else { return }
                     if outcome == .denied {
                         discoveryDenied = true
-                        if !details.tcpCandidates.isEmpty {
+                        if details.hasAlternativeRoute {
                             continueWithoutDiscovery = {
                                 stopDiscovery()
                                 begin()

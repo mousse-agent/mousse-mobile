@@ -61,7 +61,13 @@ kotlin {
     compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
 }
 
+// Keep the JVM verifier paired with the version used by the Rust library.
+val verifierVersion = Regex("""name = "rustls-platform-verifier-android"\r?\nversion = "([^"]+)"""")
+    .find(file("../../core/Cargo.lock").readText())?.groupValues?.get(1)
+    ?: error("Android platform verifier is missing from Cargo.lock")
+
 dependencies {
+    implementation("org.rustls:rustls-platform-verifier:$verifierVersion")
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation("androidx.compose.material3:material3:1.3.2")
