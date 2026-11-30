@@ -1,5 +1,6 @@
 package work.mousse.mobile
 
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -94,8 +95,20 @@ internal data class FilterChip(val key: String, val label: String, val count: In
 @Composable
 internal fun FilterChipRow(chips: List<FilterChip>, selected: String, onSelect: (String) -> Unit, modifier: Modifier = Modifier) {
     val c = Mousse.colors
+    val state = rememberLazyListState()
+    // A filter chosen off screen (a project from search, or a deep link) scrolls into view, so the row shows what's on.
+    LaunchedEffect(selected) {
+        val index = chips.indexOfFirst { it.key == selected }
+        if (index < 0) return@LaunchedEffect
+        val info = state.layoutInfo
+        val seen = info.visibleItemsInfo.firstOrNull { it.index == index }
+        if (seen == null || seen.offset < info.viewportStartOffset || seen.offset + seen.size > info.viewportEndOffset) {
+            state.animateScrollToItem(index)
+        }
+    }
     LazyRow(
         modifier.fillMaxWidth(),
+        state = state,
         contentPadding = PaddingValues(horizontal = MousseTokens.space4),
         horizontalArrangement = Arrangement.spacedBy(MousseTokens.space2),
     ) {
