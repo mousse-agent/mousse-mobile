@@ -93,7 +93,8 @@ const device = simctlSet ? {
   terminate: () => tool("mobile_terminate_app", { packageName: args.app }).catch(() => {}),
   launch: (list) => tool("mobile_launch_app", { packageName: args.app, ...(list.length ? { arguments: list } : {}) }),
   shot: (file) => tool("mobile_save_screenshot", { saveTo: file }),
-  record: (file, seconds) => tool("mobile_start_screen_recording", { output: file, timeLimit: seconds + 5 }),
+  // The steps inside a recording also take time, so the limit only guards against a stuck walk.
+  record: (file, seconds) => tool("mobile_start_screen_recording", { output: file, timeLimit: seconds + 120 }),
   stopRecording: () => tool("mobile_stop_screen_recording"),
   tap: (pattern) => tap(pattern),
   type: (text) => tool("mobile_type_keys", { text }),
