@@ -28,6 +28,92 @@ pub struct MobileMessage {
     pub media: Vec<super::thread_media::MobileMedia>,
     pub hidden: bool,
     pub send_keys: Vec<String>,
+    /// How the turn ended, on the line Mousse writes when it stopped, was
+    /// interrupted or failed. `step` then holds the desktop's title for it.
+    pub outcome: Option<MobileTurnEnd>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum MobileTurnEnd {
+    Stopped,
+    Interrupted,
+    Failed,
+}
+
+/// The line Mousse writes when a turn ends early, in the desktop's words:
+/// its title and what it says.
+fn outcome(value: &Value) -> Option<(MobileTurnEnd, String, String)> {
+    if value["role"] != "system" {
+        return None;
+    }
+    let content = value["content"].as_str().unwrap_or_default();
+    let error = &value["error"];
+    if error.is_object() {
+        let code = error["code"].as_str().unwrap_or_default();
+        let retries = &error["details"]["retries"];
+        let retries = retries["attempt"]
+            .as_u64()
+            .filter(|attempt| *attempt >= 1)
+            .map(|attempt| {
+                let max = retries["max"].as_u64().filter(|max| *max >= attempt);
+                let count = max.map_or(attempt.to_string(), |max| format!("{attempt}/{max}"));
+                let one = max == Some(1) || (max.is_none() && attempt == 1);
+                format!("after {count} {}", if one { "retry" } else { "retries" })
+            });
+        let title = match (code, retries) {
+            ("provider_usage_limit", _) => "Usage limit reached".into(),
+            ("provider_app_limit", _) => "App limit reached".into(),
+            (code, Some(retries)) if code.starts_with("provider_") => {
+                format!("Provider error {retries}")
+            }
+            (code, None) if code.starts_with("provider_") => "Provider error".into(),
+            (_, Some(retries)) => format!("Request failed {retries}"),
+            (_, None) => "Request failed".into(),
+        };
+        let mut text = error["message"]
+            .as_str()
+            .filter(|message| !message.is_empty())
+            .unwrap_or(content)
+            .trim()
+            .to_owned();
+        if let Some(reference) = error["details"]["supportId"]
+            .as_str()
+            .filter(|id| !id.is_empty() && !text.contains(id))
+        {
+            text.push_str(&format!(" Reference: {reference}"));
+        }
+        return Some((MobileTurnEnd::Failed, title, text));
+    }
+    // Lines written before `turnEnd` existed are read by their exact text.
+    let cause = value["turnEnd"]["cause"].as_str().or(match content {
+        "Turn stopped." => Some("user"),
+        "Turn interrupted by a Mousse restart." => Some("daemon_restart"),
+        _ => None,
+    })?;
+    let (end, title, text) = match cause {
+        "user" => (
+            MobileTurnEnd::Stopped,
+            "Stopped",
+            "You stopped this turn before it finished.",
+        ),
+        "agent" => (
+            MobileTurnEnd::Stopped,
+            "Stopped",
+            "An agent in another thread stopped this turn.",
+        ),
+        "daemon_restart" => (
+            MobileTurnEnd::Interrupted,
+            "Interrupted",
+            "Mousse restarted during this turn.",
+        ),
+        "crash" => (
+            MobileTurnEnd::Interrupted,
+            "Interrupted",
+            "Mousse quit during this turn.",
+        ),
+        _ => return None,
+    };
+    Some((end, title.into(), text.into()))
 }
 
 #[derive(Clone, Default, Debug, PartialEq, Eq, uniffi::Record)]
@@ -148,10 +234,18 @@ fn message(value: &Value) -> Result<MobileMessage, RpcError> {
         _ => Some("Step"),
     }
     .map(|text| limited(text, 256));
-    let text = value["thinking"]["content"]
-        .as_str()
-        .or_else(|| value["content"].as_str())
-        .unwrap_or_default();
+    let ended = outcome(value);
+    let step = match &ended {
+        Some((_, title, _)) => Some(limited(title, 256)),
+        None => step,
+    };
+    let text = match &ended {
+        Some((_, _, text)) => text.as_str(),
+        None => value["thinking"]["content"]
+            .as_str()
+            .or_else(|| value["content"].as_str())
+            .unwrap_or_default(),
+    };
     let mut display = limited(text, TEXT_BYTES);
     if display.len() < text.len() {
         display.push_str("\n[Message shortened on this phone]");
@@ -171,6 +265,7 @@ fn message(value: &Value) -> Result<MobileMessage, RpcError> {
         media: super::thread_media::media(value, text),
         send_keys: super::send::conversation_send_keys(value),
         hidden: value["hidden"] == true || !value["launchedThread"].is_null(),
+        outcome: ended.map(|(end, _, _)| end),
     })
 }
 

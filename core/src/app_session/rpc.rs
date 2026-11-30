@@ -4,6 +4,9 @@ use serde_json::{json, Value};
 use std::fmt::Write;
 
 const DEADLINE: u32 = 5000;
+/// The desktop's words for a computer that removed it, as this phone says them.
+pub(crate) const REMOVED: &str =
+    "This computer removed this phone. Forget it here, then pair again to use it.";
 const MAX_REPLY: usize = 32 * 1024 * 1024;
 
 #[derive(Debug)]
@@ -149,6 +152,14 @@ impl RpcError {
                 Some("not_connected") => Some("This computer hasn’t connected this device."),
                 _ => None,
             },
+            // Refused at the connection, not by an app call: the computer no longer
+            // has this phone's pairing.
+            Self::Gate(CallFailureKind::AccessDenied) => Some(REMOVED),
+            Self::App(AppError::Net(error))
+                if CallFailureKind::from_net(error) == CallFailureKind::AccessDenied =>
+            {
+                Some(REMOVED)
+            }
             _ => None,
         }
     }
@@ -269,6 +280,11 @@ pub(super) async fn bot(
 
 pub(super) async fn info(connection: &mousse_net_io::Connection) -> Result<Value, RpcError> {
     call(connection, "net.info", json!({}), None).await
+}
+
+/// What the computer lets this device do there now (`net.info` lists it as `access`).
+pub(super) async fn access_mine(connection: &mousse_net_io::Connection) -> Result<Value, RpcError> {
+    call(connection, "bridge.access.mine", json!({}), None).await
 }
 
 pub(super) fn unwrap_routed(value: Value) -> Result<Value, RpcError> {

@@ -137,6 +137,11 @@ internal fun ThreadScreen(sessions: MobileSessions, computer: String, thread: St
                             }
                         }
                         row.media.forEach { ThreadPicture(media, computer, thread, row.id, it) }
+                        if ((row.step == null || row.outcome != null) && row.text.isNotEmpty()) CopyButton {
+                            // A shortened row copies the whole message, never the phone's excerpt.
+                            if (!row.shortened) row.text
+                            else media.fullText(row.id, rows.getOrNull(index + 1)?.id, rows.getOrNull(index - 1)?.id)
+                        }
                     }
                 }
                 if (current.hasEarlier) item {
@@ -169,6 +174,7 @@ private fun MessageRow(row: MobileMessage, text: String, details: @Composable ()
                 text.split("```").forEachIndexed { index, block ->
                     if (block.isNotEmpty() && index % 2 == 1) {
                         Text(block.substringAfter('\n'), Modifier.horizontalScroll(rememberScrollState()), fontFamily = FontFamily.Monospace)
+                        CopyButton("Copy code") { block.substringAfter('\n') }
                     } else if (block.isNotEmpty()) {
                         Text(buildAnnotatedString {
                             var end = 0

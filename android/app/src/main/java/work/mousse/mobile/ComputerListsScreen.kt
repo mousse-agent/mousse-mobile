@@ -76,6 +76,9 @@ internal fun ComputerListsScreen(sessions: MobileSessions, pair: () -> Unit) {
             }
             val identity = selected
             val thread = threadId
+            if (computer != null && thread == null && !showingBots) {
+                ForgetComputerButton(sessions, computer) { selected = null }
+            }
             if (identity != null && showingBots) {
                 BotsScreen(sessions, identity, botId, botName) {
                     botId = it.id
@@ -163,7 +166,8 @@ private val ComputerStatusKind.label: String get() = when (this) {
     ComputerStatusKind.ONLINE -> "Connected"
     ComputerStatusKind.CONNECTING -> "Connecting"
     ComputerStatusKind.OFFLINE -> "Offline"
-    ComputerStatusKind.ACCESS_DENIED -> "Access denied"
+    // Refused at the connection: the computer removed this phone's pairing.
+    ComputerStatusKind.ACCESS_DENIED -> "No longer accepts this phone"
     ComputerStatusKind.UPDATE_NEEDED -> "Update needed"
 }
 

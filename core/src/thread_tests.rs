@@ -222,3 +222,122 @@ fn thread_settings_follow_snapshot_and_metadata() {
     );
     assert_eq!(updated.access.as_deref(), Some("accept_edits"));
 }
+
+#[test]
+fn turn_outcomes_project_in_desktop_words_not_as_steps() {
+    let system = |extra: Value| {
+        let mut row = json!({"id":"end","role":"system","content":"Turn stopped."});
+        row.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let row = message(&row).unwrap();
+        (row.outcome, row.step, row.text)
+    };
+    let failed =
+        |error: Value| system(json!({"content":"[provider_error] fallback","error":error}));
+    // Inputs: the turnEnd causes, the lines written before turnEnd existed, and error
+    // codes with and without retries and a reference.
+    for (row, end, title, text) in [
+        (
+            system(json!({"turnEnd":{"cause":"user"}})),
+            MobileTurnEnd::Stopped,
+            "Stopped",
+            "You stopped this turn before it finished.",
+        ),
+        (
+            system(json!({"turnEnd":{"cause":"agent"}})),
+            MobileTurnEnd::Stopped,
+            "Stopped",
+            "An agent in another thread stopped this turn.",
+        ),
+        (
+            system(json!({"turnEnd":{"cause":"daemon_restart"}})),
+            MobileTurnEnd::Interrupted,
+            "Interrupted",
+            "Mousse restarted during this turn.",
+        ),
+        (
+            system(json!({"turnEnd":{"cause":"crash"}})),
+            MobileTurnEnd::Interrupted,
+            "Interrupted",
+            "Mousse quit during this turn.",
+        ),
+        (
+            system(json!({})),
+            MobileTurnEnd::Stopped,
+            "Stopped",
+            "You stopped this turn before it finished.",
+        ),
+        (
+            system(json!({"content":"Turn interrupted by a Mousse restart."})),
+            MobileTurnEnd::Interrupted,
+            "Interrupted",
+            "Mousse restarted during this turn.",
+        ),
+        (
+            failed(json!({"code":"provider_error","message":"Overloaded.",
+            "details":{"supportId":"ref-1"}})),
+            MobileTurnEnd::Failed,
+            "Provider error",
+            "Overloaded. Reference: ref-1",
+        ),
+        (
+            failed(
+                json!({"code":"provider_error","message":"Overloaded (ref-1).",
+            "details":{"supportId":"ref-1","retries":{"attempt":10,"max":10}}}),
+            ),
+            MobileTurnEnd::Failed,
+            "Provider error after 10/10 retries",
+            "Overloaded (ref-1).",
+        ),
+        (
+            failed(json!({"code":"internal_error","details":{"retries":{"attempt":1}}})),
+            MobileTurnEnd::Failed,
+            "Request failed after 1 retry",
+            "[provider_error] fallback",
+        ),
+        (
+            failed(json!({"code":"provider_usage_limit","message":"Limit."})),
+            MobileTurnEnd::Failed,
+            "Usage limit reached",
+            "Limit.",
+        ),
+        (
+            failed(json!({"code":"provider_app_limit","message":"App limit."})),
+            MobileTurnEnd::Failed,
+            "App limit reached",
+            "App limit.",
+        ),
+    ] {
+        assert_eq!(row, (Some(end), Some(title.to_owned()), text.to_owned()));
+    }
+    // Only Mousse's own lines carry an outcome.
+    let said = message(&json!({"id":"1","role":"assistant","content":"Turn stopped."})).unwrap();
+    assert_eq!((said.outcome, said.step), (None, None));
+    let unrelated = system(json!({"content":"Model changed."}));
+    assert_eq!(unrelated.0, None);
+
+    // A failed turn shows in the conversation as its outcome.
+    let mut state = Projection::default();
+    state
+        .install(&snapshot(json!([row("1", "Hello")])), "thread-1")
+        .unwrap();
+    state
+        .event(
+            &event(
+                "thread.message",
+                json!({"message":{"id":"2","role":"system",
+                "content":"[provider_error] Overloaded.","error":{"code":"provider_error",
+                "message":"Overloaded."}}}),
+            ),
+            "thread-1",
+            false,
+        )
+        .unwrap();
+    let (send, view) = watch::channel(MobileConversation::default());
+    state.publish(&send);
+    let last = view.borrow().messages.last().cloned().unwrap();
+    assert_eq!(last.outcome, Some(MobileTurnEnd::Failed));
+    assert_eq!(last.step.as_deref(), Some("Provider error"));
+    assert_eq!(last.text, "Overloaded.");
+}

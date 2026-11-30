@@ -92,6 +92,15 @@ impl RelayState {
         self.root.join(hex(pin.as_bytes())).join(name)
     }
 
+    /// Delete the relay credentials and manifest kept for one computer.
+    pub(crate) fn forget(&self, pin: &PublicKey) -> std::io::Result<()> {
+        let _files = self.files.lock().unwrap();
+        match fs::remove_dir_all(self.root.join(hex(pin.as_bytes()))) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
+    }
+
     pub(crate) fn ticket_routes(hints: &[String]) -> impl Iterator<Item = RelayRoute> + '_ {
         hints.iter().filter_map(|hint| RelayRoute::parse_hint(hint))
     }

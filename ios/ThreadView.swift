@@ -174,6 +174,7 @@ struct ThreadView: View {
                         ScrollView(.horizontal) {
                             Text(code).font(.system(.body, design: .monospaced)).textSelection(.enabled)
                         }
+                        CopyButton("Copy code", text: code)
                     }
                 }
             }
@@ -205,6 +206,15 @@ struct ThreadView: View {
             if let media {
                 ForEach(Array(row.media.enumerated()), id: \.offset) { _, item in
                     ThreadPicture(media: media, owner: computer, thread: thread.id, message: row.id, item: item)
+                }
+            }
+            if (row.step == nil || row.outcome != nil) && !row.text.isEmpty {
+                CopyButton {
+                    // A shortened row copies the whole message, never the phone's excerpt.
+                    guard row.shortened else { return row.text }
+                    return await media?.fullText(message: row.id,
+                        previous: index > 0 ? rows[index - 1].id : nil,
+                        next: index + 1 < rows.count ? rows[index + 1].id : nil)
                 }
             }
         }

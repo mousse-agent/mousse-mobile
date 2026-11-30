@@ -4,9 +4,9 @@
 
 use base64ct::{Base64, Encoding};
 use mousse_mobile_core::{
-    CallFailureKind, ComputerStatusKind, IdentityError, InvitationArrival, MobileComposer,
-    MobileIdentity, MobilePairing, MobileSessions, MobileThread, PairingAttempt, PairingError,
-    PairingStep, PlatformIdentitySigner,
+    CallFailureKind, ComputerStatusKind, IdentityError, InvitationArrival, MobileBotCardKind,
+    MobileBotView, MobileBots, MobileComposer, MobileIdentity, MobilePairing, MobileSessions,
+    MobileThread, PairingAttempt, PairingError, PairingStep, PlatformIdentitySigner,
 };
 use mousse_net_core::{
     grants::{OwnerRef, Role},
@@ -80,19 +80,46 @@ impl Drop for Phone {
     }
 }
 
+type Calls = Arc<dyn Fn(Value) -> Option<Value> + Send + Sync>;
+/// One frame queue per bot chat subscription, taken in the order they open.
+type Frames = Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<mpsc::UnboundedReceiver<Vec<u8>>>>>;
+
 #[derive(Clone)]
 enum RpcFixture {
     Send(Arc<LostReply>),
-    Actions(Arc<dyn Fn(Value) -> Option<Value> + Send + Sync>),
+    Actions(Calls),
+    /// Calls, and the frames a bot chat subscription receives, in order.
+    Bot(Calls, Frames),
 }
 
 impl RpcFixture {
+    /// Forward the queued frames to one bot chat subscription until the phone ends it.
+    async fn subscribe(&self, stream: mousse_net_io::MuxStream) {
+        let Self::Bot(_, frames) = self else {
+            return;
+        };
+        let (mut reader, writer) = stream.split();
+        assert_eq!(read_rpc(&mut reader).await["t"], "subscribe");
+        let Some(mut frames) = frames.lock().await.recv().await else {
+            return;
+        };
+        loop {
+            tokio::select! {
+                frame = frames.recv() => match frame {
+                    Some(frame) => if writer.write(&frame).await.is_err() { return },
+                    None => return,
+                },
+                read = reader.read() => if !matches!(read, Ok(Some(_))) { return },
+            }
+        }
+    }
+
     async fn handle(&self, stream: mousse_net_io::MuxStream) {
         if let Self::Send(fixture) = self {
             fixture.handle(stream).await;
             return;
         }
-        let Self::Actions(fixture) = self else {
+        let (Self::Actions(fixture) | Self::Bot(fixture, _)) = self else {
             unreachable!()
         };
         let (mut reader, writer) = stream.split();
@@ -206,7 +233,10 @@ impl Desktop {
                         writer.write(answer).await.unwrap();
                         if let Some(rpc) = rpc {
                             while let Some(stream) = conn.accept_stream().await {
-                                if matches!(stream.label(), "mousse.rpc" | "mousse.botrpc") {
+                                if stream.label() == "mousse.botsub" {
+                                    let rpc = rpc.clone();
+                                    tokio::spawn(async move { rpc.subscribe(stream).await });
+                                } else if matches!(stream.label(), "mousse.rpc" | "mousse.botrpc") {
                                     rpc.handle(stream).await;
                                 }
                             }
@@ -1123,4 +1153,407 @@ async fn thread_answers_send_once_and_refusals_keep_the_desktop_reason() {
     let refusal = controls.stop_turn("run-1".into()).await.unwrap();
     assert_eq!(refusal.kind, CallFailureKind::AccessDenied);
     assert_eq!(refusal.reason, "This device has read access only.");
+}
+
+const BOT_STREAM: &str = "str_aaaaaaaaaaaaaaaaaaaaaaaaaa";
+const BOT_NODE: &str = "nod_bbbbbbbbbbbbbbbbbbbbbbbbbb";
+const BOT_SUBJECT: &str = "mousse:bot:bot-1";
+
+fn bot_frame(mut header: Value, parts: &[Vec<u8>]) -> Vec<u8> {
+    if !parts.is_empty() {
+        header["parts"] = json!(parts.iter().map(Vec::len).collect::<Vec<_>>());
+    }
+    let bytes = serde_json::to_vec(&header).unwrap();
+    let mut frame = (bytes.len() as u32).to_be_bytes().to_vec();
+    frame.extend(bytes);
+    for part in parts {
+        frame.extend(part);
+    }
+    frame
+}
+
+/// Signed stream records from `seq` on, as the computer's bot stream sends them.
+fn bot_records(seq: u64, records: Vec<(&str, Value)>) -> Vec<u8> {
+    let mut rows = Vec::new();
+    let mut parts = Vec::new();
+    for (offset, (kind, mut body)) in records.into_iter().enumerate() {
+        body["threadId"] = json!(BOT_SUBJECT);
+        rows.push(json!({"epoch":1,"seq":seq + offset as u64}));
+        parts.push(
+            serde_json::to_vec(&json!({"v":1,"minor":0,"stream":BOT_STREAM,
+                "author":{"node":BOT_NODE},"type":kind,"body":body}))
+            .unwrap(),
+        );
+        parts.push(vec![0; 64]);
+    }
+    bot_frame(json!({"t":"records","records":rows}), &parts)
+}
+
+/// A whole chat as one snapshot, then caught up: what a new subscription receives.
+fn bot_chat(messages: &[Value]) -> Vec<Vec<u8>> {
+    use base64ct::{Base64UrlUnpadded, Encoding as _};
+    let snapshot = serde_json::to_vec(&json!({"kind":"mousse.bot","version":1,
+        "bot":{"id":"bot-1","name":"Scout","look":{}},"page":{"messages":messages}}))
+    .unwrap();
+    let hash = Base64UrlUnpadded::encode_string(&Sha256::digest(&snapshot));
+    vec![
+        bot_frame(json!({"t":"subscribed","head":{"epoch":1,"seq":3}}), &[]),
+        bot_records(
+            1,
+            vec![
+                (
+                    "thread.snapshot.begin",
+                    json!({"snapshot":"s1","totalBytes":snapshot.len(),"chunks":1,"sha256":hash}),
+                ),
+                (
+                    "thread.snapshot.chunk",
+                    json!({"snapshot":"s1","index":0,"data":Base64UrlUnpadded::encode_string(&snapshot)}),
+                ),
+                (
+                    "thread.snapshot.end",
+                    json!({"snapshot":"s1","sha256":hash}),
+                ),
+            ],
+        ),
+        bot_frame(json!({"t":"caughtUp"}), &[]),
+    ]
+}
+
+fn bot_message(seq: u64, text: &str, field: &str, card: Value) -> Value {
+    let mut message = json!({"seq":seq,"id":format!("m{seq}"),"at":"2026-11-30T10:00:00.000Z",
+        "author":"bot","kind":"text","text":text});
+    message[field] = card;
+    message
+}
+
+async fn bot_view(bots: &MobileBots, ready: impl Fn(&MobileBotView) -> bool) -> MobileBotView {
+    timeout(WAIT, async {
+        let mut view = bots.current();
+        while !ready(&view) {
+            view = bots.next(view.revision).await;
+        }
+        view
+    })
+    .await
+    .expect("bot chat state")
+}
+
+#[tokio::test]
+async fn bot_cards_answer_once_only_with_access_and_resolve_from_the_computer() {
+    use std::sync::atomic::AtomicUsize;
+    let ask = bot_message(
+        1,
+        "Scout wants to read files.",
+        "ask",
+        json!({"askId":"esc_1","title":"read files in ~/Invoices","note":"Only this folder.","status":"open"}),
+    );
+    let question = bot_message(
+        2,
+        "Which colour?",
+        "question",
+        json!({"questionId":"q_1","choices":[{"label":"Blue"},{"label":"Green","detail":"The darker one"}],
+            "other":true,"status":"open"}),
+    );
+    let action = |status: &str| {
+        bot_message(
+            3,
+            "I'd like to send this.",
+            "action",
+            json!({"actionId":"act_1","digest":"d1","title":"Send   email","serverName":"Mail",
+                "args":{"to":"a@example.com","body":{"$mousse":"hidden","text":"hidden · will be sent"}},
+                "hasHiddenValues":true,"hiddenPaths":[["body"]],"status":status}),
+        )
+    };
+    let level = Arc::new(Mutex::new("use"));
+    let settled_on_desktop = Arc::new(AtomicBool::new(false));
+    let writes = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let lists = Arc::new(AtomicUsize::new(0));
+    let (subscriptions, queued) = mpsc::unbounded_channel();
+    let subscribe = |frames: Vec<Vec<u8>>| {
+        let (send, receive) = mpsc::unbounded_channel();
+        for frame in frames {
+            send.send(frame).unwrap();
+        }
+        subscriptions.send(receive).unwrap();
+        send
+    };
+    let calls: Calls = Arc::new({
+        let (level, settled, writes, lists) = (
+            level.clone(),
+            settled_on_desktop.clone(),
+            writes.clone(),
+            lists.clone(),
+        );
+        let (ask, question) = (ask.clone(), question.clone());
+        move |call| {
+            let params = &call["params"];
+            let result = match call["method"].as_str().unwrap() {
+                "net.info" => {
+                    json!({"routed":{"stream.open":1},"bots":{"bots.chat.send":1},"access":1})
+                }
+                "bridge.access.mine" => json!({"v":1,"bots":*level.lock().unwrap()}),
+                "bridge.bot.open" => {
+                    json!({"kind":"bot","subject":BOT_SUBJECT,"head":{"epoch":1,"seq":3},
+                    "descriptor":{"kind":"node.thread","id":BOT_STREAM,"authority":BOT_NODE}})
+                }
+                "bots.chat.list" => {
+                    lists.fetch_add(1, Ordering::SeqCst);
+                    assert_eq!(params["limit"], 1);
+                    let message = match params["beforeSeq"].as_u64().unwrap() {
+                        2 => ask.clone(),
+                        3 => question.clone(),
+                        _ if settled.load(Ordering::SeqCst) => action("declined"),
+                        _ => action("open"),
+                    };
+                    json!({"messages":[message]})
+                }
+                method @ ("bots.asks.answer" | "bots.questions.answer" | "bots.actions.answer") => {
+                    assert_eq!(
+                        call["idem"],
+                        format!("{method}:{}", call["id"].as_str().unwrap())
+                    );
+                    writes.lock().unwrap().push(call.clone());
+                    json!({"message":{}})
+                }
+                method => panic!("unexpected RPC {method}"),
+            };
+            Some(json!({"t":"result","result":result}))
+        }
+    });
+    let mut desktop = Desktop::with_rpc(
+        br#"{"t":"hello","proto":1,"name":"Desktop","features":["one-way"],"role":"owner"}"#,
+        Some(RpcFixture::Bot(
+            calls,
+            Arc::new(tokio::sync::Mutex::new(queued)),
+        )),
+    )
+    .await;
+    let phone = Phone::new();
+    let identity = phone.identity();
+    let sessions = MobileSessions::new(identity.clone(), "Phone".into()).unwrap();
+    sessions.set_foreground(true).unwrap();
+    let attempt = MobilePairing::new(identity)
+        .unwrap()
+        .start_invitation(
+            desktop.ticket(InvitationKind::InPerson, vec!["mdns:bots".into()]),
+            InvitationArrival::InAppScan,
+            "Phone".into(),
+        )
+        .unwrap();
+    attempt.update_discovery("bots".into(), vec![desktop.address.to_string()]);
+    let request = desktop
+        .event(|event| match event {
+            HostEvent::ApprovalRequested(request) => Some(request),
+            _ => None,
+        })
+        .await;
+    desktop.host.approve(&request).unwrap();
+    observe(&attempt, |step| {
+        matches!(
+            step,
+            PairingStep::Paired {
+                session_error: None,
+                ..
+            }
+        )
+    })
+    .await;
+    let pin = hex(desktop.host.identity().as_bytes());
+    wait_online(&sessions, &pin).await;
+
+    // A device at Use: the ask names the computer's reason and is never sent.
+    let frames = subscribe(bot_chat(&[ask.clone(), question.clone(), action("open")]));
+    let chat = MobileBots::new(sessions.clone(), pin.clone(), Some("bot-1".into())).unwrap();
+    let view = bot_view(&chat, |view| view.messages.len() == 3).await;
+    let cards: Vec<_> = view
+        .messages
+        .iter()
+        .map(|row| row.card.clone().unwrap())
+        .collect();
+    assert!(view.messages.iter().all(|row| row.placeholder.is_none()));
+    assert_eq!(
+        cards.iter().map(|card| card.kind).collect::<Vec<_>>(),
+        [
+            MobileBotCardKind::Ask,
+            MobileBotCardKind::Question,
+            MobileBotCardKind::Action
+        ]
+    );
+    assert_eq!(cards[0].title, "read files in ~/Invoices");
+    assert_eq!(
+        cards[0].blocked.as_deref(),
+        Some("This computer lets this device use its bots, not set them up.")
+    );
+    assert!(cards[0].choices.is_empty());
+    let refused = chat.answer("esc_1".into(), "allow".into()).await.unwrap();
+    assert_eq!(refused.kind, CallFailureKind::AccessDenied);
+    assert_eq!(
+        refused.reason,
+        "This computer lets this device use its bots, not set them up."
+    );
+    // Exactly what the held action sends, with its hidden value named.
+    assert_eq!(cards[2].title, "Send email · Mail");
+    assert_eq!(
+        cards[2].content.as_deref(),
+        Some("body: hidden · will be sent\nto: a@example.com")
+    );
+    assert_eq!(cards[2].lines, ["Hidden values will be sent: body"]);
+
+    // A question answered twice is sent once.
+    let sent = chat.answer("q_1".into(), "Blue".into()).await;
+    assert!(sent.is_none(), "{sent:?}");
+    let again = chat.answer("q_1".into(), "Green".into()).await.unwrap();
+    assert_eq!(again.reason, "Your answer was already sent.");
+
+    // Answered on the computer first: the phone checks, sends nothing, then the
+    // stream resolves the card.
+    settled_on_desktop.store(true, Ordering::SeqCst);
+    let stale = chat.answer("act_1".into(), "send".into()).await.unwrap();
+    assert_eq!(stale.reason, "This was already answered.");
+    frames
+        .send(bot_records(
+            4,
+            vec![(
+                "thread.event",
+                json!({"type":"bots.message",
+            "data":{"botId":"bot-1","message":action("declined")}}),
+            )],
+        ))
+        .unwrap();
+    let view = bot_view(&chat, |view| {
+        view.messages[2]
+            .card
+            .as_ref()
+            .is_some_and(|card| card.settled.is_some())
+    })
+    .await;
+    let resolved = view.messages[2].card.clone().unwrap();
+    assert_eq!(resolved.settled.as_deref(), Some("Not sent"));
+    assert!(resolved.choices.is_empty());
+    {
+        let writes = writes.lock().unwrap();
+        assert_eq!(writes.len(), 1, "only the question's first answer is sent");
+        assert_eq!(writes[0]["method"], "bots.questions.answer");
+        assert_eq!(
+            writes[0]["params"],
+            json!({"botId":"bot-1","questionId":"q_1",
+            "choice":"Blue","clientRequestId":writes[0]["id"]})
+        );
+    }
+    chat.stop();
+    drop(chat);
+
+    // At Full the same ask is answered, once.
+    *level.lock().unwrap() = "full";
+    let _frames = subscribe(bot_chat(&[
+        ask.clone(),
+        question.clone(),
+        action("declined"),
+    ]));
+    let chat = MobileBots::new(sessions.clone(), pin.clone(), Some("bot-1".into())).unwrap();
+    let view = bot_view(&chat, |view| view.messages.len() == 3).await;
+    let ask_card = view.messages[0].card.clone().unwrap();
+    assert_eq!(ask_card.blocked, None);
+    assert_eq!(
+        ask_card
+            .choices
+            .iter()
+            .map(|choice| choice.label.as_str())
+            .collect::<Vec<_>>(),
+        ["Allow", "Not now"]
+    );
+    let sent = chat.answer("esc_1".into(), "allow".into()).await;
+    assert!(sent.is_none(), "{sent:?}");
+    let writes = writes.lock().unwrap();
+    assert_eq!(writes.len(), 2);
+    assert_eq!(
+        writes[1]["params"],
+        json!({"botId":"bot-1","askId":"esc_1","answer":"allow"})
+    );
+    assert!(
+        lists.load(Ordering::SeqCst) >= 3,
+        "each answer reads the card again first"
+    );
+}
+
+async fn pair_in_person(desktop: &mut Desktop, sessions: &MobileSessions, phone: &Phone) -> String {
+    let attempt = MobilePairing::new(phone.identity())
+        .unwrap()
+        .start_invitation(
+            desktop.ticket(InvitationKind::InPerson, vec!["mdns:again".into()]),
+            InvitationArrival::InAppScan,
+            "Phone".into(),
+        )
+        .unwrap();
+    attempt.update_discovery("again".into(), vec![desktop.address.to_string()]);
+    let request = desktop
+        .event(|event| match event {
+            HostEvent::ApprovalRequested(request) => Some(request),
+            _ => None,
+        })
+        .await;
+    desktop.host.approve(&request).unwrap();
+    observe(&attempt, |step| {
+        matches!(
+            step,
+            PairingStep::Paired {
+                session_error: None,
+                ..
+            }
+        )
+    })
+    .await;
+    let pin = hex(desktop.host.identity().as_bytes());
+    sessions.peers_changed().unwrap();
+    wait_online(sessions, &pin).await;
+    pin
+}
+
+#[tokio::test]
+async fn a_removed_phone_says_so_and_pairs_again_after_forget() {
+    let mut desktop = Desktop::with_rpc(
+        br#"{"t":"hello","proto":1,"name":"Desktop","features":["one-way"],"role":"owner"}"#,
+        Some(RpcFixture::Actions(Arc::new(|call| {
+            let result = match call["method"].as_str().unwrap() {
+                "net.info" => json!({"routed":{}}),
+                "routed.thread.snapshot" => json!({"ok":true,"result":{"thread":{"id":"thread"},
+                    "messages":[],"pendingQuestions":[],"activeTurn":{"running":false},"turnState":{}}}),
+                method => panic!("unexpected RPC {method}"),
+            };
+            Some(json!({"t":"result","result":result}))
+        }))),
+    )
+    .await;
+    let phone = Phone::new();
+    let sessions = MobileSessions::new(phone.identity(), "Phone".into()).unwrap();
+    sessions.set_foreground(true).unwrap();
+    let pin = pair_in_person(&mut desktop, &sessions, &phone).await;
+    let thread = MobileThread::new(sessions.clone(), pin.clone(), "thread".into()).unwrap();
+    let mut view = timeout(WAIT, thread.next(0)).await.unwrap();
+    while !view.loaded {
+        view = timeout(WAIT, thread.next(view.revision)).await.unwrap();
+    }
+
+    // The owner removes the phone on the computer.
+    let phone_key = phone.key.public_key();
+    let grant = desktop
+        .host
+        .grants()
+        .into_iter()
+        .find(|grant| grant.identity == phone_key)
+        .unwrap();
+    assert!(desktop.host.remove_grant(grant.id).unwrap());
+    wait_for_kind(&sessions, &pin, ComputerStatusKind::AccessDenied).await;
+    let removed = "This computer removed this phone. Forget it here, then pair again to use it.";
+    while view.reason.as_deref() != Some(removed) {
+        view = timeout(WAIT, thread.next(view.revision)).await.unwrap();
+    }
+    assert_eq!(view.failure, Some(CallFailureKind::AccessDenied));
+    drop(thread);
+
+    sessions.forget(pin.clone()).unwrap();
+    assert!(sessions.statuses().computers.is_empty());
+    // Pairing again starts clean and connects.
+    let again = pair_in_person(&mut desktop, &sessions, &phone).await;
+    assert_eq!(again, pin);
 }
