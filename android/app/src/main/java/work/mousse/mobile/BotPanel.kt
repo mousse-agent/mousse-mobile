@@ -78,7 +78,8 @@ internal fun BotPanel(
         DetailBar(
             bot.name, close,
             leading = { BotFace(bot, picture, MousseTokens.faceHeader, happy = happy) },
-            subtitle = (live?.line ?: bot.status)?.let { line -> { Text(line, style = Mousse.type.caption, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
+            // The same line as the chat's header above it.
+            subtitle = (bot.status ?: live?.line)?.let { line -> { Text(line, style = Mousse.type.caption, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
         )
         SectionTabs(BotPanelSection.entries.map { it.title }, section.ordinal, { onSection(BotPanelSection.entries[it]) },
             Modifier.padding(vertical = 6.dp))

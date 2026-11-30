@@ -74,7 +74,7 @@ Through mobile-mcp, launch the app with arguments `demo=1`, `route=…`, `theme=
 
 | Extra | Values |
 |---|---|
-| `route` | `computers`, `pairing`, `pairing/invite`, `pairing/code`, `pairing/wrong-code`, `pairing/waiting`, `pairing/paired`, `pairing/failed`, `<computer>`, `<computer>/thread/<id>`, `<computer>/bots`, `<computer>/bot/<id>`, `<computer>/new` |
+| `route` | `computers`, `pairing`, `pairing/invite`, `pairing/code`, `pairing/wrong-code`, `pairing/waiting`, `pairing/paired`, `pairing/failed`, `<computer>`, `<computer>/thread/<id>`, `<computer>/bots`, `<computer>/bot/<id>`, `<computer>/bot/<id>/<now\|browser\|limits\|settings\|about>` (the bot's panel open there), `<computer>/bot/<id>/mini` (its browser's small window), `<computer>/new` |
 | `theme` | `light`, `dark` (default: the system's) |
 | `font` | text scale, such as `1.6` |
 | `world` | `empty` for no paired computers |

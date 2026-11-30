@@ -109,7 +109,7 @@ internal class DemoPanels(private val context: Context, private val data: JSONOb
                 fullTrust = if (details.has("fullTrust")) details.getBoolean("fullTrust") else null,
                 schedules = details.optJSONArray("schedules").objects().map {
                     MobileBotSchedule(it.getString("id"), it.text("name"), it.getString("label"), it.text("does"),
-                        ahead(hours = it.optInt("nextHours")), null, null, it.optBoolean("paused"))
+                        it.text("nextClock")?.let(::nextAt) ?: ahead(hours = it.optInt("nextHours")), null, null, it.optBoolean("paused"))
                 },
                 reminders = details.optJSONArray("reminders").objects().map {
                     MobileBotReminder(it.getString("id"), it.getString("text"), ahead(hours = it.optInt("dueHours")), it.text("wake"), false)
@@ -195,6 +195,16 @@ internal class DemoPanels(private val context: Context, private val data: JSONOb
 
         private fun iso(at: Long): String =
             SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(at))
+
+        /** The next time the clock shows `HH:mm` here. */
+        fun nextAt(clock: String): String {
+            val (hour, minute) = clock.split(':').map { it.toInt() }
+            val at = java.util.Calendar.getInstance().apply {
+                set(java.util.Calendar.HOUR_OF_DAY, hour); set(java.util.Calendar.MINUTE, minute); set(java.util.Calendar.SECOND, 0)
+                if (timeInMillis <= System.currentTimeMillis()) add(java.util.Calendar.DAY_OF_YEAR, 1)
+            }
+            return iso(at.timeInMillis)
+        }
 
         fun ago(minutes: Int): String = iso(System.currentTimeMillis() - minutes * 60_000L)
         fun ahead(hours: Int): String? = if (hours == 0) null else iso(System.currentTimeMillis() + hours * 3_600_000L)

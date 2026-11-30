@@ -19,6 +19,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -39,28 +40,41 @@ internal data class ThreadToOpen(val computer: String, val thread: String, val t
 /** Opens a thread over the current screen; Back comes back. Absent outside a [ThreadLinkHost]. */
 internal val LocalOpenThread = staticCompositionLocalOf<((ThreadToOpen) -> Unit)?> { null }
 
+/** Opens a thread a link names, on its computer, with the best title known. Absent outside a [ThreadLinkHost]. */
+internal val LocalOpenLink = staticCompositionLocalOf<((MobileThreadLink) -> Unit)?> { null }
+
 /**
  * Opens threads over [content]: a `mousse://thread/…` link tapped in any message (through [LocalUriHandler], so the
  * Markdown renderer needs no change), a row of the bot panel, or a link row. Each opened thread can open more; Back
  * goes back one at a time. A link to another computer's thread opens there when this phone is paired with it.
  */
 @Composable
-internal fun ThreadLinkHost(sessions: MobileSessions, computer: String, content: @Composable () -> Unit) {
+internal fun ThreadLinkHost(
+    sessions: MobileSessions,
+    computer: String,
+    titleOf: (MobileThreadLink) -> String? = { null },
+    content: @Composable () -> Unit,
+) {
     val stack = remember(computer) { mutableStateListOf<ThreadToOpen>() }
     var elsewhere by remember { mutableStateOf(false) }
     val system = LocalUriHandler.current
     val open: (ThreadToOpen) -> Unit = { stack.add(it) }
-    val links = remember(system, computer) {
+    val currentTitle by rememberUpdatedState(titleOf)
+    val openLink: (MobileThreadLink) -> Unit = remember(computer) {
+        { link ->
+            val owner = threadComputer(sessions, computer, link)
+            if (owner == null) elsewhere = true
+            else stack.add(ThreadToOpen(owner, link.thread, link.label ?: currentTitle(link) ?: "Thread"))
+        }
+    }
+    val links = remember(system, openLink) {
         object : UriHandler {
             override fun openUri(uri: String) {
-                val link = parseThreadLink(uri) ?: return system.openUri(uri)
-                val owner = threadComputer(sessions, computer, link)
-                if (owner == null) elsewhere = true
-                else stack.add(ThreadToOpen(owner, link.thread, link.label ?: "Thread"))
+                parseThreadLink(uri)?.let(openLink) ?: system.openUri(uri)
             }
         }
     }
-    CompositionLocalProvider(LocalUriHandler provides links, LocalOpenThread provides open) {
+    CompositionLocalProvider(LocalUriHandler provides links, LocalOpenThread provides open, LocalOpenLink provides openLink) {
         Box(Modifier.fillMaxSize()) {
             content()
             stack.lastOrNull()?.let { top ->
@@ -94,8 +108,8 @@ internal data class LinkedThread(val title: String, val status: String? = null, 
  */
 @Composable
 internal fun ThreadLinkRows(links: List<MobileThreadLink>, describe: (MobileThreadLink) -> LinkedThread?, modifier: Modifier = Modifier) {
-    if (links.isEmpty() || LocalOpenThread.current == null) return
-    val handler = LocalUriHandler.current
+    val open = LocalOpenLink.current
+    if (links.isEmpty() || open == null) return
     val c = Mousse.colors
     Column(modifier.fillMaxWidth()) {
         links.forEach { link ->
@@ -103,7 +117,7 @@ internal fun ThreadLinkRows(links: List<MobileThreadLink>, describe: (MobileThre
             Row(
                 Modifier.fillMaxWidth().padding(vertical = 2.dp).heightIn(min = MousseTokens.touch)
                     .clip(MousseShapes.control).background(c.sunken)
-                    .clickable(role = Role.Button, onClickLabel = "Open thread") { handler.openUri("mousse://thread/${link.id}") }
+                    .clickable(role = Role.Button, onClickLabel = "Open thread") { open(link) }
                     .padding(start = 12.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

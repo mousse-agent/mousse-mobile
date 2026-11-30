@@ -275,7 +275,7 @@
           { "id": "p-notion", "title": "notion", "enabled": false, "inset": true, "mark": "Switched off" },
           { "id": "p-threads", "title": "Your threads", "note": "Start and read your threads", "enabled": true }
         ],
-        "schedules": [ { "id": "r1", "name": "Morning build check", "label": "every weekday · 09:00", "does": "Checks last night's builds and tells you what broke", "nextHours": 14 } ],
+        "schedules": [ { "id": "r1", "name": "Morning build check", "label": "every weekday · 09:00", "does": "Checks last night's builds and tells you what broke", "nextClock": "09:00" } ],
         "reminders": [ { "id": "m1", "text": "Ask if 0.1.3 can go to testers", "dueHours": 20, "wake": "when the release is published" } ],
         "contextUsed": 61000, "contextWindow": 200000, "weekTurns": 42, "weekInputPerTurn": 12400, "weekOutputPerTurn": 820,
         "models": [

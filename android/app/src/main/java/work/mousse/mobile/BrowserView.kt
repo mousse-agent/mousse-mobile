@@ -149,7 +149,9 @@ internal fun ZoomableFrame(picture: Bitmap, label: String, modifier: Modifier = 
 internal fun BrowserMiniPlayer(shown: BrowserShown?, botName: String, expand: () -> Unit, close: () -> Unit, modifier: Modifier = Modifier) {
     val c = Mousse.colors
     val density = LocalDensity.current
-    BoxWithConstraints(modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(12.dp)) {
+    // Between the top bar and the composer, so it never covers Back or the message field.
+    BoxWithConstraints(modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
+        .padding(start = 12.dp, end = 12.dp, top = 76.dp, bottom = 96.dp)) {
         val width = 176.dp
         val ratio = shown?.picture?.let { it.width.toFloat() / it.height.coerceAtLeast(1) } ?: (16f / 10f)
         val height = width / ratio + 48.dp

@@ -152,7 +152,7 @@ internal fun BotsScreen(
     val describe: (MobileThreadLink) -> LinkedThread? = { link ->
         launched.firstOrNull { it.id == link.thread && link.node == null }?.let { LinkedThread(it.title, it.label, it.tone.tone) }
     }
-    ThreadLinkHost(sessions, computer) {
+    ThreadLinkHost(sessions, computer, titleOf = { link -> describe(link)?.title }) {
     DetailPanelHost(
         panelState,
         panel = {
