@@ -91,9 +91,10 @@ struct BotsView: View {
             }
         }
         .navigationTitle(chatProfile?.name ?? bot?.name ?? "Bots")
+        .navigationBarTitleDisplayMode(bot == nil ? .automatic : .inline)
         .toolbar {
-            if let profile = chatProfile {
-                ToolbarItem(placement: .principal) {
+            ToolbarItem(placement: .principal) {
+                if let profile = chatProfile {
                     HStack(spacing: MousseTokens.gap) {
                         BotFace(row: profile, picture: chatFace)
                         Text(profile.name).font(.headline).lineLimit(1)
