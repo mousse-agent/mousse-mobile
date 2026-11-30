@@ -27,20 +27,30 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import uniffi.mousse_mobile_core.CallFailureKind
 import uniffi.mousse_mobile_core.ComputerStatusKind
-import uniffi.mousse_mobile_core.MobileLists
 import uniffi.mousse_mobile_core.MobileSessions
 import uniffi.mousse_mobile_core.MobileThreadList
 
+/** Where the lists open. The app starts on the computer list; demo mode can start deeper. */
+internal data class ListsStart(
+    val computer: String? = null,
+    val thread: String? = null,
+    val threadTitle: String = "",
+    val bots: Boolean = false,
+    val bot: String? = null,
+    val botName: String = "",
+    val newThread: Boolean = false,
+)
+
 @Composable
-internal fun ComputerListsScreen(sessions: MobileSessions, pair: () -> Unit) {
+internal fun ComputerListsScreen(sessions: MobileSessions, pair: () -> Unit, start: ListsStart = ListsStart()) {
     var statuses by remember(sessions) { mutableStateOf(sessions.statuses()) }
-    var selected by rememberSaveable { mutableStateOf<String?>(null) }
-    var threadId by rememberSaveable { mutableStateOf<String?>(null) }
-    var threadTitle by rememberSaveable { mutableStateOf("") }
-    var creatingThread by rememberSaveable { mutableStateOf(false) }
-    var showingBots by rememberSaveable { mutableStateOf(false) }
-    var botId by rememberSaveable { mutableStateOf<String?>(null) }
-    var botName by rememberSaveable { mutableStateOf("") }
+    var selected by rememberSaveable { mutableStateOf(start.computer) }
+    var threadId by rememberSaveable { mutableStateOf(start.thread) }
+    var threadTitle by rememberSaveable { mutableStateOf(start.threadTitle) }
+    var creatingThread by rememberSaveable { mutableStateOf(start.newThread) }
+    var showingBots by rememberSaveable { mutableStateOf(start.bots) }
+    var botId by rememberSaveable { mutableStateOf(start.bot) }
+    var botName by rememberSaveable { mutableStateOf(start.botName) }
     LaunchedEffect(sessions) {
         while (true) statuses = sessions.nextStatuses(statuses.revision)
     }
@@ -115,11 +125,12 @@ internal fun ComputerListsScreen(sessions: MobileSessions, pair: () -> Unit) {
 
 @Composable
 private fun Threads(sessions: MobileSessions, identity: String, openBots: () -> Unit, newThread: () -> Unit, open: (String, String) -> Unit) {
+    val core = LocalCoreObjects.current
     var state by remember(identity) { mutableStateOf<MobileThreadList?>(null) }
     var fault by remember(identity) { mutableStateOf<String?>(null) }
     LaunchedEffect(sessions, identity) {
         try {
-            val watcher = MobileLists(sessions, identity)
+            val watcher = core.lists(sessions, identity)
             try {
                 var current = watcher.current()
                 while (true) {

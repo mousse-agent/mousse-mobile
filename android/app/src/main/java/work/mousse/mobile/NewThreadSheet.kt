@@ -21,7 +21,8 @@ internal fun NewThreadSheet(
     sessions: MobileSessions, computer: String, computerName: String,
     dismiss: () -> Unit, opened: (MobileThreadRow) -> Unit,
 ) {
-    val start = remember(sessions, computer) { MobileThreadStart(sessions, computer) }
+    val core = LocalCoreObjects.current
+    val start = remember(sessions, computer) { core.threadStart(sessions, computer) }
     val scope = rememberCoroutineScope()
     var choices by remember { mutableStateOf<MobileProjectChoices?>(null) }
     var creating by remember { mutableStateOf(false) }

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -33,6 +34,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (BuildConfig.DEBUG && intent.getStringExtra("demo") != null) {
+            // Debug-only fixture mode for the agent UI loop (docs/agent-ui-loop.md).
+            startActivity(Intent(intent).setClassName(this, "work.mousse.mobile.DemoActivity"))
+            finish()
+            return
+        }
         enableEdgeToEdge()
         if (BuildConfig.DEBUG && intent.getBooleanExtra("test-pair-with-ip", false)) {
             android.system.Os.setenv("MOUSSE_NET_TEST_HELLO_MINOR", "4", true)
@@ -60,18 +67,7 @@ class MainActivity : ComponentActivity() {
         pairing = screen
         receiveLink(intent)
         setContent {
-            MousseTheme {
-                Surface(modifier = Modifier.fillMaxSize().imePadding()) {
-                    when {
-                        screen == null || sessions == null -> Text("Couldn’t open pairing on this device.")
-                        showingPairing -> {
-                            BackHandler { showingPairing = false }
-                            PairingScreen(screen, ::scan, onDone = { showingPairing = false })
-                        }
-                        else -> ComputerListsScreen(sessions, pair = { showingPairing = true })
-                    }
-                }
-            }
+            MousseApp(screen, sessions, showingPairing, { showingPairing = it }, ::scan)
         }
     }
 
@@ -106,5 +102,28 @@ class MainActivity : ComponentActivity() {
             setBeepEnabled(false)
             setBarcodeImageEnabled(false)
         })
+    }
+}
+
+@Composable
+internal fun MousseApp(
+    pairing: PairingScreenState?,
+    sessions: MobileSessions?,
+    showingPairing: Boolean,
+    setShowingPairing: (Boolean) -> Unit,
+    scan: () -> Unit,
+    start: ListsStart = ListsStart(),
+) {
+    MousseTheme {
+        Surface(modifier = Modifier.fillMaxSize().imePadding()) {
+            when {
+                pairing == null || sessions == null -> Text("Couldn’t open pairing on this device.")
+                showingPairing -> {
+                    BackHandler { setShowingPairing(false) }
+                    PairingScreen(pairing, scan, onDone = { setShowingPairing(false) })
+                }
+                else -> ComputerListsScreen(sessions, pair = { setShowingPairing(true) }, start = start)
+            }
+        }
     }
 }

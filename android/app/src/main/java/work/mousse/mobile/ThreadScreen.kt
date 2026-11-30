@@ -24,7 +24,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
-import uniffi.mousse_mobile_core.MobileWorkspace
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -33,8 +32,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
-import uniffi.mousse_mobile_core.MobileComposer
-import uniffi.mousse_mobile_core.MobileThreadMedia
 import uniffi.mousse_mobile_core.MobileConversation
 import uniffi.mousse_mobile_core.MobileMessage
 import uniffi.mousse_mobile_core.MobileSessions
@@ -43,7 +40,8 @@ import uniffi.mousse_mobile_core.MobileThread
 
 @Composable
 internal fun ThreadScreen(sessions: MobileSessions, computer: String, thread: String, computerName: String = "") {
-    val workspace = remember(sessions, computer, thread) { MobileWorkspace(sessions, computer, thread) }
+    val core = LocalCoreObjects.current
+    val workspace = remember(sessions, computer, thread) { core.workspace(sessions, computer, thread) }
     var showingFiles by rememberSaveable(computer, thread) { mutableStateOf(false) }
     if (showingFiles) {
         WorkspaceFilesScreen(workspace) { showingFiles = false }
@@ -54,7 +52,7 @@ internal fun ThreadScreen(sessions: MobileSessions, computer: String, thread: St
     var failed by remember(computer, thread) { mutableStateOf(false) }
     LaunchedEffect(sessions, computer, thread) {
         try {
-            val reader = MobileThread(sessions, computer, thread)
+            val reader = core.thread(sessions, computer, thread)
             watcher = reader
             try {
                 var current = reader.current()
@@ -73,8 +71,8 @@ internal fun ThreadScreen(sessions: MobileSessions, computer: String, thread: St
             failed = true
         }
     }
-    val composer = remember(sessions, computer, thread) { MobileComposer(sessions, computer, thread) }
-    val media = remember(sessions, computer, thread) { MobileThreadMedia(sessions, computer, thread) }
+    val composer = remember(sessions, computer, thread) { core.composer(sessions, computer, thread) }
+    val media = remember(sessions, computer, thread) { core.media(sessions, computer, thread) }
     var expanded by remember(computer, thread) { mutableStateOf<String?>(null) }
     var fullText by remember(computer, thread) { mutableStateOf<String?>(null) }
     var textMissing by remember(computer, thread) { mutableStateOf(false) }
