@@ -53,7 +53,7 @@ struct NewThreadFlow: View {
         let projects = view.projects.filter { needle.isEmpty || $0.name.lowercased().contains(needle) }
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                SearchField(text: $query, label: "Search projects")
+                SearchField(label: "Search projects", text: $query)
                     .padding(.horizontal, MousseTokens.space4).padding(.top, MousseTokens.space2).padding(.bottom, MousseTokens.space1)
                 if let failure { SheetNote(text: failure, tone: .danger) }
                 if let creating { Starting(place: creating) }

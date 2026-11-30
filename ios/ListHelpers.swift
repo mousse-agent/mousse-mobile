@@ -1,55 +1,21 @@
 import SwiftUI
 
-// Helpers the home, Settings and the thread screens share: thread status marks, ages, and computer and call failure words.
+// The core's enums in the UI library's words: a thread's activity as a status mark, and computer and call failure
+// kinds as labels, tones and icons. The marks themselves (ThreadStatus, StatusMark) live in MousseUI.
 
-struct ThreadStatus {
-    let label: String
-    let tone: Tone
-    let icon: MousseIcon?
-
+extension ThreadStatus {
     /// The core's activity words, shown with desktop's status marks.
     init?(activity: String?) {
         switch activity {
-        case "Working": (label, tone, icon) = ("Working", .running, nil)
-        case "Input": (label, tone, icon) = ("Needs you", .needsYou, MousseIcons.question)
-        case "Waiting": (label, tone, icon) = ("Waiting", .neutral, MousseIcons.info)
-        case "Paused": (label, tone, icon) = ("Paused", .warning, MousseIcons.info)
-        case "Done": (label, tone, icon) = ("Done", .success, MousseIcons.check)
-        case "Failed": (label, tone, icon) = ("Failed", .danger, MousseIcons.alert)
-        case let other?: (label, tone, icon) = (other, .neutral, nil)
+        case "Working": self.init(label: "Working", tone: .running, icon: nil)
+        case "Input": self.init(label: "Needs you", tone: .needsYou, icon: MousseIcons.question)
+        case "Waiting": self.init(label: "Waiting", tone: .neutral, icon: MousseIcons.info)
+        case "Paused": self.init(label: "Paused", tone: .warning, icon: MousseIcons.info)
+        case "Done": self.init(label: "Done", tone: .success, icon: MousseIcons.check)
+        case "Failed": self.init(label: "Failed", tone: .danger, icon: MousseIcons.alert)
+        case let other?: self.init(label: other, tone: .neutral, icon: nil)
         case nil: return nil
         }
-    }
-}
-
-struct StatusMark: View {
-    let status: ThreadStatus
-    var body: some View {
-        if let icon = status.icon {
-            IconView(icon: icon, size: 13, color: status.tone.color, weight: 2.2)
-        } else {
-            Spinner(size: 12, color: status.tone.color)
-        }
-    }
-}
-
-private let isoFormatter: ISO8601DateFormatter = {
-    let formatter = ISO8601DateFormatter()
-    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    return formatter
-}()
-private let isoPlain = ISO8601DateFormatter()
-
-/// "now", "5m", "3h", "2d", or a short date, like desktop's thread ages.
-func relativeAge(_ iso: String?, now: Date = Date()) -> String? {
-    guard let iso, let date = isoFormatter.date(from: iso) ?? isoPlain.date(from: iso) else { return nil }
-    let minutes = Int(now.timeIntervalSince(date) / 60)
-    switch minutes {
-    case ..<1: return "now"
-    case ..<60: return "\(minutes)m"
-    case ..<(24 * 60): return "\(minutes / 60)h"
-    case ..<(7 * 24 * 60): return "\(minutes / (24 * 60))d"
-    default: return date.formatted(.dateTime.day().month(.abbreviated))
     }
 }
 

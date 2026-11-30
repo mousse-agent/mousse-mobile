@@ -341,7 +341,7 @@ private struct ThreadsTab: View {
         let project = filter.hasPrefix("p:") ? view.projects.first { $0.key == String(filter.dropFirst(2)) } : nil
         EveryNow { now in
             List {
-                SearchField(text: $query, label: "Search threads and bots")
+                SearchField(label: "Search threads and bots", text: $query)
                     .padding(.horizontal, MousseTokens.space4).padding(.vertical, MousseTokens.space2)
                     .homeRow()
                 FilterChipRow(chips: chips(view), selected: filter) { filter = $0 }
@@ -628,7 +628,7 @@ private struct BotsTab: View {
         }
         EveryNow { now in
             List {
-                SearchField(text: $query, label: "Search bots")
+                SearchField(label: "Search bots", text: $query)
                     .padding(.horizontal, MousseTokens.space4).padding(.vertical, MousseTokens.space2)
                     .homeRow()
                 Unreachable(view: view, bots: true)
@@ -726,47 +726,5 @@ struct ArchivedView: View {
                 note = failure.reason
             }
         }
-    }
-}
-
-extension MousseIcon {
-    /// The icon as a template picture, for the places SwiftUI draws only pictures (menus and swipe actions).
-    func image(size: CGFloat = 22, weight: CGFloat = 1.75) -> UIImage {
-        UIGraphicsImageRenderer(size: CGSize(width: size, height: size)).image { context in
-            let cg = context.cgContext
-            cg.scaleBy(x: size / 24, y: size / 24)
-            cg.setLineWidth(weight)
-            cg.setLineCap(.round)
-            cg.setLineJoin(.round)
-            cg.setStrokeColor(UIColor.black.cgColor)
-            cg.setFillColor(UIColor.black.cgColor)
-            if !stroke.isEmpty {
-                cg.addPath(MousseIcon.path(stroke).cgPath)
-                cg.strokePath()
-            }
-            if !fill.isEmpty {
-                cg.addPath(MousseIcon.path(fill).cgPath)
-                cg.fillPath()
-            }
-            for i in stride(from: 0, to: circles.count, by: 3) {
-                let c = circles
-                cg.strokeEllipse(in: CGRect(x: c[i] - c[i + 2], y: c[i + 1] - c[i + 2], width: c[i + 2] * 2, height: c[i + 2] * 2))
-            }
-            for i in stride(from: 0, to: fillCircles.count, by: 3) {
-                let c = fillCircles
-                cg.fillEllipse(in: CGRect(x: c[i] - c[i + 2], y: c[i + 1] - c[i + 2], width: c[i + 2] * 2, height: c[i + 2] * 2))
-            }
-            for i in stride(from: 0, to: rects.count, by: 5) {
-                let r = rects
-                cg.addPath(UIBezierPath(roundedRect: CGRect(x: r[i], y: r[i + 1], width: r[i + 2], height: r[i + 3]), cornerRadius: r[i + 4]).cgPath)
-                cg.strokePath()
-            }
-            for i in stride(from: 0, to: fillRects.count, by: 5) {
-                let r = fillRects
-                cg.addPath(UIBezierPath(roundedRect: CGRect(x: r[i], y: r[i + 1], width: r[i + 2], height: r[i + 3]), cornerRadius: r[i + 4]).cgPath)
-                cg.fillPath()
-            }
-        }
-        .withRenderingMode(.alwaysTemplate)
     }
 }

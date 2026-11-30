@@ -3,16 +3,21 @@ import UIKit
 
 /*
  * The home's building blocks, on the design tokens: a title bar, filter chips, chat-style rows with a round avatar,
- * an unread badge, the Archived row, the floating New button, the bottom tabs and a selection bar. Screens compose
- * these; none of them knows about computers or the core.
+ * an unread badge, the Archived row, the floating New button, the bottom tabs, a selection bar, a usage meter, a
+ * branded empty state and the time words. Screens compose these; none of them knows about computers or the core.
  */
 
 /// The home's top bar: the app's name large on the left, actions on the right (Settings last, at the top right).
-struct HomeTitleBar<Actions: View>: View {
-    let title: String
-    @ViewBuilder var actions: () -> Actions
+public struct HomeTitleBar<Actions: View>: View {
+    public let title: String
+    let actions: () -> Actions
 
-    var body: some View {
+    public init(title: String, @ViewBuilder actions: @escaping () -> Actions) {
+        self.title = title
+        self.actions = actions
+    }
+
+    public var body: some View {
         HStack(spacing: 0) {
             Text(title)
                 .font(.mousse(MousseTypeSpec(size: 26, weight: 600, lineHeight: 32, tracking: -0.5), relativeTo: .largeTitle))
@@ -29,21 +34,33 @@ struct HomeTitleBar<Actions: View>: View {
     }
 }
 
-/// One filter: a label, an optional count, and whether it is the one applied.
-struct FilterChip: Identifiable {
-    let key: String
-    let label: String
-    var count: Int? = nil
-    var id: String { key }
+/// One filter: a label and an optional count.
+public struct FilterChip: Identifiable {
+    public let key: String
+    public let label: String
+    public var count: Int?
+    public var id: String { key }
+
+    public init(key: String, label: String, count: Int? = nil) {
+        self.key = key
+        self.label = label
+        self.count = count
+    }
 }
 
 /// A row of filter chips that scrolls sideways; the applied one is filled with the accent tint.
-struct FilterChipRow: View {
-    let chips: [FilterChip]
-    let selected: String
+public struct FilterChipRow: View {
+    public let chips: [FilterChip]
+    public let selected: String
     let onSelect: (String) -> Void
 
-    var body: some View {
+    public init(chips: [FilterChip], selected: String, onSelect: @escaping (String) -> Void) {
+        self.chips = chips
+        self.selected = selected
+        self.onSelect = onSelect
+    }
+
+    public var body: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 chipRow
@@ -86,10 +103,11 @@ struct FilterChipRow: View {
     }
 }
 
-func compactCount(_ count: Int) -> String { count > 999 ? "999+" : String(count) }
+/// A count as a badge shows it: at most "999+".
+public func compactCount(_ count: Int) -> String { count > 999 ? "999+" : String(count) }
 
 /// One of desktop's six project hues.
-func projectHue(_ hue: Int) -> Color {
+public func projectHue(_ hue: Int) -> Color {
     switch ((hue % 6) + 6) % 6 {
     case 0: return MousseColor.hue1
     case 1: return MousseColor.hue2
@@ -100,14 +118,20 @@ func projectHue(_ hue: Int) -> Color {
     }
 }
 
-/// A project's round avatar: its monogram in its hue on a soft tint of it. With no project, a dashed ring around a
-/// folder, as desktop marks threads outside any project.
-struct ProjectAvatar: View {
-    let monogram: String
-    let hue: Int?
-    var size: CGFloat = 48
+/// A project's round avatar: its monogram in its hue on a soft tint of it. With no project (`hue` nil or no
+/// monogram), a dashed ring around a folder, as desktop marks threads outside any project.
+public struct ProjectAvatar: View {
+    public let monogram: String
+    public let hue: Int?
+    public var size: CGFloat
 
-    var body: some View {
+    public init(monogram: String, hue: Int?, size: CGFloat = 48) {
+        self.monogram = monogram
+        self.hue = hue
+        self.size = size
+    }
+
+    public var body: some View {
         if let hue, !monogram.isEmpty {
             let ink = projectHue(hue)
             // Fixed size: the monogram is art in a fixed circle, not text that grows with Dynamic Type.
@@ -129,10 +153,14 @@ struct ProjectAvatar: View {
 }
 
 /// An unread count in the accent, or a dot when there is no number to show.
-struct UnreadBadge: View {
-    var count: Int? = nil
+public struct UnreadBadge: View {
+    public var count: Int?
 
-    var body: some View {
+    public init(count: Int? = nil) {
+        self.count = count
+    }
+
+    public var body: some View {
         if let count, count > 0 {
             Text(compactCount(count))
                 .font(.mousse(MousseTypeSpec(size: 12, weight: 600, lineHeight: 16, tracking: 0), relativeTo: .caption))
@@ -148,22 +176,41 @@ struct UnreadBadge: View {
 }
 
 /// A chat-style row: a round avatar, the title in bold with the time on its right, one line under it with an optional
-/// status mark, and pin and unread marks on the right. Long-press selects it; a selected row is a filled band.
-/// A dimmed row is unavailable.
-struct ChatRow<Avatar: View, Line: View, Trailing: View>: View {
-    let title: String
-    var time: String? = nil
-    var timeAccent = false
-    var label: String? = nil
-    var dimmed = false
-    var selected = false
+/// status mark, and pin and unread marks on the right. With `onLongClick`, a long press calls it (VoiceOver: Select);
+/// a selected row is a filled band with a check on its avatar. A dimmed row is unavailable.
+public struct ChatRow<Avatar: View, Line: View, Trailing: View>: View {
+    public let title: String
+    public var time: String?
+    public var timeAccent: Bool
+    public var label: String?
+    public var dimmed: Bool
+    public var selected: Bool
     let onClick: () -> Void
-    var onLongClick: (() -> Void)? = nil
-    @ViewBuilder let avatar: () -> Avatar
-    @ViewBuilder let line: () -> Line
-    @ViewBuilder let trailing: () -> Trailing
+    let onLongClick: (() -> Void)?
+    let avatar: () -> Avatar
+    let line: () -> Line
+    let trailing: () -> Trailing
 
-    var body: some View {
+    public init(
+        title: String, time: String? = nil, timeAccent: Bool = false, label: String? = nil, dimmed: Bool = false,
+        selected: Bool = false, onClick: @escaping () -> Void, onLongClick: (() -> Void)? = nil,
+        @ViewBuilder avatar: @escaping () -> Avatar, @ViewBuilder line: @escaping () -> Line,
+        @ViewBuilder trailing: @escaping () -> Trailing
+    ) {
+        self.title = title
+        self.time = time
+        self.timeAccent = timeAccent
+        self.label = label
+        self.dimmed = dimmed
+        self.selected = selected
+        self.onClick = onClick
+        self.onLongClick = onLongClick
+        self.avatar = avatar
+        self.line = line
+        self.trailing = trailing
+    }
+
+    public var body: some View {
         let hasLine = Line.self != EmptyView.self || Trailing.self != EmptyView.self
         HStack(spacing: MousseTokens.space3 + 2) {
             ZStack(alignment: .bottomTrailing) {
@@ -227,21 +274,31 @@ private struct LongPress: ViewModifier {
 }
 
 /// The quiet second line of a row: muted text that ends in an ellipsis.
-struct RowLine: View {
-    let text: String
-    var color: Color = MousseColor.textSecondary
+public struct RowLine: View {
+    public let text: String
+    public var color: Color
 
-    var body: some View {
+    public init(text: String, color: Color = MousseColor.textSecondary) {
+        self.text = text
+        self.color = color
+    }
+
+    public var body: some View {
         Text(text).font(MousseType.callout).foregroundStyle(color).lineLimit(1).truncationMode(.tail)
     }
 }
 
 /// WhatsApp's Archived row: a box icon, the word, and how many are in it.
-struct ArchivedRow: View {
-    let count: Int
+public struct ArchivedRow: View {
+    public let count: Int
     let onClick: () -> Void
 
-    var body: some View {
+    public init(count: Int, onClick: @escaping () -> Void) {
+        self.count = count
+        self.onClick = onClick
+    }
+
+    public var body: some View {
         Button(action: onClick) {
             HStack(spacing: MousseTokens.space3 + 2) {
                 IconView(icon: MousseIcons.archive, size: 22, color: MousseColor.textSecondary).frame(width: 48)
@@ -259,19 +316,27 @@ struct ArchivedRow: View {
 }
 
 /// A full-width row button that shades while pressed.
-struct PressedRowStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
+public struct PressedRowStyle: ButtonStyle {
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
         configuration.label.background(configuration.isPressed ? MousseColor.pressed : Color.clear)
     }
 }
 
 /// The floating New button: the one accent-filled action on the screen, lit like the send button.
-struct MousseFab: View {
-    let icon: MousseIcon
-    let label: String
+public struct MousseFab: View {
+    public let icon: MousseIcon
+    public let label: String
     let onClick: () -> Void
 
-    var body: some View {
+    public init(icon: MousseIcon, label: String, onClick: @escaping () -> Void) {
+        self.icon = icon
+        self.label = label
+        self.onClick = onClick
+    }
+
+    public var body: some View {
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
         Button(action: onClick) {
             ZStack {
@@ -300,21 +365,34 @@ struct MousseFab: View {
 }
 
 /// One bottom tab: its icon, its word, and an optional count.
-struct HomeTab: Identifiable {
-    let key: String
-    let label: String
-    let icon: MousseIcon
-    var badge: Int = 0
-    var id: String { key }
+public struct HomeTab: Identifiable {
+    public let key: String
+    public let label: String
+    public let icon: MousseIcon
+    public var badge: Int
+    public var id: String { key }
+
+    public init(key: String, label: String, icon: MousseIcon, badge: Int = 0) {
+        self.key = key
+        self.label = label
+        self.icon = icon
+        self.badge = badge
+    }
 }
 
 /// The bottom tabs: icon over word, the current tab's icon in a lit pill, counts as small accent badges.
-struct BottomTabs: View {
-    let tabs: [HomeTab]
-    let selected: String
+public struct BottomTabs: View {
+    public let tabs: [HomeTab]
+    public let selected: String
     let onSelect: (String) -> Void
 
-    var body: some View {
+    public init(tabs: [HomeTab], selected: String, onSelect: @escaping (String) -> Void) {
+        self.tabs = tabs
+        self.selected = selected
+        self.onSelect = onSelect
+    }
+
+    public var body: some View {
         VStack(spacing: 0) {
             Hairline()
             HStack(spacing: 0) {
@@ -355,12 +433,18 @@ struct BottomTabs: View {
 }
 
 /// The bar that replaces the title while rows are selected: close, how many, and the actions.
-struct SelectionBar<Actions: View>: View {
-    let count: Int
+public struct SelectionBar<Actions: View>: View {
+    public let count: Int
     let onClose: () -> Void
-    @ViewBuilder var actions: () -> Actions
+    let actions: () -> Actions
 
-    var body: some View {
+    public init(count: Int, onClose: @escaping () -> Void, @ViewBuilder actions: @escaping () -> Actions) {
+        self.count = count
+        self.onClose = onClose
+        self.actions = actions
+    }
+
+    public var body: some View {
         HStack(spacing: 0) {
             IconButton(icon: MousseIcons.close, label: "Clear selection", color: MousseColor.text, action: onClose)
             Text("\(count) selected").font(MousseType.headline).foregroundStyle(MousseColor.text)
@@ -374,10 +458,14 @@ struct SelectionBar<Actions: View>: View {
 }
 
 /// A thin meter for a share left (0 to 100): the accent while there is room, amber when low, red when nearly out.
-struct ShareMeter: View {
-    let left: Double
+public struct ShareMeter: View {
+    public let left: Double
 
-    var body: some View {
+    public init(left: Double) {
+        self.left = left
+    }
+
+    public var body: some View {
         let ink = left <= 10 ? MousseColor.danger : left <= 25 ? MousseColor.warning : MousseColor.accent
         GeometryReader { box in
             ZStack(alignment: .leading) {
@@ -390,16 +478,25 @@ struct ShareMeter: View {
     }
 }
 
-/// A branded empty state: the Mousse mark on a soft accent glow, a title, one line and one action.
-struct BrandEmpty<Art: View>: View {
-    let title: String
-    let message: String?
-    var action: String? = nil
-    var onAction: () -> Void = {}
-    @ViewBuilder var art: () -> Art
+/// A branded empty state: the Mousse mark (or other art) on a soft accent glow, a title, one line and one action.
+public struct BrandEmpty<Art: View>: View {
+    public let title: String
+    public let message: String?
+    public var action: String?
+    let onAction: () -> Void
+    let art: () -> Art
     @Environment(\.colorScheme) private var scheme
 
-    var body: some View {
+    public init(title: String, message: String?, action: String? = nil, onAction: @escaping () -> Void = {},
+                @ViewBuilder art: @escaping () -> Art) {
+        self.title = title
+        self.message = message
+        self.action = action
+        self.onAction = onAction
+        self.art = art
+    }
+
+    public var body: some View {
         StateView(icon: MousseIcons.mousse, title: title, message: message, action: action, perform: onAction) {
             ZStack {
                 Circle().fill(RadialGradient(colors: [MousseColor.accent.opacity(scheme == .dark ? 0.32 : 0.22), .clear],
@@ -416,71 +513,80 @@ struct BrandEmpty<Art: View>: View {
 }
 
 extension BrandEmpty where Art == EmptyView {
-    init(title: String, message: String?, action: String? = nil, onAction: @escaping () -> Void = {}) {
+    public init(title: String, message: String?, action: String? = nil, onAction: @escaping () -> Void = {}) {
         self.init(title: title, message: message, action: action, onAction: onAction) { EmptyView() }
     }
 }
 
 /// A 1pt line in the line colour, optionally inset from the leading edge.
-struct Hairline: View {
-    var inset: CGFloat = 0
+public struct Hairline: View {
+    public var inset: CGFloat
 
-    var body: some View {
+    public init(inset: CGFloat = 0) {
+        self.inset = inset
+    }
+
+    public var body: some View {
         Rectangle().fill(MousseColor.line).frame(height: 1).padding(.leading, inset)
     }
 }
 
-/// A search box on the pressed fill: a magnifier, the hint, and Clear while there is text.
-struct SearchField: View {
-    @Binding var text: String
-    let label: String
-
-    var body: some View {
-        HStack(spacing: MousseTokens.space2) {
-            IconView(icon: MousseIcons.search, size: 17, color: MousseColor.textMuted)
-            ZStack(alignment: .leading) {
-                if text.isEmpty {
-                    Text(label).font(MousseType.body).foregroundStyle(MousseColor.placeholder).lineLimit(1)
-                        .accessibilityHidden(true)
-                }
-                TextField("", text: $text)
-                    .font(MousseType.body).foregroundStyle(MousseColor.text)
-                    .textInputAutocapitalization(.never).disableAutocorrection(true)
-                    .submitLabel(.search)
-                    .accessibilityLabel(label)
+extension MousseIcon {
+    /// The icon as a template picture, for the places SwiftUI draws only pictures (menus and swipe actions).
+    public func image(size: CGFloat = 22, weight: CGFloat = 1.75) -> UIImage {
+        UIGraphicsImageRenderer(size: CGSize(width: size, height: size)).image { context in
+            let cg = context.cgContext
+            cg.scaleBy(x: size / 24, y: size / 24)
+            cg.setLineWidth(weight)
+            cg.setLineCap(.round)
+            cg.setLineJoin(.round)
+            cg.setStrokeColor(UIColor.black.cgColor)
+            cg.setFillColor(UIColor.black.cgColor)
+            if !stroke.isEmpty {
+                cg.addPath(MousseIcon.path(stroke).cgPath)
+                cg.strokePath()
             }
-            if !text.isEmpty {
-                IconButton(icon: MousseIcons.close, label: "Clear", size: 16) { text = "" }
-                    .frame(width: 32, height: 32)
+            if !fill.isEmpty {
+                cg.addPath(MousseIcon.path(fill).cgPath)
+                cg.fillPath()
+            }
+            for i in stride(from: 0, to: circles.count, by: 3) {
+                let c = circles
+                cg.strokeEllipse(in: CGRect(x: c[i] - c[i + 2], y: c[i + 1] - c[i + 2], width: c[i + 2] * 2, height: c[i + 2] * 2))
+            }
+            for i in stride(from: 0, to: fillCircles.count, by: 3) {
+                let c = fillCircles
+                cg.fillEllipse(in: CGRect(x: c[i] - c[i + 2], y: c[i + 1] - c[i + 2], width: c[i + 2] * 2, height: c[i + 2] * 2))
+            }
+            for i in stride(from: 0, to: rects.count, by: 5) {
+                let r = rects
+                cg.addPath(UIBezierPath(roundedRect: CGRect(x: r[i], y: r[i + 1], width: r[i + 2], height: r[i + 3]), cornerRadius: r[i + 4]).cgPath)
+                cg.strokePath()
+            }
+            for i in stride(from: 0, to: fillRects.count, by: 5) {
+                let r = fillRects
+                cg.addPath(UIBezierPath(roundedRect: CGRect(x: r[i], y: r[i + 1], width: r[i + 2], height: r[i + 3]), cornerRadius: r[i + 4]).cgPath)
+                cg.fillPath()
             }
         }
-        .padding(.horizontal, 12)
-        .frame(minHeight: 44)
-        .background(MousseColor.pressed, in: RoundedRectangle(cornerRadius: MousseTokens.radiusControl, style: .continuous))
-    }
-}
-
-/// A quiet line in a sheet or list: a note, a refusal or a failure.
-struct SheetNote: View {
-    let text: String
-    var tone: Tone = .neutral
-
-    var body: some View {
-        Text(text).font(MousseType.callout).foregroundStyle(tone.color)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, MousseTokens.space5).padding(.vertical, MousseTokens.space3)
+        .withRenderingMode(.alwaysTemplate)
     }
 }
 
 /// Now in Unix milliseconds.
-func nowMs(_ date: Date = Date()) -> Int64 { Int64(date.timeIntervalSince1970 * 1000) }
+public func nowMs(_ date: Date = Date()) -> Int64 { Int64(date.timeIntervalSince1970 * 1000) }
 
 /// Now, ticking every `every` seconds so relative times and "Working 5m" stay right while the screen is open.
-struct EveryNow<Content: View>: View {
-    var every: TimeInterval = 30
-    @ViewBuilder let content: (Int64) -> Content
+public struct EveryNow<Content: View>: View {
+    public var every: TimeInterval
+    let content: (Int64) -> Content
 
-    var body: some View {
+    public init(every: TimeInterval = 30, @ViewBuilder content: @escaping (Int64) -> Content) {
+        self.every = every
+        self.content = content
+    }
+
+    public var body: some View {
         TimelineView(.periodic(from: Date(), by: every)) { context in content(nowMs(context.date)) }
     }
 }
@@ -500,7 +606,7 @@ private let dayAndTime: DateFormatter = {
 private func date(_ ms: Int64) -> Date { Date(timeIntervalSince1970: TimeInterval(ms) / 1000) }
 
 /// Desktop's ages from Unix milliseconds: "now", "5m", "3h", "2d", then a short date.
-func ageOf(_ ms: Int64, now: Int64) -> String? {
+public func ageOf(_ ms: Int64, now: Int64) -> String? {
     guard ms > 0 else { return nil }
     let minutes = (now - ms) / 60_000
     switch minutes {
@@ -513,7 +619,7 @@ func ageOf(_ ms: Int64, now: Int64) -> String? {
 }
 
 /// "just now", "5m ago", "3h ago", "2d ago", or "on 3 Dec".
-func agoWords(_ ms: Int64, now: Int64) -> String {
+public func agoWords(_ ms: Int64, now: Int64) -> String {
     guard let age = ageOf(ms, now: now) else { return "earlier" }
     if age == "now" { return "just now" }
     if age.contains(" ") { return "on \(age)" }
@@ -521,7 +627,7 @@ func agoWords(_ ms: Int64, now: Int64) -> String {
 }
 
 /// When something happens next, from now: "in 40m", "in 3h", "Mon 09:00".
-func untilWords(_ ms: Int64, now: Int64) -> String {
+public func untilWords(_ ms: Int64, now: Int64) -> String {
     let minutes = (ms - now) / 60_000
     switch minutes {
     case ..<1: return "now"
@@ -534,7 +640,7 @@ func untilWords(_ ms: Int64, now: Int64) -> String {
 }
 
 /// A duration as desktop words it on a working row: "now", "5m", "1h 20m".
-func spanOf(_ fromMs: Int64, now: Int64) -> String {
+public func spanOf(_ fromMs: Int64, now: Int64) -> String {
     let minutes = max(0, (now - fromMs) / 60_000)
     if minutes < 1 { return "now" }
     if minutes < 60 { return "\(minutes)m" }
