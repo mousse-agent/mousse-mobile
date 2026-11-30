@@ -2,11 +2,14 @@
 mod lists;
 mod records;
 mod rpc;
+#[path = "thread.rs"]
+mod thread;
 pub use lists::*;
 use mousse_net_core::mux::PriorityClass;
 use mousse_net_io::{Connection, NetError, StreamReader, StreamWriter};
 use serde_json::{json, Value};
 use std::sync::Arc;
+pub use thread::*;
 use tokio::sync::OnceCell;
 
 pub(crate) struct AppConnection {

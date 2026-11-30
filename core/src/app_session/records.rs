@@ -32,13 +32,18 @@ impl Cursor {
 pub(super) struct Binding {
     pub stream: String,
     authority: String,
+    subject: String,
 }
 
 impl Binding {
     pub fn parse(result: &Value) -> Result<Self, RpcError> {
+        Self::for_subject(result, "lists", SUBJECT)
+    }
+
+    pub fn for_subject(result: &Value, kind: &str, subject: &str) -> Result<Self, RpcError> {
         let descriptor = &result["descriptor"];
-        if result["kind"] != "lists"
-            || result["subject"] != SUBJECT
+        if result["kind"] != kind
+            || result["subject"] != subject
             || descriptor["kind"] != "node.thread"
         {
             return Err(RpcError::protocol());
@@ -59,6 +64,7 @@ impl Binding {
         Ok(Self {
             stream: id("id", "str_")?,
             authority: id("authority", "nod_")?,
+            subject: subject.into(),
         })
     }
 
@@ -94,7 +100,7 @@ impl Binding {
         if value["stream"] != self.stream
             || value["author"]["node"] != self.authority
             || value["author"].get("bot").is_some()
-            || value["body"]["threadId"] != SUBJECT
+            || value["body"]["threadId"] != self.subject
         {
             return Err(super::rpc::refusal(&json!({"code":"forbidden"})));
         }
@@ -172,9 +178,6 @@ impl Assembler {
                 }
                 let snapshot: Value =
                     serde_json::from_slice(&pending.data).map_err(|_| RpcError::protocol())?;
-                if snapshot["kind"] != "mousse.lists" || snapshot["version"] != 1 {
-                    return Err(RpcError::protocol());
-                }
                 return Ok(Some(snapshot));
             }
             _ => {}
@@ -193,6 +196,7 @@ mod tests {
         let binding = Binding {
             stream: "opened".into(),
             authority: "paired".into(),
+            subject: SUBJECT.into(),
         };
         let envelope = |stream: &str, node: &str| {
             serde_json::to_vec(&json!({

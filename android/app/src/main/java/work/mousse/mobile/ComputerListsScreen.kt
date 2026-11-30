@@ -35,19 +35,30 @@ import uniffi.mousse_mobile_core.MobileThreadList
 internal fun ComputerListsScreen(sessions: MobileSessions, pair: () -> Unit) {
     var statuses by remember(sessions) { mutableStateOf(sessions.statuses()) }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    var threadId by rememberSaveable { mutableStateOf<String?>(null) }
+    var threadTitle by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(sessions) {
         while (true) statuses = sessions.nextStatuses(statuses.revision)
     }
     val computer = statuses.computers.find { it.identity == selected }
-    BackHandler(selected != null) { selected = null }
+    BackHandler(selected != null) { if (threadId != null) threadId = null else selected = null }
 
     Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) {
         if (selected != null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { selected = null }) { Text("Back") }
-                Text(computer?.name ?: "Threads", style = MaterialTheme.typography.headlineSmall)
+                TextButton(onClick = { if (threadId != null) threadId = null else selected = null }) { Text("Back") }
+                Text(if (threadId != null) threadTitle else computer?.name ?: "Threads", style = MaterialTheme.typography.headlineSmall)
             }
-            computer?.let { Threads(sessions, it.identity) }
+            val identity = selected
+            val thread = threadId
+            if (identity != null && thread != null) {
+                ThreadScreen(sessions, identity, thread)
+            } else computer?.let {
+                Threads(sessions, it.identity) { id, title ->
+                    threadTitle = title
+                    threadId = id
+                }
+            }
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -70,7 +81,7 @@ internal fun ComputerListsScreen(sessions: MobileSessions, pair: () -> Unit) {
 }
 
 @Composable
-private fun Threads(sessions: MobileSessions, identity: String) {
+private fun Threads(sessions: MobileSessions, identity: String, open: (String, String) -> Unit) {
     var state by remember(identity) { mutableStateOf<MobileThreadList?>(null) }
     var fault by remember(identity) { mutableStateOf<String?>(null) }
     LaunchedEffect(sessions, identity) {
@@ -101,7 +112,8 @@ private fun Threads(sessions: MobileSessions, identity: String) {
             current.threads.isEmpty() -> item { ListRow("No threads") }
         }
         if (current != null) items(current.threads, key = { it.id }) { thread ->
-            ListRow(thread.title, thread.project ?: "No project", thread.activity.takeIf { current.failure == null })
+            ListRow(thread.title, thread.project ?: "No project", thread.activity.takeIf { current.failure == null },
+                Modifier.clickable { open(thread.id, thread.title) })
         }
     }
 }
@@ -123,7 +135,7 @@ private val ComputerStatusKind.label: String get() = when (this) {
     ComputerStatusKind.UPDATE_NEEDED -> "Update needed"
 }
 
-private val CallFailureKind.label: String get() = when (this) {
+internal val CallFailureKind.label: String get() = when (this) {
     CallFailureKind.CONNECTING -> "Connecting"
     CallFailureKind.OFFLINE -> "Offline"
     CallFailureKind.BUSY -> "Busy"
