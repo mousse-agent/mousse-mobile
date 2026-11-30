@@ -597,16 +597,11 @@ fn show_failure(send: &watch::Sender<ListState>, kind: CallFailureKind, reason: 
         old.listed = Arc::default();
         old.loaded = false;
     }
-    // While the list is shown, a dropped or slow connection keeps it on screen; the
-    // computer's status says it is reconnecting, and the list refreshes once back.
+    // While the list is shown, a dropped connection keeps it on screen; the computer's
+    // status says it is reconnecting, and the list refreshes once back. A computer that
+    // is online but does not answer still says so.
     let keep = old.loaded
-        && matches!(
-            kind,
-            CallFailureKind::Connecting
-                | CallFailureKind::Offline
-                | CallFailureKind::DidNotAnswer
-                | CallFailureKind::Busy
-        )
+        && matches!(kind, CallFailureKind::Connecting | CallFailureKind::Offline)
         && reason.is_none();
     publish(
         send,
@@ -642,6 +637,14 @@ impl Live<'_> {
         let Some(root) = self.root else {
             return;
         };
+        // The home saves this file itself every few seconds while it runs: leave it to
+        // the home then, and save at most every 15 s here.
+        let fresh = std::fs::metadata(super::home_cache::file(root, self.computer))
+            .and_then(|meta| meta.modified())
+            .is_ok_and(|at| at.elapsed().is_ok_and(|age| age < Duration::from_secs(15)));
+        if fresh {
+            return;
+        }
         let state = send.borrow().clone();
         if state.loaded && state.failure.is_none() {
             let bots = super::home_cache::load(root, self.computer)

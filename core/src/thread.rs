@@ -39,14 +39,13 @@ struct Opened {
 
 static OPENED: Mutex<BTreeMap<(String, String), Opened>> = Mutex::new(BTreeMap::new());
 
-fn opened(computer: &str, thread: &str) -> u64 {
+fn opened(computer: &str, thread: &str) {
     let mut open = OPENED.lock().unwrap();
     let entry = open
         .entry((computer.to_owned(), thread.to_owned()))
         .or_default();
     entry.generation += 1;
     entry.showing += 1;
-    entry.generation
 }
 
 pub(super) fn is_showing(computer: &str, thread: &str) -> bool {
@@ -62,15 +61,14 @@ pub(super) fn cached_updated_at(computer: &str, thread: &str) -> Option<String> 
     cache::read::<Saved>(computer, "thread", thread)?.updated_at
 }
 
-/// Whether this reader was the last to open the thread, once nobody shows it.
-fn closed(computer: &str, thread: &str, generation: u64) -> bool {
+/// One reader stopped showing the thread. When nobody shows it any more, the
+/// generation a delayed close must still find to go ahead.
+fn closed(computer: &str, thread: &str) -> Option<u64> {
     let mut open = OPENED.lock().unwrap();
     let key = (computer.to_owned(), thread.to_owned());
-    let Some(entry) = open.get_mut(&key) else {
-        return false;
-    };
+    let entry = open.get_mut(&key)?;
     entry.showing = entry.showing.saturating_sub(1);
-    entry.generation == generation && entry.showing == 0
+    (entry.showing == 0).then_some(entry.generation)
 }
 
 fn release(computer: &str, thread: &str, generation: u64) -> bool {
@@ -241,7 +239,7 @@ impl MobileThread {
         action: &str,
     ) -> Result<(Arc<Self>, watch::Receiver<bool>), PairingError> {
         let timer = Timer::start(action, &crate::perf::short(&thread));
-        let generation = opened(&computer, &thread);
+        opened(&computer, &thread);
         let (send, updates) = watch::channel(MobileConversation::default());
         let mut state = Projection::default();
         let mut resume = None;
@@ -269,7 +267,6 @@ impl MobileThread {
             Reader {
                 computer,
                 thread,
-                generation,
                 timer: Some(timer),
                 live: live_send,
             },
@@ -786,7 +783,6 @@ enum Source {
 struct Reader {
     computer: String,
     thread: String,
-    generation: u64,
     timer: Option<Timer>,
     live: watch::Sender<bool>,
 }
@@ -800,7 +796,10 @@ impl Reader {
 
     fn save(&self, state: &Projection, resume: Option<&(Binding, Cursor)>) {
         if let Some(bytes) = state.save(resume) {
-            cache::write_bytes(&self.computer, "thread", &self.thread, &bytes);
+            let (computer, thread) = (self.computer.clone(), self.thread.clone());
+            tokio::task::spawn_blocking(move || {
+                cache::write_bytes(&computer, "thread", &thread, &bytes)
+            });
         }
     }
 }
@@ -818,9 +817,6 @@ async fn run(
     let thread = reader.thread.clone();
     let target = json!({"kind":"thread","threadId":thread});
     let mut statuses = sessions.status_receiver();
-    // What the projection had at the saved position when the stream ended. Shown as
-    // unknown meanwhile, and put back if the next stream reads on from there.
-    let mut held: Option<(bool, Option<String>, Vec<MobileRequest>)> = None;
     loop {
         let reconnecting = statuses.borrow_and_update().computers.iter().any(|row| {
             row.identity == computer
@@ -884,10 +880,10 @@ async fn run(
                     .map(|(_, at)| *at);
                 if from.is_none() {
                     resume = None;
-                } else if let Some((working, run_id, requests)) = held.take() {
-                    state.working = working;
-                    state.run_id = run_id;
-                    state.requests = requests;
+                } else {
+                    // The computer does not replay questions or a running reply after a
+                    // position; they are read again once caught up.
+                    state.cached = true;
                 }
                 let result = follow(
                     channel,
@@ -913,7 +909,6 @@ async fn run(
                     resume = None;
                 }
                 reader.save(&state, resume.as_ref());
-                held = Some((state.working, state.run_id.clone(), state.requests.clone()));
                 state.requests.clear();
                 state.run_id = None;
                 state.publish(&send);
@@ -921,10 +916,9 @@ async fn run(
                     // Keep the computer's stream for a while: opening the thread again
                     // soon then reads only what changed. It is closed later, unless the
                     // thread was opened again by then.
-                    if closed(&computer, &thread, reader.generation) {
+                    if let Some(generation) = closed(&computer, &thread) {
                         let sessions = sessions.clone();
                         let (computer, thread) = (computer.clone(), thread.clone());
-                        let generation = reader.generation;
                         let target = target.clone();
                         tokio::spawn(async move {
                             time::sleep(LEASE_KEEP).await;
@@ -1010,8 +1004,9 @@ async fn run(
             break;
         }
     }
-    closed(&computer, &thread, reader.generation);
-    release(&computer, &thread, reader.generation);
+    if let Some(generation) = closed(&computer, &thread) {
+        release(&computer, &thread, generation);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1090,6 +1085,25 @@ async fn follow(
             }
             "caughtUp" if !recovering && installed => {
                 caught = true;
+                if from.is_some() && state.cached {
+                    // Read on from a saved position: the stored records are current now,
+                    // but questions and the turn are not stored. Read them once.
+                    let now = read(
+                        sessions,
+                        computer,
+                        "routed.thread.snapshot",
+                        json!({"threadId":thread,"transcript":false}),
+                    )
+                    .await
+                    .map_err(|_| rpc::refusal(&json!({"code":"snapshot_required"})))?;
+                    if now["thread"]["id"] != thread {
+                        return Err(rpc::refusal(&json!({"code":"snapshot_required"})));
+                    }
+                    state.working = now["activeTurn"]["running"] == true;
+                    state.run_id = now["turnState"]["turnId"].as_str().map(str::to_owned);
+                    state.requests = MobileRequest::list(&now["pendingQuestions"], thread);
+                    state.metadata(&now["thread"]);
+                }
                 state.cached = false;
                 state.publish(send);
                 reader.mark("first content");

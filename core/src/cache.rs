@@ -24,7 +24,9 @@ const TOTAL_BYTES: u64 = 24 * 1024 * 1024;
 const TOTAL_FILES: usize = 256;
 
 static ROOT: OnceLock<PathBuf> = OnceLock::new();
-static FILES: Mutex<()> = Mutex::new(());
+/// Held while files change. It also holds the computers forgotten since they were
+/// last paired: a screen still closing must not write their cache back.
+static FILES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// Where the cache lives: set once from the app's private, non-backed-up folder.
 pub(crate) fn open(sandbox: &Path) {
@@ -79,7 +81,10 @@ pub(crate) fn write_bytes(computer: &str, kind: &str, id: &str, bytes: &[u8]) {
         let _ = fs::remove_file(path);
         return;
     }
-    let _files = FILES.lock().unwrap();
+    let forgotten = FILES.lock().unwrap();
+    if forgotten.iter().any(|gone| gone == computer) {
+        return;
+    }
     if write_atomic(&path, bytes).is_ok() {
         trim();
     }
@@ -97,11 +102,24 @@ pub(crate) fn forget(computer: &str) -> std::io::Result<()> {
     let Some(folder) = folder(computer) else {
         return Ok(());
     };
-    let _files = FILES.lock().unwrap();
+    let mut forgotten = FILES.lock().unwrap();
+    if !forgotten.iter().any(|gone| gone == computer) {
+        forgotten.push(computer.to_owned());
+    }
     match fs::remove_dir_all(folder) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),
     }
+}
+
+/// Computers paired now may be cached again, including one paired again after it
+/// was forgotten.
+pub(crate) fn paired<'a>(computers: impl Iterator<Item = &'a str>) {
+    let paired: Vec<_> = computers.collect();
+    FILES
+        .lock()
+        .unwrap()
+        .retain(|gone| !paired.contains(&gone.as_str()));
 }
 
 /// Keep the cache under its bounds, removing the least recently used files.
@@ -169,6 +187,15 @@ mod tests {
         assert!(kept <= TOTAL_FILES, "{kept} files kept");
         forget("ab12").unwrap();
         assert!(read::<usize>("ab12", "face", "0").is_none());
+        // A screen still closing does not write a forgotten computer back.
+        write("ab12", "thread", "t1", &vec!["late"]);
+        assert!(read::<Vec<String>>("ab12", "thread", "t1").is_none());
+        paired(["ab12"].into_iter());
+        write("ab12", "thread", "t1", &vec!["again"]);
+        assert_eq!(
+            read::<Vec<String>>("ab12", "thread", "t1").unwrap(),
+            ["again"]
+        );
         let _ = fs::remove_dir_all(&active);
     }
 }

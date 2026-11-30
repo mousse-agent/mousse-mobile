@@ -64,6 +64,10 @@ pub(crate) fn root(sandbox: &Path) -> PathBuf {
     sandbox.join("home")
 }
 
+pub(crate) fn file(root: &Path, computer: &str) -> PathBuf {
+    computer_file(root, computer)
+}
+
 fn computer_file(root: &Path, computer: &str) -> PathBuf {
     root.join(format!(
         "computer-{}.json",
@@ -183,7 +187,10 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let temporary = path.with_extension("tmp");
+    let temporary = path.with_extension(format!(
+        "tmp-{}",
+        mousse_net_io::store::hex(&mousse_net_io::rng::random_bytes::<6>())
+    ));
     std::fs::write(&temporary, bytes)?;
     std::fs::rename(&temporary, path)
 }

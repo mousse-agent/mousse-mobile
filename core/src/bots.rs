@@ -897,10 +897,7 @@ pub(super) async fn run(
         let shown = send.borrow().clone();
         let transient = matches!(
             error.kind(),
-            CallFailureKind::Connecting
-                | CallFailureKind::Offline
-                | CallFailureKind::DidNotAnswer
-                | CallFailureKind::Busy
+            CallFailureKind::Connecting | CallFailureKind::Offline
         ) && error.reason().is_none();
         if shown.loaded && transient {
             // Keep what is shown through a dropped or slow connection; the computer's

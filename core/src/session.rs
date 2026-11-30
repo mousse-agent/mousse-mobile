@@ -369,22 +369,27 @@ impl MobileSessions {
                 return;
             }
             timer.note("kept from background");
+            // Every computer is checked at once, so one asleep does not hold up the rest.
+            let timer = Arc::new(timer);
             for (connection, refresh, mut link) in warm {
-                if connection.transport.ping(RESUME_PING).await {
-                    timer.mark("warm");
-                    continue;
-                }
-                timer.mark("stale");
-                refresh.send_replace(());
-                let fresh = |link: &Link| {
-                    online(link)
-                        && !link
-                            .connection
-                            .as_ref()
-                            .is_some_and(|now| Arc::ptr_eq(now, &connection))
-                };
-                let _ = time::timeout(Duration::from_secs(30), link.wait_for(fresh)).await;
-                timer.mark("online");
+                let timer = timer.clone();
+                tokio::spawn(async move {
+                    if connection.transport.ping(RESUME_PING).await {
+                        timer.mark("warm");
+                        return;
+                    }
+                    timer.mark("stale");
+                    refresh.send_replace(());
+                    let fresh = |link: &Link| {
+                        online(link)
+                            && !link
+                                .connection
+                                .as_ref()
+                                .is_some_and(|now| Arc::ptr_eq(now, &connection))
+                    };
+                    let _ = time::timeout(Duration::from_secs(30), link.wait_for(fresh)).await;
+                    timer.mark("online");
+                });
             }
         });
         Ok(())
@@ -496,6 +501,8 @@ fn reconcile(
     state: &mut State,
 ) -> Result<(), PairingError> {
     let peers = identity.peers().load()?;
+    // A computer paired again after Forget may be cached again.
+    crate::cache::paired(peers.iter().map(|peer| peer.identity.as_str()));
     let rt = runtime()?;
     state.workers.retain(|id, worker| {
         let keep = peers
@@ -726,8 +733,13 @@ async fn first_path<C>(
     head_start: Duration,
     timer: &crate::perf::Timer,
 ) -> Result<(C, MobileConnectionPath, bool), CallFailureKind> {
+    // The relay starts after the head start, or as soon as the direct search fails.
+    let direct_done = tokio::sync::Notify::new();
     let relayed = async {
-        time::sleep(head_start).await;
+        tokio::select! {
+            _ = time::sleep(head_start) => {}
+            _ = direct_done.notified() => {}
+        }
         relayed.await
     };
     tokio::pin!(direct, relayed);
@@ -755,6 +767,7 @@ async fn first_path<C>(
                         return Err(kind);
                     }
                     direct_failed = Some(kind);
+                    direct_done.notify_one();
                     if let Some(kind) = relay_failed {
                         return Err(kind);
                     }
@@ -854,6 +867,19 @@ mod race_tests {
         let picked = pick(after(40, Ok("direct")), relay, 300).await;
         assert_eq!(picked, Ok(("direct", MobileConnectionPath::Direct, false)));
         assert!(!dialled.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_direct_search_that_fails_fast_starts_the_relay_at_once() {
+        let started = time::Instant::now();
+        let picked = pick(
+            after(20, Err(NetError::Timeout("TCP connect"))),
+            after(100, Ok("relay")),
+            300,
+        )
+        .await;
+        assert_eq!(picked, Ok(("relay", MobileConnectionPath::Relay, true)));
+        assert_eq!(started.elapsed(), Duration::from_millis(120));
     }
 
     #[tokio::test(start_paused = true)]

@@ -259,6 +259,8 @@ fn transcript(count: usize, scale: f64) -> Vec<Value> {
 }
 
 struct World {
+    /// Questions waiting per thread; the desktop sends these as passing updates only.
+    questions: HashMap<String, Vec<Value>>,
     rows: Vec<Value>,
     lists: Stream,
     threads: HashMap<String, Stream>,
@@ -331,6 +333,7 @@ impl World {
         let mut face = b"\x89PNG\r\n\x1a\n".to_vec();
         face.extend(vec![7u8; 20_000]);
         Self {
+            questions: HashMap::new(),
             rows,
             lists,
             threads,
@@ -553,6 +556,13 @@ async fn rpc(stream: MuxStream, world: Arc<Mutex<World>>) {
                 _ => json!({"ok":false,"error":{"code":"not_supported"}}),
             },
             "routed.stream.close" => routed(json!({})),
+            // What a reader reading on from a saved position asks once: no transcript.
+            "routed.thread.snapshot" if params["transcript"] == false => {
+                let id = params["threadId"].as_str().unwrap_or_default();
+                routed(json!({"thread":{"id":id,"settingsRevision":1},
+                    "pendingQuestions":world.questions.get(id).cloned().unwrap_or_default(),
+                    "activeTurn":{"running":false}}))
+            }
             "bridge.bots.open" => world.bots.opened(),
             "bridge.bot.open" => world.chats[params["botId"].as_str().unwrap()].opened(),
             "bridge.access.mine" => json!({"v":1,"bots":"full"}),
@@ -636,6 +646,7 @@ async fn subscribe(stream: MuxStream, world: Arc<Mutex<World>>) {
     // Hold the subscription until the phone leaves, sending what the desktop adds.
     let id = request["stream"].as_str().unwrap_or_default().to_owned();
     let mut sent = seq as usize;
+    let mut asked = Value::Null;
     loop {
         tokio::select! {
             read = reader.read() => if !matches!(read, Ok(Some(_))) { return },
@@ -646,6 +657,21 @@ async fn subscribe(stream: MuxStream, world: Arc<Mutex<World>>) {
                         .map(|stream| stream.records[sent.min(stream.records.len())..].to_vec())
                         .unwrap_or_default()
                 };
+                // Questions go to live subscribers as passing updates, never stored.
+                let questions = {
+                    let world = world.lock().unwrap();
+                    world.threads.iter().find(|(_, stream)| stream.id == id)
+                        .map(|(thread, _)| (thread.clone(), json!(world.questions.get(thread).cloned().unwrap_or_default())))
+                };
+                if let Some((thread, pending)) = questions {
+                    if pending != asked {
+                        asked = pending.clone();
+                        let delta = json!({"t":"delta","data":{"threadId":thread,"type":"questions.updated","data":{"pending":pending}}});
+                        if writer.write(&frame(delta, &[])).await.is_err() {
+                            return;
+                        }
+                    }
+                }
                 for record in fresh {
                     sent += 1;
                     let rows = vec![json!({"epoch":EPOCH,"seq":sent})];
@@ -1190,7 +1216,16 @@ async fn run(profile: Profile) -> Vec<Row> {
         }
         sleep(Duration::from_secs(seconds)).await;
         let text = format!("Reply while away {round}");
-        desktop.world.lock().unwrap().reply("small", &text);
+        {
+            let mut world = desktop.world.lock().unwrap();
+            world.reply("small", &text);
+            world.questions.insert(
+                "small".into(),
+                vec![json!({"requestId":format!("q{round}"),
+                "threadId":"small","questions":[{"id":"pick","prompt":"Which?",
+                "options":[{"id":"a","label":"A"}]}]})],
+            );
+        }
         let before = meter.mark();
         let start = Instant::now();
         sessions.set_foreground(true).unwrap();
@@ -1233,6 +1268,16 @@ async fn run(profile: Profile) -> Vec<Row> {
         .await
         .expect("return");
         let caught = ms(start);
+        // A question raised while away shows once the thread is back.
+        let question = format!("q{round}");
+        let asked = timeout(Duration::from_secs(10), async {
+            while !view.requests.iter().any(|request| request.id == question) {
+                view = reader.next(view.revision).await;
+            }
+        })
+        .await
+        .is_ok();
+        assert!(asked, "the question raised while away is not shown");
         watcher.abort();
         let shown = shown.lock().unwrap().join(" > ");
         meter.add(
