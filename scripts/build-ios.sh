@@ -44,5 +44,7 @@ xcrun -sdk iphonesimulator swiftc \
   "$gen/mousse_mobile_core.swift" "$root"/ios/*.swift \
   "$sim" -o "$app/Mousse"
 cp "$root/ios/Info.plist" "$app/"
-codesign --force --sign - --timestamp=none "$app"
+if [[ "${MOUSSE_IOS_SKIP_CODESIGN:-0}" != 1 ]]; then
+  codesign --force --sign - --timestamp=none "$app"
+fi
 echo "$app"

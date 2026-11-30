@@ -445,7 +445,9 @@ async fn open(
             if kind != CallFailureKind::Offline {
                 return Err(kind);
             }
-            relay.reconnect(caller, pin, &record.routes).await
+            relay
+                .reconnect(caller, pin, &record.routes)
+                .await
                 .map_err(|error| CallFailureKind::from_net(&error))?
         }
     };
