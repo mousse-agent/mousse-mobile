@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $Dest | Out-Null
 foreach ($platform in 'android', 'ios') {
     $target = Join-Path $Dest $platform
-    $listing = ssh $Mac "test -d '$Repo/build/ui-loop/$platform' && echo yes"
+    $listing = ssh $Mac "ls '$Repo/build/ui-loop/$platform' 2>/dev/null | grep -q . && echo yes"
     if ($listing -ne 'yes') { continue }
     if (Test-Path $target) { Remove-Item -Recurse -Force $target }
     scp -q -r "${Mac}:$Repo/build/ui-loop/$platform" $Dest
