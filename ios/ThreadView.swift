@@ -10,6 +10,19 @@ struct ThreadView: View {
     @State private var positioned = false
     @State private var composer: MobileComposer?
     @State private var composing = false
+    @State private var outbox: MobileOutbox?
+
+    private var confirmed: [String] { state?.messages.flatMap(\.sendKeys) ?? [] }
+    private var outgoing: [MobileOutgoing] {
+        let observed = outbox
+        let latest = composer?.currentOutbox()
+        let snapshot = (latest?.revision ?? 0) > (observed?.revision ?? 0) ? latest : observed
+        return visibleOutgoing(rows: snapshot?.rows ?? [], confirmed: confirmed)
+    }
+
+    private func confirmOutgoing() {
+        composer?.confirmOutgoing(confirmed: confirmed)
+    }
     @State private var media: MobileThreadMedia?
     @State private var expanded: String?
     @State private var fullText: String?
@@ -30,7 +43,7 @@ struct ThreadView: View {
                     }
                     if state.working { ProgressView("Working…") }
                     if !state.loaded && state.failure == nil { ProgressView("Loading conversation…") }
-                    if state.loaded && state.messages.isEmpty && !state.hasEarlier {
+                    if state.loaded && state.messages.isEmpty && outgoing.isEmpty && !state.hasEarlier {
                         Text("No messages").foregroundStyle(.secondary)
                     }
                     if state.hasEarlier {
@@ -40,12 +53,17 @@ struct ThreadView: View {
                             }
                             .accessibilityHidden(true)
                     }
-                    ForEach(Array(state.messages.enumerated()), id: \.offset) { index, message in
+                    let held = Set(heldHostRows(rows: state.messages.map(\.sendKeys), outgoing: outgoing).map(Int.init))
+                    ForEach(Array(state.messages.enumerated()).filter { !held.contains($0.offset) }, id: \.offset) { index, message in
                         messageRow(message, index: index, rows: state.messages)
                             .listRowBackground(MousseTokens.canvas)
                             .listRowSeparator(.hidden)
                             .id(message.id + String(index))
+                            .onAppear {
+                                if !message.sendKeys.isEmpty { sendTrace("host row appeared") }
+                            }
                     }
+                    ForEach(outgoing, id: \.id) { OutgoingMessage(row: $0) }
                     if let watcher { ThreadControls(controls: watcher.controls(), state: state) }
                     Color.clear.frame(height: 1).id("latest-message")
                 } else if failed {
@@ -58,6 +76,12 @@ struct ThreadView: View {
             .mousseKeyboardAnchor(enabled: composing && state?.viewingHistory != true) {
                 scroll.scrollTo("latest-message", anchor: .bottom)
             }
+            .onChange(of: outgoing.last?.id) { id in
+                if id != nil {
+                    if state?.viewingHistory == true { watcher?.latest() }
+                    scroll.scrollTo("latest-message", anchor: .bottom)
+                }
+            }
             .onChange(of: state?.loaded) { loaded in
                 if loaded == true {
                     scroll.scrollTo("latest-message", anchor: .bottom)
@@ -66,6 +90,13 @@ struct ThreadView: View {
             }
             .onChange(of: state?.viewingHistory) { history in
                 if history == false { scroll.scrollTo("latest-message", anchor: .bottom) }
+            }
+        }
+        .onChange(of: confirmed) { _ in confirmOutgoing() }
+        .onChange(of: outbox?.revision) { _ in confirmOutgoing() }
+        .task(id: composer.map(ObjectIdentifier.init)) {
+            if let composer {
+                await watchOutbox(composer) { outbox = $0 }
             }
         }
         .safeAreaInset(edge: .bottom) {

@@ -38,6 +38,10 @@ import kotlinx.coroutines.withContext
 import uniffi.mousse_mobile_core.MobileComposer
 import uniffi.mousse_mobile_core.MobileMedia
 import uniffi.mousse_mobile_core.MobilePhoto
+import uniffi.mousse_mobile_core.MobileOutgoing
+import uniffi.mousse_mobile_core.MobileOutgoingStatus
+import uniffi.mousse_mobile_core.visibleOutgoing
+import uniffi.mousse_mobile_core.setSendTracing
 import uniffi.mousse_mobile_core.MobileThreadActions
 import uniffi.mousse_mobile_core.MobileThreadMedia
 
@@ -118,10 +122,13 @@ internal fun ThreadComposer(
             Button(enabled = enabled && !sending && (pending || text.isNotBlank() || photos.isNotEmpty()), onClick = {
                 sending = true
                 notice = null
+                setSendTracing(android.util.Log.isLoggable("MousseSend", android.util.Log.DEBUG))
+                sendTrace("tap")
                 scope.launch {
                     try {
                         val result = if (pending) composer.retry() else composer.send(text, photos)
                         pending = composer.hasPending()
+                        sendTrace("finished")
                         val failure = result.failure
                         notice = result.reason ?: failure?.label ?: "Sent"
                         if (failure == null) {
@@ -153,6 +160,49 @@ internal fun ThreadComposer(
                 }
             }) { Text("Steer") }
         }
+    }
+}
+
+@Composable
+internal fun rememberOutgoing(composer: MobileComposer?, confirmed: List<String>): List<MobileOutgoing> {
+    var outbox by remember(composer) { mutableStateOf(composer?.currentOutbox()) }
+    LaunchedEffect(composer) {
+        if (composer == null) return@LaunchedEffect
+        var next = composer.currentOutbox()
+        while (true) {
+            outbox = next
+            next = composer.nextOutbox(next.revision)
+        }
+    }
+    val observed = outbox ?: return emptyList()
+    val current = composer?.currentOutbox()?.takeIf { it.revision > observed.revision } ?: observed
+    val visible = remember(current.revision, confirmed, composer) {
+        visibleOutgoing(current.rows, confirmed)
+    }
+    LaunchedEffect(composer, current.revision, confirmed) {
+        composer?.confirmOutgoing(confirmed)
+    }
+    return visible
+}
+
+internal fun sendTrace(stage: String) {
+    if (android.util.Log.isLoggable("MousseSend", android.util.Log.DEBUG)) {
+        android.util.Log.d("MousseSend", stage)
+    }
+}
+
+@Composable
+internal fun OutgoingMessage(row: MobileOutgoing) {
+    LaunchedEffect(row.id) { sendTrace("outbox row composed") }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text(when (row.status) {
+            MobileOutgoingStatus.SENDING -> "You · Sending…"
+            MobileOutgoingStatus.SENT -> "You · Sent"
+            MobileOutgoingStatus.FAILED -> "You · Failed to send"
+        }, style = androidx.compose.material3.MaterialTheme.typography.labelSmall)
+        if (row.text.isNotEmpty()) Text(row.text)
+        if (row.photos == 1u) Text("Photo")
+        if (row.photos > 1u) Text("${row.photos} photos")
     }
 }
 

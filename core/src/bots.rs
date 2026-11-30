@@ -35,6 +35,7 @@ pub struct MobileBotMessage {
     pub owner: bool,
     pub text: String,
     pub placeholder: Option<String>,
+    pub send_keys: Vec<String>,
 }
 
 #[derive(Clone, Default, Debug, uniffi::Record)]
@@ -419,6 +420,7 @@ impl Projection {
                 owner: value["author"] == "owner",
                 text: limited(words, TEXT_BYTES),
                 placeholder,
+                send_keys: super::send::bot_send_keys(value),
             },
         );
         while self.messages.len() > MAX_MESSAGES {
@@ -440,7 +442,12 @@ impl Projection {
             return Err(RpcError::protocol());
         }
         match (body["type"].as_str(), volatile) {
-            (Some("bots.message"), false) => self.message(&data["message"])?,
+            (Some("bots.message"), false) => {
+                if super::send::tracing() && data["message"]["author"] == "owner" {
+                    super::send::trace_event("bot user record on stream");
+                }
+                self.message(&data["message"])?;
+            }
             (Some("bots.changed"), false) => {
                 if data["bot"]["id"] != bot {
                     return Err(RpcError::protocol());

@@ -26,6 +26,7 @@ pub struct MobileMessage {
     pub shortened: bool,
     pub media: Vec<super::thread_media::MobileMedia>,
     pub hidden: bool,
+    pub send_keys: Vec<String>,
 }
 
 #[derive(Clone, Default, Debug, PartialEq, Eq, uniffi::Record)]
@@ -166,6 +167,7 @@ fn message(value: &Value) -> Result<MobileMessage, RpcError> {
         attachments,
         shortened: text.len() > TEXT_BYTES,
         media: super::thread_media::media(value, text),
+        send_keys: super::send::conversation_send_keys(value),
         hidden: value["hidden"] == true || !value["launchedThread"].is_null(),
     })
 }
@@ -269,6 +271,9 @@ impl Projection {
         match value["type"].as_str() {
             Some("thread.message" | "thread.message-updated") => {
                 let row = message(&data["message"])?;
+                if super::send::tracing() && !row.send_keys.is_empty() {
+                    super::send::trace_event("thread user record on stream");
+                }
                 self.volatile.retain(|previous| previous.id != row.id);
                 if volatile {
                     if self.volatile.len() == 64 {
@@ -504,6 +509,9 @@ async fn run(
             result = sessions.call_app(&computer, false, |app| async move {
                 Ok(async {
                     if !has_stream(app.info().await?) {
+                        if super::send::tracing() {
+                            super::send::trace_event("thread using snapshot polling");
+                        }
                         return rpc::routed(&app.transport, "routed.thread.snapshot", json!({"threadId":args["threadId"]})).await.map(Source::Poll);
                     }
                     let opened = rpc::routed(&app.transport, "routed.stream.open", args.clone()).await?;

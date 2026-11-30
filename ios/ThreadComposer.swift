@@ -49,8 +49,10 @@ struct ThreadComposer: View {
                 Button(sending ? "Sending…" : pending ? "Retry" : working ? "Queue message" : "Send") {
                     sending = true
                     notice = nil
+                    sendTrace("tap")
                     Task {
                         let reply = pending ? await composer.retry() : await composer.send(text: text, photos: photos)
+                        sendTrace("finished")
                         pending = composer.hasPending()
                         sending = false
                         if let failure = reply.failure {
@@ -118,6 +120,46 @@ struct ThreadComposer: View {
 
     private func discard(_ photo: MobilePhoto) {
         try? FileManager.default.removeItem(atPath: photo.path)
+    }
+}
+
+func sendTrace(_ stage: String) {
+    if ProcessInfo.processInfo.environment["MOUSSE_MOBILE_SEND_TRACE"] != nil {
+        print("mobile send UI \(stage) \(ProcessInfo.processInfo.systemUptime * 1000) ms")
+    }
+}
+
+struct OutgoingMessage: View {
+    let row: MobileOutgoing
+
+    private var label: String {
+        switch row.status {
+        case .sending: return "You · Sending…"
+        case .sent: return "You · Sent"
+        case .failed: return "You · Failed to send"
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label).font(.caption).foregroundStyle(.secondary)
+            if !row.text.isEmpty { Text(row.text) }
+            if row.photos == 1 { Text("Photo") }
+            if row.photos > 1 { Text("\(row.photos) photos") }
+        }
+        .padding(MousseTokens.gap)
+        .background(MousseTokens.bubble, in: RoundedRectangle(cornerRadius: MousseTokens.bubbleRadius))
+        .listRowBackground(MousseTokens.canvas)
+        .listRowSeparator(.hidden)
+        .onAppear { sendTrace("outbox row appeared") }
+    }
+}
+
+func watchOutbox(_ composer: MobileComposer, update: (MobileOutbox) -> Void) async {
+    var next = composer.currentOutbox()
+    while !Task.isCancelled {
+        update(next)
+        next = await composer.nextOutbox(after: next.revision)
     }
 }
 
