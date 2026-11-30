@@ -103,6 +103,9 @@ internal class PairingScreenState(
     private var tailnetRoute = false
     var cancelling by mutableStateOf(false)
         private set
+
+    /** Something is under way or still on screen: an invitation, an attempt, or its outcome until it is closed. */
+    val busy: Boolean get() = invitation != null || attempt != null || status != null
     private var discovery: PairingDiscovery? = null
 
     fun preview(input: String, arrival: InvitationArrival) {

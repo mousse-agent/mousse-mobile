@@ -86,6 +86,13 @@ internal class DemoHome(fixture: JSONObject, private val usageFixture: JSONObjec
         return MobileThreadStartResult(MobileThreadRow(id, "New thread", null, null, null), null)
     }
 
+    /** Forget: the computer and everything from it leave the home. */
+    fun forget(computer: String) {
+        val all = records.getJSONArray("computers")
+        for (i in (0 until all.length()).reversed()) if (all.getJSONObject(i).getString("id") == computer) all.remove(i)
+        publish()
+    }
+
     override fun savedUsage(): MobileUsageView? = null
 
     override suspend fun usage(): MobileUsageView {

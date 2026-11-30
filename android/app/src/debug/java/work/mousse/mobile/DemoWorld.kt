@@ -281,7 +281,8 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
         override fun networkChanged() = Unit
         override fun peersChanged() = Unit
         override fun setForeground(foreground: Boolean) = Unit
-        override fun forget(computer: String) = Unit
+        // The home drops a forgotten computer, as the core does when it deletes the pairing.
+        override fun forget(computer: String) = demoHome.forget(computer)
         override fun connections() = emptyList<MobileConnectionInfo>()
     }
 

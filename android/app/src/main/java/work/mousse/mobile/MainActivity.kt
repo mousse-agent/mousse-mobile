@@ -17,6 +17,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
 import java.io.File
 import uniffi.mousse_mobile_core.IdentityException
@@ -114,17 +118,31 @@ internal fun MousseApp(
                 statuses = sessions.nextStatuses(statuses.revision)
             }
         }
+        // The first pairing stays on screen until its person closes it, so "Paired with …" (or a session error) shows.
+        var onboarding by rememberSaveable { mutableStateOf(!paired) }
+        LaunchedEffect(paired) { if (!paired) onboarding = true }
+        val firstRun = !paired || (onboarding && pairing?.busy == true)
+        // The home outlives the screens over it: pairing another computer from Settings keeps every computer's
+        // streams open, writes already sent finish, and closing pairing returns to where the person was.
+        val core = LocalCoreObjects.current
+        val home = remember(sessions) { sessions?.let { runCatching { core.home(it) }.getOrNull() } }
+        DisposableEffect(home) { onDispose { home?.stop(); home?.destroy() } }
+        val writes = rememberCoroutineScope()
+        val homeState = rememberSaveableStateHolder()
         CompositionLocalProvider(LocalSheetHost provides sheets) {
             Box(Modifier.fillMaxSize().background(Mousse.colors.canvas)) {
                 when {
                     pairing == null || sessions == null ->
                         StateView(MousseIcons.alert, "Couldn’t open pairing on this device.", tone = Tone.Danger)
-                    !paired -> PairingScreen(pairing, onDone = { setShowingPairing(false) }, closable = false)
+                    firstRun -> PairingScreen(pairing, onDone = { onboarding = false; setShowingPairing(false) }, closable = false)
                     showingPairing -> {
                         BackHandler { setShowingPairing(false) }
                         PairingScreen(pairing, onDone = { setShowingPairing(false) })
                     }
-                    else -> HomeScreen(sessions, pair = { setShowingPairing(true) }, start = start)
+                    home == null -> StateView(MousseIcons.alert, "Couldn’t open the home.", tone = Tone.Danger)
+                    else -> homeState.SaveableStateProvider("home") {
+                        HomeScreen(sessions, home, writes, pair = { setShowingPairing(true) }, start = start)
+                    }
                 }
                 SheetLayer(sheets)
             }

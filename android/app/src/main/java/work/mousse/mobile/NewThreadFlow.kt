@@ -119,7 +119,7 @@ internal fun NewThreadFlow(
                         onClick = { start(place) },
                         detail = when {
                             !place.available -> "Offline"
-                            place.preferred -> "Last used"
+                            place.lastUsed -> "Last used"
                             else -> null
                         },
                         selected = place.preferred,

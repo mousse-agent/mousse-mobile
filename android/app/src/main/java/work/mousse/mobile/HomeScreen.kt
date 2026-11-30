@@ -1,5 +1,12 @@
 package work.mousse.mobile
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import kotlinx.coroutines.CoroutineScope
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -104,10 +111,13 @@ internal fun MobileHomeComputer.status() = ComputerStatus(id, name, kind)
  * Threads, Bots and Usage are tabs; Settings (connections first) is at the top right.
  */
 @Composable
-internal fun HomeScreen(sessions: MobileSessions, pair: () -> Unit, start: HomeStart = HomeStart()) {
-    val core = LocalCoreObjects.current
-    val home = remember(sessions) { core.home(sessions) }
-    DisposableEffect(home) { onDispose { home.stop(); home.destroy() } }
+internal fun HomeScreen(
+    sessions: MobileSessions,
+    home: MobileHome,
+    writes: CoroutineScope,
+    pair: () -> Unit,
+    start: HomeStart = HomeStart(),
+) {
     var view by remember(home) { mutableStateOf(home.current()) }
     LaunchedEffect(home) { while (true) view = home.next(view.revision) }
     var tab by rememberSaveable { mutableStateOf(start.tab) }
@@ -115,15 +125,16 @@ internal fun HomeScreen(sessions: MobileSessions, pair: () -> Unit, start: HomeS
         save = { it.toList() }, restore = { it.toMutableStateList() },
     )) { start.stack.toMutableStateList() }
     var creating by rememberSaveable { mutableStateOf(start.newThread) }
-    val scope = rememberCoroutineScope()
+    // Each screen keeps its own saved state (filter, search, scroll) while screens open over it; a closed one's goes.
+    val screens = rememberSaveableStateHolder()
     val top = stack.lastOrNull()?.let(Above::parse)
-    BackHandler(top != null) { stack.removeAt(stack.lastIndex) }
+    val pop: () -> Unit = { if (stack.isNotEmpty()) screens.removeState(stack.removeAt(stack.lastIndex)) }
+    BackHandler(top != null) { pop() }
     val open: (Above) -> Unit = { stack.add(it.route) }
-    val back: () -> Unit = { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
     val openThread: (MobileHomeThread) -> Unit = { row ->
         open(Above.Thread(row.computer, row.id, row.title))
         // Desktop clears its unread "Done" when the thread is shown.
-        if (row.unread) scope.launch { home.markSeen(row.computer, row.id) }
+        if (row.unread) writes.launch { home.markSeen(row.computer, row.id) }
     }
 
     if (creating) {
@@ -146,18 +157,27 @@ internal fun HomeScreen(sessions: MobileSessions, pair: () -> Unit, start: HomeS
         },
         label = "Home",
     ) { shown ->
-        when (shown) {
-            null -> HomeTabs(view, home, tab, { tab = it }, start, open, openThread, newThread = { creating = true })
-            is Above.Thread -> ThreadScreen(sessions, shown.computer, shown.id, shown.title,
-                view.computers.firstOrNull { it.id == shown.computer }?.status(), back)
-            is Above.Bot -> BotsScreen(sessions, shown.computer,
-                view.computers.firstOrNull { it.id == shown.computer }?.name.orEmpty(), shown.id, shown.name, back) {}
-            Above.Settings -> SettingsScreen(sessions, view, back, pair) { open(Above.Computer(it)) }
-            is Above.Computer -> ComputerScreen(sessions, view, shown.id, back)
-            Above.Archived -> ArchivedScreen(view, home, back, openThread)
+        // A screen closes only itself: one still sliding out (Forget's computer, gone from the view) leaves the rest.
+        val back: () -> Unit = { if (shown != null && stack.lastOrNull() == shown.route) pop() }
+        screens.SaveableStateProvider(shown?.route ?: "home") {
+            CompositionLocalProvider(LocalHomeWrites provides writes) {
+                when (shown) {
+                    null -> HomeTabs(view, home, tab, { tab = it }, start, open, openThread, newThread = { creating = true })
+                    is Above.Thread -> ThreadScreen(sessions, shown.computer, shown.id, shown.title,
+                        view.computers.firstOrNull { it.id == shown.computer }?.status(), back)
+                    is Above.Bot -> BotsScreen(sessions, shown.computer,
+                        view.computers.firstOrNull { it.id == shown.computer }?.name.orEmpty(), shown.id, shown.name, back) {}
+                    Above.Settings -> SettingsScreen(sessions, view, back, pair) { open(Above.Computer(it)) }
+                    is Above.Computer -> ComputerScreen(sessions, view, shown.id, back)
+                    Above.Archived -> ArchivedScreen(view, home, back, openThread)
+                }
+            }
         }
     }
 }
+
+/** Where the home's writes run: the home's own scope, so leaving a screen never cancels a write on its way. */
+private val LocalHomeWrites = staticCompositionLocalOf<CoroutineScope> { error("No home scope") }
 
 private fun <T> List<T>.toMutableStateList() = mutableStateListOf<T>().also { it.addAll(this) }
 
@@ -272,7 +292,7 @@ private fun ThreadsTab(
     if (refreshing) LaunchedEffect(Unit) { delay(1500); refreshing = false }
     var asking by remember { mutableStateOf<MobileHomeThread?>(null) }
     var note by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
+    val scope = LocalHomeWrites.current
     val archive: (MobileHomeThread, Boolean) -> Unit = { row, force ->
         scope.launch { home.setArchived(row.computer, row.id, true, force)?.let { note = it.reason } }
     }
@@ -295,7 +315,10 @@ private fun ThreadsTab(
                 if (bots.isNotEmpty()) {
                     item(key = "bots-label") { SectionLabel("Bots") }
                     items(bots, key = { "bot-${it.key}" }) { bot ->
-                        BotRow(bot, home, now, several) { open(Above.Bot(bot.computer, bot.bot.id, bot.bot.name)) }
+                        BotRow(bot, home, now, several) {
+                            if (bot.available) open(Above.Bot(bot.computer, bot.bot.id, bot.bot.name))
+                            else note = "${bot.computerName} is offline. Its bots open when it’s back."
+                        }
                     }
                     item(key = "threads-label") { SectionLabel("Threads") }
                 }
@@ -376,7 +399,12 @@ private fun SwipeAction(label: String, icon: MousseIcon, enabled: Boolean, onSwi
                 Text(label, style = Mousse.type.subhead, color = Mousse.colors.textSecondary)
             }
         },
-    ) { Box(Modifier.background(Mousse.colors.canvas)) { content() } }
+    ) {
+        // TalkBack can't swipe a row; the same action is offered as one of its actions.
+        Box(Modifier.background(Mousse.colors.canvas).semantics {
+            customActions = listOf(CustomAccessibilityAction(label) { onSwipe(); true })
+        }) { content() }
+    }
 }
 
 /** What a thread is doing, in the core's words: the mark and the line desktop shows. */
@@ -408,7 +436,7 @@ internal fun ThreadRow(
         timeAccent = row.unread,
         dimmed = !row.available,
         selected = selected,
-        label = listOfNotNull(row.title, status?.second, where, if (row.unread) "unread" else null,
+        label = listOfNotNull(row.title, status?.second, where, if (row.pinned) "pinned" else null, if (row.unread) "unread" else null,
             if (!row.available) "${row.computerName} offline" else null).joinToString(", "),
         line = {
             if (status != null && row.available) {
@@ -434,7 +462,7 @@ internal fun ThreadRow(
 @Composable
 private fun SelectionActions(view: MobileHomeView, home: MobileHome, selected: MutableList<String>) {
     val rows = view.threads.filter { it.key in selected && it.available }
-    val scope = rememberCoroutineScope()
+    val scope = LocalHomeWrites.current
     val allPinned = rows.isNotEmpty() && rows.all { it.pinned }
     SelectionBar(selected.size, { selected.clear() }) {
         IconButton(MousseIcons.pin, if (allPinned) "Unpin" else "Pin", {
@@ -555,7 +583,7 @@ private fun rememberHomeBotPicture(home: MobileHome, bot: MobileHomeBot): androi
 private fun ArchivedScreen(view: MobileHomeView, home: MobileHome, back: () -> Unit, openThread: (MobileHomeThread) -> Unit) {
     val now = rememberNow()
     val several = view.computers.count { it.kind != ComputerStatusKind.ACCESS_DENIED } > 1
-    val scope = rememberCoroutineScope()
+    val scope = LocalHomeWrites.current
     var note by remember { mutableStateOf<String?>(null) }
     Screen {
         DetailBar("Archived", back)
