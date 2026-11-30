@@ -24,7 +24,9 @@ import uniffi.mousse_mobile_core.MobileBots
 import uniffi.mousse_mobile_core.MobileComposer
 import uniffi.mousse_mobile_core.MobileConversation
 import uniffi.mousse_mobile_core.MobileImage
+import uniffi.mousse_mobile_core.MobileHome
 import uniffi.mousse_mobile_core.MobileLists
+import uniffi.mousse_mobile_core.MobileReach
 import uniffi.mousse_mobile_core.MobileMedia
 import uniffi.mousse_mobile_core.MobileMessage
 import uniffi.mousse_mobile_core.MobileModel
@@ -77,10 +79,11 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
     val core: CoreObjects = DemoCore()
 
     fun computerName(id: String) = computers.firstOrNull { it.identity == id }?.name.orEmpty()
-    fun threadTitle(id: String) = threadList(null).threads.firstOrNull { it.id == id }?.title
+    fun threadTitle(id: String) = demoHome.current().let { view -> (view.threads + view.archived).firstOrNull { it.id == id }?.title }
         ?: data.getJSONObject("threadLists").keys().asSequence()
             .flatMap { threadList(it).threads }.firstOrNull { it.id == id }?.title.orEmpty()
-    fun botName(computer: String, id: String) = botView(computer, null).bots.firstOrNull { it.id == id }?.name.orEmpty()
+    fun botName(computer: String, id: String) = botView(computer, null).bots.firstOrNull { it.id == id }?.name
+        ?: demoHome.current().bots.firstOrNull { it.computer == computer && it.bot.id == id }?.bot?.name.orEmpty()
 
     private fun threadList(computer: String?): MobileThreadList {
         val lists = data.getJSONObject("threadLists")
@@ -224,6 +227,12 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
         override fun workspace(sessions: MobileSessions, computer: String, thread: String): MobileWorkspace = DemoWorkspace()
         override fun bots(sessions: MobileSessions, computer: String, bot: String?): MobileBots = DemoBots(chat(computer, bot))
         override fun threadStart(sessions: MobileSessions, computer: String): MobileThreadStart = DemoStart()
+        override fun home(sessions: MobileSessions): MobileHome = demoHome
+        override fun reach(sessions: MobileSessions, computer: String): List<MobileReach> = DemoHome.reach(data.optJSONObject("reach"), computer)
+    }
+
+    private val demoHome by lazy {
+        DemoHome(if (computers.isEmpty()) JSONObject().put("computers", JSONArray()) else data.getJSONObject("home"), data.optJSONObject("usage"))
     }
 
     private suspend fun sendToThread(thread: String, text: String, key: String) {

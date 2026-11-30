@@ -22,6 +22,29 @@ use tokio::{sync::watch, time};
 const CONNECT_WAIT: Duration = Duration::from_secs(5);
 const RETRY_MAX: Duration = Duration::from_secs(30);
 
+/// One way this phone reaches a computer, as Settings shows it. Only the host: never a relay key or handle.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct MobileReach {
+    /// `network` (a direct address, such as the same Wi-Fi), `tunnel` (a `wss` route, such as Cloudflare
+    /// Tunnel) or `relay` (a relay, such as Mousse Plus or your own).
+    pub kind: String,
+    pub host: String,
+    /// The route that connected last.
+    pub last: bool,
+}
+
+fn reach_of(hint: &str) -> Option<(String, String)> {
+    let (scheme, rest) = hint.split_once("://")?;
+    let host = rest.split('/').next().filter(|host| !host.is_empty())?;
+    let kind = match scheme {
+        "tcp" => "network",
+        "wss" => "tunnel",
+        "relay" => "relay",
+        _ => return None,
+    };
+    Some((kind.into(), host.chars().take(253).collect()))
+}
+
 #[derive(Clone, Default, uniffi::Record)]
 pub struct SessionStatuses {
     pub revision: u64,
@@ -209,6 +232,42 @@ impl MobileSessions {
             &self.identity.sandbox,
             &computer,
         )))
+    }
+
+    /// How this phone reaches `computer`: each saved route once, the one that worked last first.
+    pub fn reach(&self, computer: String) -> Vec<MobileReach> {
+        let Ok(peers) = self.identity.peers().load() else {
+            return Vec::new();
+        };
+        let Some(peer) = peers.iter().find(|peer| peer.identity == computer) else {
+            return Vec::new();
+        };
+        let last = peer.last_route.as_deref().and_then(reach_of);
+        let mut found: Vec<MobileReach> = Vec::new();
+        for hint in peer
+            .last_route
+            .iter()
+            .chain(&peer.addresses)
+            .chain(&peer.routes)
+        {
+            let Some((kind, host)) = reach_of(hint) else {
+                continue;
+            };
+            if found
+                .iter()
+                .any(|seen| seen.kind == kind && seen.host == host)
+            {
+                continue;
+            }
+            let is_last = last.as_ref() == Some(&(kind.clone(), host.clone()));
+            found.push(MobileReach {
+                kind,
+                host,
+                last: is_last,
+            });
+        }
+        found.truncate(8);
+        found
     }
 
     pub fn statuses(&self) -> SessionStatuses {
@@ -525,4 +584,36 @@ async fn open(
             .map_err(|error| CallFailureKind::from_net(&error))?;
     }
     Ok((connection, app_hello))
+}
+
+#[cfg(test)]
+mod reach_tests {
+    #[test]
+    fn routes_read_as_network_tunnel_or_relay_and_show_only_the_host() {
+        let cases = [
+            (
+                "tcp://192.168.1.20:47100",
+                Some(("network", "192.168.1.20:47100")),
+            ),
+            (
+                "wss://studio.example.net/mousse",
+                Some(("tunnel", "studio.example.net")),
+            ),
+            (
+                "relay://relay.example.net:443/a2V5/aGFuZGxl",
+                Some(("relay", "relay.example.net:443")),
+            ),
+            ("mdns:studio", None),
+            ("relay:///nothing", None),
+        ];
+        for (hint, expected) in cases {
+            let got = super::reach_of(hint);
+            assert_eq!(
+                got.as_ref()
+                    .map(|(kind, host)| (kind.as_str(), host.as_str())),
+                expected,
+                "{hint}"
+            );
+        }
+    }
 }

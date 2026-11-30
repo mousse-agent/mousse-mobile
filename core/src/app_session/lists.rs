@@ -52,6 +52,9 @@ pub(crate) struct ListedThread {
     pub pinned: bool,
     pub archived: bool,
     pub unread: bool,
+    /// The model chosen for this thread (`modelOverride`), when one was: its provider instance and name.
+    pub provider: Option<String>,
+    pub model: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -361,6 +364,16 @@ pub(super) fn listed(
             archived: !row["archivedAt"].is_null(),
             // Desktop's unread: finished while nobody looked; `threads.markSeen` clears it.
             unread: activity == Some("Done"),
+            provider: row["modelOverride"]["instanceId"]
+                .as_str()
+                .or_else(|| row["modelOverride"]["llmProvider"].as_str())
+                .filter(|id| !id.is_empty())
+                .map(|id| limited(id, 64)),
+            model: row["modelOverride"]["name"]
+                .as_str()
+                .or_else(|| row["modelOverride"]["model"].as_str())
+                .filter(|name| !name.is_empty())
+                .map(|name| limited(name, 128)),
         });
     }
     display.sort_by(|a, b| {
@@ -694,6 +707,51 @@ mod tests {
             .collect();
         assert_eq!(shown, vec!["open"]);
         assert_eq!(state.listed.threads.len(), 2);
+    }
+
+    #[test]
+    fn home_rows_keep_pins_archives_unread_and_the_chosen_model() {
+        let threads = json!([
+            {"id":"a","name":"A","updatedAt":"2026-11-30T10:00:00Z","pinnedAt":"x",
+                "modelOverride":{"instanceId":"claude","llmProvider":"claude","model":"opus","name":"Opus 5.5"}},
+            {"id":"b","name":"B","updatedAt":"2026-11-30T12:00:00Z",
+                "modelOverride":{"llmProvider":"codex","model":"gpt-6"}},
+            {"id":"c","name":"C","updatedAt":"2026-11-30T11:00:00Z","archivedAt":"y"}
+        ]);
+        let status = json!({"b":{"state":"completed"},"a":{"state":"processing","since":"2026-11-30T09:59:00Z"}});
+        let listed = listed(&json!([]), &threads, &status, &Value::Null).unwrap();
+        let rows: Vec<_> = listed
+            .threads
+            .iter()
+            .map(|row| {
+                (
+                    row.id.as_str(),
+                    row.pinned,
+                    row.archived,
+                    row.unread,
+                    row.provider.as_deref(),
+                    row.model.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                ("a", true, false, false, Some("claude"), Some("Opus 5.5")),
+                ("b", false, false, true, Some("codex"), Some("gpt-6")),
+                ("c", false, true, false, None, None),
+            ]
+        );
+        assert_eq!(
+            listed.threads[0].since,
+            unix_ms(&json!("2026-11-30T09:59:00Z"))
+        );
+        assert_eq!(
+            unix_ms(&json!("2026-11-30T09:59:00+01:00")),
+            unix_ms(&json!("2026-11-30T08:59:00Z"))
+        );
+        assert_eq!(unix_ms(&json!("1970-01-02")), Some(86_400_000));
+        assert_eq!(unix_ms(&json!("soon")), None);
     }
 
     #[test]

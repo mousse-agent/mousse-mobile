@@ -38,6 +38,10 @@ struct SavedThread {
     updated: i64,
     pinned: bool,
     archived: bool,
+    #[serde(default)]
+    provider: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -108,6 +112,8 @@ fn saved_thread(row: &ListedThread) -> SavedThread {
         updated: row.updated,
         pinned: row.pinned,
         archived: row.archived,
+        provider: row.provider.clone(),
+        model: row.model.clone(),
     }
 }
 
@@ -226,6 +232,8 @@ pub(crate) fn load(root: &Path, computer: &str) -> Option<(Listed, Vec<MobileBot
             pinned: row.pinned,
             archived: row.archived,
             unread: false,
+            provider: row.provider,
+            model: row.model,
         })
         .collect();
     let projects = saved

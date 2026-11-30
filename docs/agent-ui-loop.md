@@ -65,7 +65,7 @@ talks to the network.
 Open it by hand:
 
 ```bash
-adb shell am start -n work.mousse.mobile/.DemoActivity --es route studio/bot/b-plusie --es theme dark
+adb shell am start -n work.mousse.mobile/.DemoActivity --es route home/bots --es theme dark
 xcrun simctl launch <udid> work.mousse.mobile -demo 1 -route studio/bot/b-plusie -theme dark
 ```
 
@@ -74,13 +74,15 @@ Through mobile-mcp, launch the app with arguments `demo=1`, `route=…`, `theme=
 
 | Extra | Values |
 |---|---|
-| `route` | `computers`, `pairing`, `pairing/invite`, `pairing/code`, `pairing/wrong-code`, `pairing/waiting`, `pairing/paired`, `pairing/failed`, `<computer>`, `<computer>/thread/<id>`, `<computer>/bots`, `<computer>/bot/<id>`, `<computer>/new` |
+| `route` | `home`, `home/bots`, `home/usage`, `home/archived`, `home/select`, `home/filter/<unread\|needs\|working>`, `home/project/<project>`, `new`, `new/<project>`, `settings`, `settings/<computer>`, `pairing`, `pairing/invite`, `pairing/code`, `pairing/wrong-code`, `pairing/waiting`, `pairing/paired`, `pairing/failed`, `<computer>/thread/<id>`, `<computer>/bot/<id>` |
 | `theme` | `light`, `dark` (default: the system's) |
 | `font` | text scale, such as `1.6` |
-| `world` | `empty` for no paired computers |
+| `world` | `empty` for no paired computers (the home's empty state) |
 
-Computers in the fixture: `studio` (online, many threads, bots, files), `laptop` (still loading),
-`nas` (offline), `fresh` (empty), `old` (update needed).
+Computers in the fixture: `studio` (online, many threads, bots, files), `laptop` (online, a project it shares
+with `studio`), `nas` (offline, shown from its saved copy) and `old` (update needed). The home's records
+(`home` in the fixture) are in desktop's own shapes and go through the core's real merge
+(`mobile_home_preview`); times written `@-5m` are relative to now.
 
 ## Add a screen or a state
 
