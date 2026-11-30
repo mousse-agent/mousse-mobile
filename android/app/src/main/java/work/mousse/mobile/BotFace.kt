@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
@@ -43,7 +44,9 @@ import org.json.JSONObject
 import uniffi.mousse_mobile_core.MobileBotRow
 import uniffi.mousse_mobile_core.MobileBots
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -90,13 +93,16 @@ internal fun BotFace(
     val look = remember(row.appearance, state) { FaceLook.parse(row.appearance, state) }
     Canvas(described.size(size)) {
         val pose = animator.pose(clock.value, if (still) FaceMotion.Still else motion)
-        posed(pose) {
-            when {
-                custom != null -> drawImage(custom, IntOffset.Zero, IntSize(custom.width, custom.height), IntOffset.Zero,
+        when {
+            custom != null -> posed(pose) {
+                drawImage(custom, IntOffset.Zero, IntSize(custom.width, custom.height), IntOffset.Zero,
                     IntSize(this.size.width.toInt(), this.size.height.toInt()), filterQuality = FilterQuality.High)
-                drawn -> for (layer in layers) drawLayer(layer!!, pose)
-                else -> drawFlatFace(look, pose.open)
             }
+            // The baked layers end in a flat cut at the frame's bottom; keep that cut level when the face hops or leans.
+            drawn -> clipRect(-this.size.width, -this.size.height, this.size.width * 2, this.size.height - bottomLift(pose, this.size)) {
+                posed(pose) { for (layer in layers) drawLayer(layer!!, pose) }
+            }
+            else -> posed(pose) { drawFlatFace(look, pose.open) }
         }
         if (state == "paused") drawSleepMark(pose.z)
     }
@@ -307,6 +313,10 @@ private inline fun DrawScope.posed(pose: FacePose, draw: DrawScope.() -> Unit) {
         scale(1f / sqrt(pose.squash), pose.squash, feet)
     }, draw)
 }
+
+/** How far a posed face's bottom edge rises at its highest point: the hop, the lean of its corners and a crouch. */
+internal fun bottomLift(pose: FacePose, size: Size): Float =
+    max(0f, pose.hop) * size.height + abs(sin(pose.roll)) * size.width / 2f + max(0f, 1f - pose.squash) * size.height * 0.08f
 
 private fun DrawScope.drawLayer(layer: FaceLayer, pose: FacePose) {
     val target = IntSize(size.width.toInt(), size.height.toInt())

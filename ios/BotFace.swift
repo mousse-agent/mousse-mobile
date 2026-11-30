@@ -113,7 +113,12 @@ private struct FaceScene {
             if let custom {
                 posed.draw(posed.resolve(Image(uiImage: custom).interpolation(.high)), in: CGRect(origin: .zero, size: size))
             } else if let layers {
-                for layer in layers { posed.drawLayer(layer, pose, size) }
+                // The baked layers end in a flat cut at the frame's bottom; keep that cut level when the face hops or leans.
+                var level = context
+                level.clip(to: Path(CGRect(x: -size.width, y: -size.height,
+                                           width: size.width * 3, height: size.height * 2 - bottomLift(pose, size))))
+                level.pose(pose, size)
+                for layer in layers { level.drawLayer(layer, pose, size) }
             } else if let look {
                 FlatFace.draw(look, open: CGFloat(pose.open), in: posed, size: size)
             }
@@ -124,6 +129,12 @@ private struct FaceScene {
 
 /// How far a face may draw past its frame on each side, as a fraction of its size.
 private let faceOverflow: CGFloat = 0.2
+
+/// How far a posed face's bottom edge rises at its highest point: the hop, the lean of its corners and a crouch.
+func bottomLift(_ pose: FacePose, _ size: CGSize) -> CGFloat {
+    max(0, CGFloat(pose.hop)) * size.height + abs(sin(CGFloat(pose.roll))) * size.width / 2
+        + max(0, 1 - CGFloat(pose.squash)) * size.height * 0.08
+}
 
 /// Loads a bot's saved face picture through the bots watch, then draws the face.
 struct LoadedBotFace: View {
