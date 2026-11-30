@@ -1,37 +1,41 @@
 package work.mousse.mobile
 
+import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import java.io.File
 import uniffi.mousse_mobile_core.IdentityException
-import uniffi.mousse_mobile_core.engineProtocol
+import uniffi.mousse_mobile_core.InvitationArrival
+import uniffi.mousse_mobile_core.MobilePairing
 
 class MainActivity : ComponentActivity() {
     private val identity by lazy { runCatching { openMobileIdentity(this) } }
+    private var pairing: PairingScreenState? = null
+    private val scanner = registerForActivityResult(ScanContract()) { result ->
+        result.contents?.let { pairing?.preview(it, InvitationArrival.IN_APP_SCAN) }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val protocolVersion = engineProtocol()
+        if (BuildConfig.DEBUG && intent.getBooleanExtra("test-pair-with-ip", false)) {
+            android.system.Os.setenv("MOUSSE_NET_TEST_HELLO_MINOR", "4", true)
+        }
         val activeIdentity = identity.getOrNull()
         if (BuildConfig.DEBUG && activeIdentity != null &&
             intent.getBooleanExtra("check-identity", false)
@@ -44,33 +48,48 @@ class MainActivity : ComponentActivity() {
                 File(noBackupFilesDir, "caller/identity-check").writeText(activeIdentity.fingerprint())
             }
         }
+        val screen = activeIdentity?.let {
+            runCatching { PairingScreenState(this, MobilePairing(it), Build.MODEL) }.getOrNull()
+        }
+        pairing = screen
+        receiveLink(intent)
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme(background = Color(0xFF1B1C23))) {
-                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    Column(
-                        modifier = Modifier.safeDrawingPadding().padding(24.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(
-                            "Mousse",
-                            modifier = Modifier.semantics { heading() },
-                            color = Color(0xFFC5A7D9),
-                            style = MaterialTheme.typography.headlineLarge,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            "engine protocol $protocolVersion",
-                            color = Color.White.copy(alpha = 0.68f),
-                            style = MaterialTheme.typography.bodyMedium,
-                            textAlign = TextAlign.Center,
-                        )
-                        if (activeIdentity == null) {
-                            Text("Couldn’t open this device’s key", color = Color.White)
-                        }
-                    }
+            MaterialTheme(colorScheme = darkColorScheme(
+                background = Color(0xFF1B1C23),
+                primary = Color(0xFFC5A7D9),
+            )) {
+                Surface(modifier = Modifier.fillMaxSize()) {
+                    if (screen == null) Text("Couldn’t open pairing on this device.")
+                    else PairingScreen(screen, ::scan)
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        receiveLink(intent)
+    }
+
+    override fun onDestroy() {
+        pairing?.close()
+        super.onDestroy()
+    }
+
+    private fun receiveLink(intent: Intent) {
+        val link = intent.data ?: return
+        if (intent.action == Intent.ACTION_VIEW && link.scheme == "mousse" && link.host == "pair") {
+            intent.data = null
+            pairing?.preview(link.toString(), InvitationArrival.LINK_OR_PASTE)
+        }
+    }
+
+    private fun scan() {
+        scanner.launch(ScanOptions().apply {
+            setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+            setPrompt("Scan the QR code shown on the other computer.")
+            setBeepEnabled(false)
+            setBarcodeImageEnabled(false)
+        })
     }
 }
