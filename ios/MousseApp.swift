@@ -17,18 +17,27 @@ struct MousseApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ZStack {
-                MousseTokens.canvas
-                    .ignoresSafeArea()
-                switch engines {
-                case .success(let engines):
-                    ComputerListsView(sessions: engines.sessions, pairing: engines.pairing)
-                        .modifier(SessionSignals(sessions: engines.sessions))
-                case .failure:
-                    Text("Couldn’t open this device’s key")
-                }
-            }
-            .tint(MousseTokens.accent)
+            #if MOUSSE_DEMO
+            // Debug-only fixture mode for the agent UI loop (docs/agent-ui-loop.md).
+            if let demo = DemoRoot.launched() { demo } else { app }
+            #else
+            app
+            #endif
         }
+    }
+
+    private var app: some View {
+        ZStack {
+            MousseTokens.canvas
+                .ignoresSafeArea()
+            switch engines {
+            case .success(let engines):
+                ComputerListsView(sessions: engines.sessions, pairing: engines.pairing)
+                    .modifier(SessionSignals(sessions: engines.sessions))
+            case .failure:
+                Text("Couldn’t open this device’s key")
+            }
+        }
+        .tint(MousseTokens.accent)
     }
 }

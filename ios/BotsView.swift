@@ -5,6 +5,7 @@ struct BotsView: View {
     let sessions: MobileSessions
     let computer: String
     var bot: MobileBotRow? = nil
+    @Environment(\.coreObjects) private var core
     @State private var state: MobileBotView?
     @State private var watcher: MobileBots?
     @State private var fault = false
@@ -147,10 +148,10 @@ struct BotsView: View {
         }
         .task {
             if let bot {
-                composer = MobileComposer.forBot(sessions: sessions, computer: computer, bot: bot.id)
+                composer = core.botComposer(sessions, computer: computer, bot: bot.id)
             }
             do {
-                let watcher = try MobileBots(sessions: sessions, computer: computer, bot: bot?.id)
+                let watcher = try core.bots(sessions, computer: computer, bot: bot?.id)
                 self.watcher = watcher
                 defer { watcher.stop() }
                 await withTaskCancellationHandler {

@@ -57,9 +57,10 @@ struct ComputerListsView: View {
     }
 }
 
-private struct ComputerThreadsView: View {
+struct ComputerThreadsView: View {
     let sessions: MobileSessions
     let computer: ComputerStatus
+    @Environment(\.coreObjects) private var core
     @State private var state: MobileThreadList?
     @State private var fault: String?
     @State private var watcher: MobileLists?
@@ -103,7 +104,7 @@ private struct ComputerThreadsView: View {
         .mousseList()
         .navigationTitle(computer.name)
         .sheet(isPresented: $creatingThread, onDismiss: openCreatedThread) {
-            NewThreadSheet(start: MobileThreadStart(sessions: sessions, computer: computer.identity),
+            NewThreadSheet(start: core.threadStart(sessions, computer: computer.identity),
                            computerName: computer.name) { thread in
                 newThread = thread
                 creatingThread = false
@@ -118,7 +119,7 @@ private struct ComputerThreadsView: View {
         }
         .task(id: computer.identity) {
             do {
-                let lists = try MobileLists(sessions: sessions, computer: computer.identity)
+                let lists = try core.lists(sessions, computer: computer.identity)
                 watcher = lists
                 defer { lists.stop() }
                 var next = lists.current()
