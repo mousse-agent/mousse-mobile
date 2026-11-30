@@ -321,8 +321,9 @@ struct BotsView: View {
                 }
             }
         }
-        .task(id: watching) {
-            guard watching, let bot else { mini = nil; return }
+        // One watch at a time: while the panel is open it watches the browser itself, at the full rate.
+        .task(id: watching && !showingPanel) {
+            guard watching, !showingPanel, let bot else { mini = nil; return }
             await watchBotBrowser(core, sessions, computer: computer, bot: bot.id, watch: .mini) { mini = $0 }
         }
         .opensThreadLinks(sessions: sessions, computer: computer) { link in
