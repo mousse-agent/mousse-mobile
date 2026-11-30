@@ -1,0 +1,519 @@
+import Foundation
+
+// Debug-only demo data: serves fixtures/demo/demo.json through fake core objects, so every screen
+// renders and reacts without a paired computer. Compiled only into demo simulator builds
+// (MOUSSE_IOS_DEMO=1 scripts/build-ios.sh --debug-simulator).
+
+typealias JSON = [String: Any]
+
+private extension Dictionary where Key == String, Value == Any {
+    func text(_ key: String) -> String? { self[key] as? String }
+    func flag(_ key: String, _ fallback: Bool = false) -> Bool { self[key] as? Bool ?? fallback }
+    func object(_ key: String) -> JSON? { self[key] as? JSON }
+    func objects(_ key: String) -> [JSON] { self[key] as? [JSON] ?? [] }
+    func strings(_ key: String) -> [String] { self[key] as? [String] ?? [] }
+}
+
+/// A value with a revision that async readers wait on, like the core's watchers.
+final class DemoState<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Value
+    private var waiters: [(UInt64, CheckedContinuation<Value, Never>)] = []
+    private let revision: (Value) -> UInt64
+
+    init(_ value: Value, revision: @escaping (Value) -> UInt64) {
+        self.value = value
+        self.revision = revision
+    }
+
+    var current: Value {
+        lock.lock(); defer { lock.unlock() }
+        return value
+    }
+
+    func update(_ change: (inout Value) -> Void) {
+        lock.lock()
+        change(&value)
+        let now = value
+        let ready = waiters.filter { $0.0 < revision(now) }
+        waiters.removeAll { $0.0 < revision(now) }
+        lock.unlock()
+        ready.forEach { $0.1.resume(returning: now) }
+    }
+
+    func next(after: UInt64) async -> Value {
+        await withCheckedContinuation { continuation in
+            lock.lock()
+            if revision(value) > after {
+                let now = value
+                lock.unlock()
+                continuation.resume(returning: now)
+            } else {
+                waiters.append((after, continuation))
+                lock.unlock()
+            }
+        }
+    }
+}
+
+/// Never resumes: stands in for a watcher whose value does not change.
+func demoForever<T>() async -> T {
+    await withCheckedContinuation { (_: CheckedContinuation<T, Never>) in }
+}
+
+final class DemoWorld: @unchecked Sendable {
+    private let data: JSON
+    private let folder: URL
+    let computers: [ComputerStatus]
+    private var conversations: [String: DemoState<MobileConversation>] = [:]
+    private var chats: [String: DemoState<MobileBotView>] = [:]
+    private let lock = NSLock()
+    lazy var sessions: MobileSessions = DemoSessions(world: self)
+    lazy var core: CoreObjects = DemoCore(world: self)
+
+    init?(empty: Bool) {
+        guard let folder = Bundle.main.resourceURL?.appendingPathComponent("demo"),
+              let bytes = try? Data(contentsOf: folder.appendingPathComponent("demo.json")),
+              let data = try? JSONSerialization.jsonObject(with: bytes) as? JSON else { return nil }
+        self.data = data
+        self.folder = folder
+        computers = empty ? [] : data.objects("computers").map {
+            ComputerStatus(identity: $0.text("id") ?? "", name: $0.text("name") ?? "", kind: Self.computerKind($0.text("status")))
+        }
+    }
+
+    func threadList(_ computer: String) -> MobileThreadList {
+        guard let list = data.object("threadLists")?.object(computer) else {
+            return MobileThreadList(revision: 1, loaded: true, modelRevision: "m1", threads: [], failure: nil, reason: nil)
+        }
+        return MobileThreadList(
+            revision: 1, loaded: list.flag("loaded", true), modelRevision: "m1",
+            threads: list.objects("threads").map {
+                MobileThreadRow(id: $0.text("id") ?? "", title: $0.text("title") ?? "", project: $0.text("project"), activity: $0.text("activity"))
+            },
+            failure: list.text("failure").map(Self.failureKind), reason: list.text("reason"))
+    }
+
+    func threadRow(_ id: String) -> MobileThreadRow {
+        for computer in (data.object("threadLists") ?? [:]).keys {
+            if let row = threadList(computer).threads.first(where: { $0.id == id }) { return row }
+        }
+        return MobileThreadRow(id: id, title: "Thread", project: nil, activity: nil)
+    }
+
+    func conversation(_ thread: String) -> DemoState<MobileConversation> {
+        lock.lock(); defer { lock.unlock() }
+        if let state = conversations[thread] { return state }
+        let value = data.object("conversations")?.object(thread) ?? ["loaded": true]
+        let state = DemoState(MobileConversation(
+            revision: 1, loaded: value.flag("loaded", true),
+            messages: value.objects("messages").map(Self.message),
+            working: value.flag("working"), runId: value.text("runId"),
+            requests: value.objects("requests").map(Self.request),
+            settingsRevision: 1, model: nil, access: nil,
+            hasEarlier: value.flag("hasEarlier"), viewingHistory: false,
+            failure: value.text("failure").map(Self.failureKind), reason: value.text("reason")
+        )) { $0.revision }
+        conversations[thread] = state
+        return state
+    }
+
+    func botView(_ computer: String, bot: String?) -> MobileBotView {
+        let value = data.object("bots")?.object(computer) ?? ["loaded": true]
+        let bots = value.objects("bots").map {
+            MobileBotRow(id: $0.text("id") ?? "", name: $0.text("name") ?? "",
+                         colour: UInt32(($0.text("colour") ?? "#FF5245").dropFirst(), radix: 16) ?? 0xFF5245,
+                         appearance: $0.text("appearance") ?? "", faceLayers: $0.strings("faceLayers"),
+                         description: $0.text("description"), status: $0.text("status"))
+        }
+        let chat = bot.flatMap { data.object("botChats")?.object($0) } ?? [:]
+        return MobileBotView(
+            revision: 1, loaded: value.flag("loaded", true), canSend: value.flag("canSend"), canAttach: value.flag("canAttach"),
+            bots: bot.map { id in bots.filter { $0.id == id } } ?? bots,
+            messages: chat.objects("messages").map {
+                MobileBotMessage(id: $0.text("id") ?? "", owner: $0.flag("owner"), text: $0.text("text") ?? "",
+                                 placeholder: $0.text("placeholder"), sendKeys: [], card: Self.card($0.object("card")))
+            },
+            reply: nil, activity: chat.text("activity"), failure: nil, reason: nil)
+    }
+
+    func chat(_ computer: String, bot: String?) -> DemoState<MobileBotView> {
+        lock.lock(); defer { lock.unlock() }
+        let key = "\(computer)/\(bot ?? "")"
+        if let state = chats[key] { return state }
+        let state = DemoState(botView(computer, bot: bot)) { $0.revision }
+        chats[key] = state
+        return state
+    }
+
+    func models() -> MobileModels {
+        let value = data.object("models") ?? [:]
+        let fallback = value.object("defaultModel") ?? [:]
+        return MobileModels(
+            revision: "m1",
+            choices: value.objects("choices").map {
+                MobileModel(id: $0.text("id") ?? "", label: $0.text("label") ?? "", provider: $0.text("provider") ?? "",
+                            providerLabel: $0.text("providerLabel") ?? "", instance: nil, efforts: $0.strings("efforts"))
+            },
+            canSetModel: value.flag("canSetModel"),
+            defaultModel: MobileModelSelection(id: fallback.text("id") ?? "", provider: fallback.text("provider"), instance: nil, effort: fallback.text("effort")),
+            defaultAccess: value.text("defaultAccess"), accessChoices: value.strings("accessChoices"), failure: nil)
+    }
+
+    func projects() -> MobileProjectChoices {
+        MobileProjectChoices(projects: data.objects("projects").map {
+            MobileProjectChoice(id: $0.text("id") ?? "", name: $0.text("name") ?? "")
+        }, failure: nil)
+    }
+
+    func fullText(thread: String, message: String) -> String? {
+        data.object("conversations")?.object(thread)?.object("fullTexts")?.text(message)
+    }
+
+    func image(_ name: String) -> Data? {
+        guard let file = data.object("images")?.text(name) else { return nil }
+        return try? Data(contentsOf: folder.appendingPathComponent(file))
+    }
+
+    func files(_ path: String) -> [WorkspaceEntry]? {
+        (data.object("files")?[path] as? [JSON])?.map {
+            WorkspaceEntry(name: $0.text("name") ?? "", path: $0.text("path") ?? "", directory: $0.flag("directory"))
+        }
+    }
+
+    func preview(_ path: String) -> String? { data.object("previews")?.text(path) }
+
+    static func message(_ value: JSON) -> MobileMessage {
+        MobileMessage(id: value.text("id") ?? "", role: value.text("role") ?? "assistant", step: value.text("step"),
+                      text: value.text("text") ?? "", attachments: false, shortened: value.flag("shortened"),
+                      media: value.objects("media").map { MobileMedia(name: $0.text("name") ?? "", index: ($0["index"] as? Int).map(UInt32.init), source: nil) },
+                      hidden: false, sendKeys: [], outcome: Self.outcome(value.text("outcome")))
+    }
+
+    static func outcome(_ value: String?) -> MobileTurnEnd? {
+        switch value {
+        case "stopped": .stopped
+        case "interrupted": .interrupted
+        case "failed": .failed
+        default: nil
+        }
+    }
+
+    static func card(_ value: JSON?) -> MobileBotCard? {
+        guard let value else { return nil }
+        let kind: MobileBotCardKind = switch value.text("kind") {
+        case "question": .question
+        case "action": .action
+        default: .ask
+        }
+        return MobileBotCard(
+            kind: kind, id: value.text("id") ?? "", seq: 1, title: value.text("title") ?? "",
+            lines: value.strings("lines"), content: value.text("content"),
+            choices: value.objects("choices").map {
+                MobileBotChoice(id: $0.text("id") ?? "", label: $0.text("label") ?? "", detail: $0.text("detail"),
+                                unavailable: $0.text("unavailable"))
+            },
+            settled: value.text("settled"), blocked: value.text("blocked"), other: value.flag("other"), digest: nil)
+    }
+
+    static func request(_ value: JSON) -> MobileRequest {
+        MobileRequest(id: value.text("id") ?? "", approval: value.flag("approval"), notes: value.strings("notes"),
+                      questions: value.objects("questions").map { question in
+                          MobileQuestion(id: question.text("id") ?? "", prompt: question.text("prompt") ?? "", multiple: question.flag("multiple"),
+                                         options: question.objects("options").map { MobileOption(id: $0.text("id") ?? "", label: $0.text("label") ?? "") })
+                      })
+    }
+
+    static func computerKind(_ value: String?) -> ComputerStatusKind {
+        switch value {
+        case "online": return .online
+        case "connecting": return .connecting
+        case "access_denied": return .accessDenied
+        case "update_needed": return .updateNeeded
+        default: return .offline
+        }
+    }
+
+    static func failureKind(_ value: String) -> CallFailureKind {
+        switch value {
+        case "connecting": return .connecting
+        case "busy": return .busy
+        case "did_not_answer": return .didNotAnswer
+        case "access_denied": return .accessDenied
+        case "update_needed": return .updateNeeded
+        case "may_have_happened": return .mayHaveHappened
+        default: return .offline
+        }
+    }
+}
+
+private final class DemoCore: CoreObjects, @unchecked Sendable {
+    unowned let world: DemoWorld
+    init(world: DemoWorld) { self.world = world }
+
+    override func lists(_ sessions: MobileSessions, computer: String) throws -> MobileLists { DemoList(world.threadList(computer)) }
+    override func thread(_ sessions: MobileSessions, computer: String, thread: String) throws -> MobileThread {
+        DemoThread(world: world, state: world.conversation(thread))
+    }
+    override func composer(_ sessions: MobileSessions, computer: String, thread: String) -> MobileComposer {
+        let state = world.conversation(thread)
+        return DemoComposer { text, key in
+            state.update {
+                $0.revision += 1
+                $0.working = true
+                $0.runId = "run-demo"
+                $0.messages.append(MobileMessage(id: "u-\(key)", role: "user", step: nil, text: text, attachments: false,
+                                                 shortened: false, media: [], hidden: false, sendKeys: [key], outcome: nil))
+            }
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            state.update {
+                $0.revision += 1
+                $0.working = false
+                $0.runId = nil
+                $0.messages.append(MobileMessage(id: "a-\(key)", role: "assistant", step: nil,
+                                                 text: "This is demo mode, so nothing ran. In the real app the computer would answer here.",
+                                                 attachments: false, shortened: false, media: [], hidden: false, sendKeys: [], outcome: nil))
+            }
+        }
+    }
+    override func botComposer(_ sessions: MobileSessions, computer: String, bot: String) -> MobileComposer {
+        let state = world.chat(computer, bot: bot)
+        return DemoComposer { text, key in
+            let name = state.current.bots.first?.name ?? "The bot"
+            state.update {
+                $0.revision += 1
+                $0.activity = "\(name) is thinking…"
+                $0.messages.append(MobileBotMessage(id: "u-\(key)", owner: true, text: text, placeholder: nil, sendKeys: [key], card: nil))
+            }
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            state.update {
+                $0.revision += 1
+                $0.activity = nil
+                $0.messages.append(MobileBotMessage(id: "b-\(key)", owner: false,
+                                                    text: "Demo mode: I can't run anything, but this is where my answer would appear.",
+                                                    placeholder: nil, sendKeys: [], card: nil))
+            }
+        }
+    }
+    override func media(_ sessions: MobileSessions, computer: String, thread: String) -> MobileThreadMedia { DemoMedia(world: world, thread: thread) }
+    override func workspace(_ sessions: MobileSessions, computer: String, thread: String) -> MobileWorkspace { DemoWorkspace(world: world) }
+    override func bots(_ sessions: MobileSessions, computer: String, bot: String?) throws -> MobileBots { DemoBots(world.chat(computer, bot: bot)) }
+    override func threadStart(_ sessions: MobileSessions, computer: String) -> MobileThreadStart { DemoStart(world: world) }
+}
+
+private final class DemoSessions: MobileSessions, @unchecked Sendable {
+    unowned let world: DemoWorld
+    init(world: DemoWorld) { self.world = world; super.init(noHandle: NoHandle()) }
+    required init(unsafeFromHandle handle: UInt64) { fatalError("demo only") }
+    override func statuses() -> SessionStatuses { SessionStatuses(revision: 1, computers: world.computers) }
+    override func nextStatuses(afterRevision: UInt64) async -> SessionStatuses { await demoForever() }
+    override func networkChanged() {}
+    override func peersChanged() throws {}
+    override func setForeground(foreground: Bool) throws {}
+    override func forget(computer: String) throws {}
+}
+
+private final class DemoList: MobileLists, @unchecked Sendable {
+    let value: MobileThreadList
+    init(_ value: MobileThreadList) { self.value = value; super.init(noHandle: NoHandle()) }
+    required init(unsafeFromHandle handle: UInt64) { fatalError("demo only") }
+    override func current() -> MobileThreadList { value }
+    override func next(after: UInt64) async -> MobileThreadList { await demoForever() }
+    override func stop() {}
+}
+
+private final class DemoThread: MobileThread, @unchecked Sendable {
+    let state: DemoState<MobileConversation>
+    let actions: DemoActions
+    init(world: DemoWorld, state: DemoState<MobileConversation>) {
+        self.state = state
+        actions = DemoActions(world: world, state: state)
+        super.init(noHandle: NoHandle())
+    }
+    required init(unsafeFromHandle handle: UInt64) { fatalError("demo only") }
+    override func current() -> MobileConversation { state.current }
+    override func next(after: UInt64) async -> MobileConversation { await state.next(after: after) }
+    override func controls() -> MobileThreadActions { actions }
+    override func earlier() {}
+    override func latest() {}
+    override func stop() {}
+}
+
+private final class DemoActions: MobileThreadActions, @unchecked Sendable {
+    unowned let world: DemoWorld
+    let state: DemoState<MobileConversation>
+    init(world: DemoWorld, state: DemoState<MobileConversation>) {
+        self.world = world
+        self.state = state
+        super.init(noHandle: NoHandle())
+    }
+    required init(unsafeFromHandle handle: UInt64) { fatalError("demo only") }
+    override func answer(request: String, selections: [String: [String]]) async -> MobileActionFailure? {
+        state.update { $0.revision += 1; $0.requests.removeAll { $0.id == request } }
+        return nil
+    }
+    override func models(revision: String?) async -> MobileModels { world.models() }
+    override func setAccess(mode: String, revision: UInt64) async -> MobileActionFailure? {
+        state.update { $0.revision += 1; $0.settingsRevision = revision + 1; $0.access = mode }
+        return nil
+    }
+    override func setModel(model: MobileModel, effort: String?, revision: UInt64?) async -> MobileActionFailure? {
+        state.update {
+            $0.revision += 1
+            $0.settingsRevision = (revision ?? 1) + 1
+            $0.model = MobileModelSelection(id: model.id, provider: model.provider, instance: model.instance, effort: effort)
+        }
+        return nil
+    }
+    override func steer(run: String, text: String) async -> MobileActionFailure? { nil }
+    override func stopTurn(run: String) async -> MobileActionFailure? {
+        state.update { $0.revision += 1; $0.working = false; $0.runId = nil }
+        return nil
+    }
+    override func watchCatalog() throws -> MobileLists {
+        DemoList(MobileThreadList(revision: 1, loaded: true, modelRevision: "m1", threads: [], failure: nil, reason: nil))
+    }
+}
+
+private final class DemoComposer: MobileComposer, @unchecked Sendable {
+    let deliver: (String, String) async -> Void
+    let outbox = DemoState(MobileOutbox(revision: 1, rows: [])) { $0.revision }
+    var sent = 0
+    init(deliver: @escaping (String, String) async -> Void) { self.deliver = deliver; super.init(noHandle: NoHandle()) }
+    required init(unsafeFromHandle handle: UInt64) { fatalError("demo only") }
+    override func currentOutbox() -> MobileOutbox { outbox.current }
+    override func nextOutbox(after: UInt64) async -> MobileOutbox { await outbox.next(after: after) }
+    override func hasPending() -> Bool { false }
+    override func discardPending() -> Bool { false }
+    override func confirmOutgoing(confirmed: [String]) {
+        guard outbox.current.rows.contains(where: { $0.keys.allSatisfy(confirmed.contains) }) else { return }
+        outbox.update { $0.revision += 1; $0.rows.removeAll { $0.keys.allSatisfy(confirmed.contains) } }
+    }
+    override func retry() async -> MobileSendResult { MobileSendResult(failure: nil, reason: nil) }
+    override func send(text: String, photos: [MobilePhoto]) async -> MobileSendResult {
+        sent += 1
+        let key = "demo-\(sent)"
+        outbox.update {
+            $0.revision += 1
+            $0.rows.append(MobileOutgoing(id: key, text: text, photos: UInt32(photos.count), status: .sending, keys: [key], beforeDispatch: nil))
+        }
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        outbox.update { box in
+            box.revision += 1
+            box.rows = box.rows.map { var row = $0; if row.id == key { row.status = .sent }; return row }
+        }
+        await deliver(text, key)
+        return MobileSendResult(failure: nil, reason: nil)
+    }
+}
+
+private final class DemoMedia: MobileThreadMedia, @unchecked Sendable {
+    unowned let world: DemoWorld
+    let thread: String
+    init(world: DemoWorld, thread: String) { self.world = world; self.thread = thread; super.init(noHandle: NoHandle()) }
+    required init(unsafeFromHandle handle: UInt64) { fatalError("demo only") }
+    override func fullText(message: String, previous: String?, next: String?) async -> String? {
+        world.fullText(thread: thread, message: message)
+    }
+    override func image(message: String, item: MobileMedia) async -> MobileImage {
+        guard let bytes = world.image(item.name) else { return MobileImage(bytes: Data(), reason: "Not in the demo data") }
+        return MobileImage(bytes: bytes, reason: nil)
+    }
+}
+
+private final class DemoWorkspace: MobileWorkspace, @unchecked Sendable {
+    unowned let world: DemoWorld
+    init(world: DemoWorld) { self.world = world; super.init(noHandle: NoHandle()) }
+    required init(unsafeFromHandle handle: UInt64) { fatalError("demo only") }
+    override func files(path: String) async throws -> [WorkspaceEntry] {
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        guard let entries = world.files(path) else { throw WorkspaceError.Call(kind: .didNotAnswer, detail: "The computer didn’t answer.") }
+        return entries
+    }
+    override func preview(path: String) async throws -> WorkspacePreview {
+        if let text = world.preview(path) { return .text(content: text) }
+        if let bytes = world.image(path) { return .image(bytes: bytes) }
+        throw WorkspaceError.Call(kind: .didNotAnswer, detail: "This file can’t be shown.")
+    }
+}
+
+private final class DemoBots: MobileBots, @unchecked Sendable {
+    let state: DemoState<MobileBotView>
+    init(_ state: DemoState<MobileBotView>) { self.state = state; super.init(noHandle: NoHandle()) }
+    required init(unsafeFromHandle handle: UInt64) { fatalError("demo only") }
+    override func current() -> MobileBotView { state.current }
+    override func next(after: UInt64) async -> MobileBotView { await state.next(after: after) }
+    override func face(bot: String) async -> Data? { nil }
+    override func answer(card: String, choice: String) async -> MobileActionFailure? {
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        state.update { view in
+            view.revision += 1
+            view.messages = view.messages.map { message in
+                guard var shown = message.card, shown.id == card else { return message }
+                let label = shown.choices.first { $0.id == choice }?.label
+                shown.choices = []
+                shown.other = false
+                shown.settled = label.map { "Answered: \($0)" } ?? "Answered"
+                var message = message
+                message.card = shown
+                return message
+            }
+        }
+        return nil
+    }
+    override func stop() {}
+}
+
+private final class DemoStart: MobileThreadStart, @unchecked Sendable {
+    unowned let world: DemoWorld
+    init(world: DemoWorld) { self.world = world; super.init(noHandle: NoHandle()) }
+    required init(unsafeFromHandle handle: UInt64) { fatalError("demo only") }
+    override func projects() async -> MobileProjectChoices { world.projects() }
+    override func create(project: String?) async -> MobileThreadStartResult {
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        return MobileThreadStartResult(thread: MobileThreadRow(id: "t-empty", title: "New thread", project: project, activity: nil), failure: nil)
+    }
+}
+
+/// Pairing that walks through fixed steps: the route picks where it starts.
+final class DemoPairing: MobilePairing, @unchecked Sendable {
+    let first: PairingStep
+    init(first: PairingStep) { self.first = first; super.init(noHandle: NoHandle()) }
+    required init(unsafeFromHandle handle: UInt64) { fatalError("demo only") }
+    override func directAvailable() -> Bool { true }
+    override func inspectInvitation(input: String, arrival: InvitationArrival) throws -> InvitationDetails {
+        InvitationDetails(needsCode: true, discoveryInstances: [], discoveryServiceType: "", tcpCandidates: [],
+                          hasTailnetRoute: false, hasAlternativeRoute: false)
+    }
+    override func startDirect(address: String, code: String, deviceName: String) throws -> PairingAttempt { DemoAttempt(first) }
+    override func startInvitation(input: String, arrival: InvitationArrival, deviceName: String) throws -> PairingAttempt { DemoAttempt(first) }
+
+    static func step(_ name: String) -> PairingStep? {
+        switch name {
+        case "code": return .needsCode(attemptsLeft: 3, retry: false)
+        case "wrong-code": return .needsCode(attemptsLeft: 2, retry: true)
+        case "connecting", "invite": return .connecting
+        case "waiting": return .waitingForAllow(shortId: "7Q2KX9MD")
+        case "paired": return .paired(identity: "studio", name: "Studio Mac", sessionError: nil)
+        case "failed": return .failed(error: .Unreachable, attemptsLeft: nil)
+        default: return nil
+        }
+    }
+}
+
+private final class DemoAttempt: PairingAttempt, @unchecked Sendable {
+    let state: DemoState<PairingStatus>
+    init(_ first: PairingStep) {
+        state = DemoState(PairingStatus(revision: 1, step: first)) { $0.revision }
+        super.init(noHandle: NoHandle())
+    }
+    required init(unsafeFromHandle handle: UInt64) { fatalError("demo only") }
+    private func go(_ step: PairingStep) { state.update { $0 = PairingStatus(revision: $0.revision + 1, step: step) } }
+    override func status() -> PairingStatus { state.current }
+    override func nextStatus(afterRevision: UInt64) async -> PairingStatus { await state.next(after: afterRevision) }
+    override func cancel() { go(.cancelled) }
+    override func submitCode(code: String) throws {
+        go(code == "000000" ? .needsCode(attemptsLeft: 2, retry: true) : .waitingForAllow(shortId: "7Q2KX9MD"))
+    }
+    override func updateDiscovery(instance: String, addresses: [String]) {}
+}

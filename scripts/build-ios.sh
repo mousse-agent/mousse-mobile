@@ -17,9 +17,12 @@ swift_target=arm64-apple-ios15.0-simulator
 platform=iPhoneSimulator
 profile=release
 swift_optimization=(-O)
+demo=() with_demo=0
 if [[ "${1:-}" == --debug-simulator ]]; then
   profile=debug
   swift_optimization=(-Onone)
+  # Debug-only fixture mode for the agent UI loop (docs/agent-ui-loop.md).
+  if [[ "${MOUSSE_IOS_DEMO:-0}" == 1 ]]; then with_demo=1 demo=(-D MOUSSE_DEMO "$root"/ios/Demo/*.swift); fi
   cargo build --locked --lib --target aarch64-apple-ios-sim
 else
   for target in aarch64-apple-ios aarch64-apple-ios-sim; do
@@ -55,10 +58,11 @@ xcrun -sdk "$sdk" swiftc \
   -sdk "$(xcrun --sdk "$sdk" --show-sdk-path)" \
   -target "$swift_target" -parse-as-library \
   -module-name Mousse -I "$headers" "${swift_optimization[@]}" \
-  "$gen/mousse_mobile_core.swift" "$root"/ios/*.swift \
+  "$gen/mousse_mobile_core.swift" "$root"/ios/*.swift ${demo[@]+"${demo[@]}"} \
   "$app_lib" -o "$app/Mousse"
 cp "$root/ios/Info.plist" "$app/"
 cp -R "$root/assets/bot-faces" "$app/"
+if [[ "$with_demo" == 1 ]]; then cp -R "$root/fixtures/demo" "$app/"; fi
 plutil -replace CFBundleShortVersionString -string "$version" "$app/Info.plist"
 plutil -replace CFBundleVersion -string "$build" "$app/Info.plist"
 plutil -replace CFBundleSupportedPlatforms.0 -string "$platform" "$app/Info.plist"

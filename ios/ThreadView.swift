@@ -5,6 +5,7 @@ struct ThreadView: View {
     let computer: String
     let thread: MobileThreadRow
     var computerName = ""
+    @Environment(\.coreObjects) private var core
     @State private var state: MobileConversation?
     @State private var watcher: MobileThread?
     @State private var failed = false
@@ -32,7 +33,7 @@ struct ThreadView: View {
     @State private var showingFiles = false
 
     private var workspace: MobileWorkspace {
-        MobileWorkspace(sessions: sessions, computer: computer, thread: thread.id)
+        core.workspace(sessions, computer: computer, thread: thread.id)
     }
 
     var body: some View {
@@ -139,10 +140,10 @@ struct ThreadView: View {
             }
         }
         .task(id: thread.id) {
-            composer = MobileComposer(sessions: sessions, computer: computer, thread: thread.id)
-            media = MobileThreadMedia(sessions: sessions, computer: computer, thread: thread.id)
+            composer = core.composer(sessions, computer: computer, thread: thread.id)
+            media = core.media(sessions, computer: computer, thread: thread.id)
             do {
-                let reader = try MobileThread(sessions: sessions, computer: computer, thread: thread.id)
+                let reader = try core.thread(sessions, computer: computer, thread: thread.id)
                 watcher = reader
                 defer { reader.stop() }
                 await withTaskCancellationHandler {

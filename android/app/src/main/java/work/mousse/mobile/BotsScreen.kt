@@ -40,7 +40,6 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import uniffi.mousse_mobile_core.MobileComposer
 import uniffi.mousse_mobile_core.MobileBotRow
 import uniffi.mousse_mobile_core.MobileBotView
 import uniffi.mousse_mobile_core.MobileBots
@@ -54,12 +53,13 @@ internal fun BotsScreen(
     botName: String,
     open: (MobileBotRow) -> Unit,
 ) {
+    val core = LocalCoreObjects.current
     var state by remember(computer, botId) { mutableStateOf<MobileBotView?>(null) }
     var reader by remember(computer, botId) { mutableStateOf<MobileBots?>(null) }
     var fault by remember(computer, botId) { mutableStateOf(false) }
     LaunchedEffect(sessions, computer, botId) {
         try {
-            val watcher = MobileBots(sessions, computer, botId)
+            val watcher = core.bots(sessions, computer, botId)
             reader = watcher
             try {
                 var next = watcher.current()
@@ -83,7 +83,7 @@ internal fun BotsScreen(
     val profile = view?.bots?.firstOrNull { it.id == botId }
     val chatFace = profile?.let { loadBotFace(computer, it, reader) }
     val composer = remember(sessions, computer, botId) {
-        botId?.let { MobileComposer.forBot(sessions, computer, it) }
+        botId?.let { core.botComposer(sessions, computer, it) }
     }
     val confirmed = remember(view?.messages) { view?.messages.orEmpty().flatMap { it.sendKeys } }
     val outgoing = rememberOutgoing(composer, confirmed)

@@ -1,0 +1,242 @@
+{
+  "about": "Sample data for the debug demo mode on Android and iOS (docs/agent-ui-loop.md). Plain data only: no network, no paired computer.",
+  "computers": [
+    { "id": "studio", "name": "Studio Mac", "status": "online" },
+    { "id": "laptop", "name": "Travel laptop", "status": "connecting" },
+    { "id": "nas", "name": "Home server", "status": "offline" },
+    { "id": "fresh", "name": "New desktop", "status": "online" },
+    { "id": "old", "name": "Old iMac", "status": "update_needed" }
+  ],
+  "threadLists": {
+    "studio": {
+      "loaded": true,
+      "threads": [
+        { "id": "t-markdown", "title": "Explain the release pipeline", "project": "mousse-mobile", "activity": "Done · 2m ago" },
+        { "id": "t-running", "title": "Fix flaky pairing test", "project": "mousse-net", "activity": "Working · 4m" },
+        { "id": "t-question", "title": "Pick a chart library", "project": "dashboard", "activity": "Needs you · question" },
+        { "id": "t-approval", "title": "Clean old build caches", "project": "mousse", "activity": "Needs you · approval" },
+        { "id": "t-failed", "title": "Upgrade Gradle to 9", "project": "mousse-mobile", "activity": "Failed · 12m ago" },
+        { "id": "t-stopped", "title": "Draft the changelog", "project": "mousse", "activity": "Stopped · 1h ago" },
+        { "id": "t-empty", "title": "New thread", "project": null, "activity": null },
+        { "id": "t-long", "title": "A very long thread title that keeps going so we can see how rows wrap on a narrow phone screen", "project": "a-project-with-a-long-name", "activity": "Done · yesterday" },
+        { "id": "t-9", "title": "Rename the settings keys", "project": "mousse", "activity": "Done · yesterday" },
+        { "id": "t-10", "title": "Why is the relay slow on hotel Wi-Fi?", "project": "mousse-net", "activity": "Done · 2 days ago" },
+        { "id": "t-11", "title": "Write the Play Store listing", "project": null, "activity": "Done · 3 days ago" },
+        { "id": "t-12", "title": "Profile the thread list", "project": "mousse", "activity": "Done · last week" },
+        { "id": "t-13", "title": "Bump uniffi", "project": "mousse-mobile", "activity": "Done · last week" },
+        { "id": "t-14", "title": "Dark mode contrast pass", "project": "mousse-client", "activity": "Done · last week" }
+      ]
+    },
+    "laptop": { "loaded": false, "threads": [] },
+    "nas": { "loaded": true, "failure": "offline", "reason": "Home server is offline. It was last seen 3 hours ago.", "threads": [] },
+    "fresh": { "loaded": true, "threads": [] },
+    "old": { "loaded": true, "failure": "update_needed", "reason": "Update Mousse on Old iMac to use it from this phone.", "threads": [] }
+  },
+  "conversations": {
+    "t-markdown": {
+      "loaded": true,
+      "hasEarlier": true,
+      "messages": [
+        { "id": "m1", "role": "user", "text": "How does the release pipeline work? Keep it short." },
+        { "id": "m2", "role": "assistant", "step": "Read 4 files", "text": "Checked `scripts/release-android.sh`, `scripts/release-ios.sh` and the CI workflow." },
+        {
+          "id": "m3",
+          "role": "assistant",
+          "text": "## Release pipeline\n\nThere are **three stages**, and each one must pass before the next starts:\n\n1. **Build** the Rust core for every target.\n2. **Package** the Android bundle and the iOS archive.\n3. **Upload** both to the stores as drafts.\n\n- Builds are cached by `Cargo.lock` hash.\n- Signing keys never leave the Mac.\n- A failed upload can be retried without rebuilding.\n\n| Stage | Time | Runs on |\n|---|---|---|\n| Build | 6 min | Mac |\n| Package | 2 min | Mac |\n| Upload | 1 min | Mac |\n\n```bash\n./scripts/release-android.sh\n./scripts/release-ios.sh --upload\n```\n\n> Tip: run the Android script first; it is faster and catches version mistakes.\n\nHere is the timing from the last run:",
+          "media": [ { "name": "release-timing.png", "index": 0 } ]
+        },
+        { "id": "m4", "role": "user", "text": "Can it run without the Mac?" },
+        { "id": "m5", "role": "assistant", "text": "Not yet. The iOS archive needs Xcode, so the **package** stage stays on the Mac. The Android half could move to CI later.", "shortened": true }
+      ],
+      "fullTexts": { "m5": "Not yet. The iOS archive needs Xcode, so the **package** stage stays on the Mac. The Android half could move to CI later: it needs the NDK, a JDK and the upload key, and the key would have to live in CI secrets, which the current setup avoids on purpose." }
+    },
+    "t-running": {
+      "loaded": true,
+      "working": true,
+      "runId": "run-7",
+      "messages": [
+        { "id": "r1", "role": "user", "text": "The pairing test fails about one run in ten. Find out why and fix it." },
+        { "id": "r2", "role": "assistant", "step": "Ran cargo test 20 times", "text": "Reproduced it: 2 failures in 20 runs, both in `pairing::code_retry`." },
+        { "id": "r3", "role": "assistant", "text": "The test waits a fixed **50 ms** for the relay. On a busy machine that is not enough. I'm replacing the sleep with a wait on the status stream…" }
+      ]
+    },
+    "t-question": {
+      "loaded": true,
+      "messages": [
+        { "id": "q1", "role": "user", "text": "Add charts to the dashboard." },
+        { "id": "q2", "role": "assistant", "text": "Two good options fit the bundle size limit. Which one should I use?" }
+      ],
+      "requests": [
+        {
+          "id": "req-1",
+          "approval": false,
+          "notes": [],
+          "questions": [
+            {
+              "id": "lib",
+              "prompt": "Which chart library should the dashboard use?",
+              "multiple": false,
+              "options": [ { "id": "uplot", "label": "uPlot (small, fast)" }, { "id": "echarts", "label": "ECharts (more chart types)" } ]
+            }
+          ]
+        }
+      ]
+    },
+    "t-approval": {
+      "loaded": true,
+      "working": true,
+      "runId": "run-9",
+      "messages": [
+        { "id": "a1", "role": "user", "text": "Free some disk space. Old build caches are fine to delete." },
+        { "id": "a2", "role": "assistant", "text": "Found **38 GB** in old build caches." }
+      ],
+      "requests": [
+        {
+          "id": "req-2",
+          "approval": true,
+          "notes": [ "rm -rf ~/Library/Caches/old-builds (38 GB)" ],
+          "questions": [
+            {
+              "id": "allow",
+              "prompt": "Allow running this command?",
+              "multiple": false,
+              "options": [ { "id": "allow", "label": "Allow" }, { "id": "deny", "label": "Deny" } ]
+            }
+          ]
+        }
+      ]
+    },
+    "t-failed": {
+      "loaded": true,
+      "messages": [
+        { "id": "f1", "role": "user", "text": "Upgrade Gradle to 9 and fix what breaks." },
+        { "id": "f2", "role": "assistant", "step": "Ran ./gradlew build", "text": "The Android Gradle plugin in use doesn't support Gradle 9 yet." },
+        { "id": "f3", "role": "system", "step": "Provider error after 3/3 retries", "outcome": "failed", "text": "The model provider is rate limiting requests. Try again in a minute." }
+      ]
+    },
+    "t-stopped": {
+      "loaded": true,
+      "messages": [
+        { "id": "s1", "role": "user", "text": "Draft the changelog for 0.4." },
+        { "id": "s2", "role": "assistant", "text": "Started with the user-facing changes:\n\n- Phone pairing over IP\n- Bot chats on mobile" },
+        { "id": "s3", "role": "system", "step": "Stopped", "outcome": "stopped", "text": "You stopped this turn before it finished." }
+      ]
+    },
+    "t-empty": { "loaded": true, "messages": [] },
+    "t-long": {
+      "loaded": true,
+      "messages": [
+        { "id": "l1", "role": "user", "text": "Does a long title wrap?" },
+        { "id": "l2", "role": "assistant", "text": "It should. A very long unbroken word: supercalifragilisticexpialidocious-and-then-some-more-characters-to-force-a-break." }
+      ]
+    },
+    "t-offline": { "loaded": false, "failure": "offline", "reason": "Studio Mac is offline. Showing nothing until it reconnects.", "messages": [] },
+    "t-loading": { "loaded": false, "messages": [] }
+  },
+  "bots": {
+    "studio": {
+      "loaded": true,
+      "canSend": true,
+      "canAttach": true,
+      "bots": [
+        {
+          "id": "b-plusie", "name": "Plusie", "colour": "#9150FF", "appearance": "mousse-purple-round-headphones",
+          "faceLayers": [ "mousse-working-body-purple.webp", "mousse-working-acc-headphones.webp", "mousse-working-eyes-round-white.webp" ],
+          "description": "Looks after the phone app: builds, releases and the redesign.", "status": "Working on the release notes"
+        },
+        {
+          "id": "b-scout", "name": "Scout", "colour": "#00B8A3", "appearance": "mouse-teal-dot-glasses",
+          "faceLayers": [ "mouse-idle-body-teal.webp", "mouse-idle-eyes-dot.webp", "mouse-idle-acc-glasses.webp" ],
+          "description": "Reads the news and the issue tracker every morning.", "status": "Idle"
+        },
+        {
+          "id": "b-ledger", "name": "Ledger", "colour": "#FFC414", "appearance": "mousse-yellow-square-crown",
+          "faceLayers": [ "mousse-needs_you-body-yellow.webp", "mousse-needs_you-acc-crown.webp", "mousse-needs_you-eyes-square.webp" ],
+          "description": "Sorts receipts and statements.", "status": "Needs you: a receipt it can't read"
+        },
+        {
+          "id": "b-pager", "name": "Pager", "colour": "#FF5245", "appearance": "mouse-coral-pill-cap",
+          "faceLayers": [ "mouse-stuck-body-coral.webp", "mouse-stuck-eyes-pill.webp", "mouse-stuck-acc-cap.webp" ],
+          "description": "Watches the servers and pings you when one goes down.", "status": "Stuck: can't reach the server"
+        },
+        {
+          "id": "b-sleepy", "name": "Sleepy", "colour": "#2B74FF", "appearance": "mousse-blue-heart-beanie",
+          "faceLayers": [ "mousse-paused-body-blue.webp", "mousse-paused-acc-beanie.webp", "mousse-paused-eyes-heart-white.webp" ],
+          "description": null, "status": "Paused"
+        }
+      ]
+    },
+    "fresh": { "loaded": true, "canSend": true, "canAttach": true, "bots": [] },
+    "laptop": { "loaded": false, "canSend": false, "canAttach": false, "bots": [] }
+  },
+  "botChats": {
+    "b-plusie": {
+      "activity": "Plusie is thinking…",
+      "messages": [
+        { "id": "c1", "owner": true, "text": "How did the overnight build go?" },
+        { "id": "c2", "owner": false, "text": "Both builds passed. Android took 6 minutes, iOS 9. The iOS one warned about a deprecated API in the scanner; I opened an issue for it." },
+        { "id": "c3", "owner": true, "text": "Nice. Can you draft the release notes?" },
+        { "id": "c4", "owner": false, "text": "", "placeholder": "Photo · release-notes-draft.png" },
+        { "id": "c5", "owner": false, "text": "Here's a first draft. I'll tidy the wording next." },
+        {
+          "id": "c6", "owner": false, "text": "",
+          "card": {
+            "kind": "ask", "id": "ask-1", "title": "Plusie asks",
+            "lines": ["Publish the release notes to the GitHub release now?"],
+            "choices": [
+              { "id": "yes", "label": "Publish now" },
+              { "id": "later", "label": "Wait until tomorrow", "detail": "I'll ask again at 9:00" }
+            ],
+            "other": true
+          }
+        }
+      ]
+    },
+    "b-scout": {
+      "messages": [
+        { "id": "d1", "owner": false, "text": "Morning! Three new issues overnight, none urgent." }
+      ]
+    }
+  },
+  "files": {
+    "": [
+      { "name": "android", "path": "android", "directory": true },
+      { "name": "core", "path": "core", "directory": true },
+      { "name": "docs", "path": "docs", "directory": true },
+      { "name": "ios", "path": "ios", "directory": true },
+      { "name": "README.md", "path": "README.md", "directory": false },
+      { "name": "LICENSE", "path": "LICENSE", "directory": false },
+      { "name": "release-timing.png", "path": "release-timing.png", "directory": false }
+    ],
+    "docs": [
+      { "name": "mobile-design.md", "path": "docs/mobile-design.md", "directory": false },
+      { "name": "phone-controls.md", "path": "docs/phone-controls.md", "directory": false }
+    ],
+    "core": []
+  },
+  "previews": {
+    "README.md": "# Mousse Mobile\n\nThe open-source phone app for Mousse: a portal on your phone to the Mousse\ncomputers you already use.\n\n## Build\n\n    ./scripts/build-android.sh\n    ./scripts/build-ios.sh\n\n## Licence\n\nMIT\n",
+    "LICENSE": "MIT License\n\nCopyright (c) Mousse contributors\n",
+    "docs/mobile-design.md": "# Mobile design\n\nNative screens, one shared Rust core.\n",
+    "docs/phone-controls.md": "# Phone controls\n\nStop, steer and answer from the phone.\n"
+  },
+  "images": { "release-timing.png": "release-timing.png" },
+  "projects": [
+    { "id": "p-mobile", "name": "mousse-mobile" },
+    { "id": "p-net", "name": "mousse-net" },
+    { "id": "p-mousse", "name": "mousse" },
+    { "id": "p-dash", "name": "dashboard" }
+  ],
+  "models": {
+    "canSetModel": true,
+    "defaultModel": { "id": "claude-sonnet-5-5", "provider": "claude", "effort": "medium" },
+    "defaultAccess": "accept_edits",
+    "accessChoices": [ "ask", "accept_edits", "auto", "full" ],
+    "choices": [
+      { "id": "claude-opus-5-5", "label": "Opus 5.5", "provider": "claude", "providerLabel": "Claude", "efforts": [ "low", "medium", "high" ] },
+      { "id": "claude-sonnet-5-5", "label": "Sonnet 5.5", "provider": "claude", "providerLabel": "Claude", "efforts": [ "low", "medium", "high" ] },
+      { "id": "claude-haiku-5-5", "label": "Haiku 5.5", "provider": "claude", "providerLabel": "Claude", "efforts": [] },
+      { "id": "gpt-6", "label": "GPT-6", "provider": "codex", "providerLabel": "Codex", "efforts": [ "low", "medium", "high" ] }
+    ]
+  }
+}

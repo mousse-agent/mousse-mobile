@@ -55,6 +55,8 @@ android {
         providers.gradleProperty("mousseDebugApplicationIdSuffix").orNull
 
     sourceSets.getByName("main").assets.srcDir("../../assets")
+    // Demo fixtures ship in debug builds only (docs/agent-ui-loop.md).
+    sourceSets.getByName("debug").assets.srcDir("../../fixtures")
 
     buildFeatures {
         compose = true
