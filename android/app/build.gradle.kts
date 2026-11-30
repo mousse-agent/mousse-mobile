@@ -1,0 +1,63 @@
+import java.util.Properties
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+plugins {
+    id("com.android.application") version "8.13.2"
+    id("org.jetbrains.kotlin.android") version "2.2.21"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.2.21"
+}
+
+val signingFile = providers.environmentVariable("MOUSSE_ANDROID_SIGNING_PROPERTIES")
+    .map { file(it) }
+val uploadProperties = Properties().apply {
+    signingFile.orNull?.inputStream()?.use { load(it) }
+}
+
+android {
+    namespace = "work.mousse.mobile"
+    compileSdk = 36
+    ndkVersion = "28.2.13676358"
+    System.getenv("ANDROID_NDK_HOME")?.let { ndkPath = it }
+
+    defaultConfig {
+        applicationId = "work.mousse.mobile"
+        minSdk = 24
+        targetSdk = 36
+        versionCode = 1
+        versionName = "0.1.0"
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+    }
+
+    if (signingFile.isPresent) {
+        signingConfigs.create("upload") {
+            val config = signingFile.get()
+            storeFile = config.parentFile.resolve(uploadProperties.getProperty("storeFile"))
+            storePassword = uploadProperties.getProperty("storePassword")
+            keyAlias = uploadProperties.getProperty("keyAlias")
+            keyPassword = uploadProperties.getProperty("keyPassword")
+        }
+        buildTypes.getByName("release").signingConfig = signingConfigs.getByName("upload")
+    }
+
+    buildFeatures { compose = true }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    sourceSets["main"].apply {
+        jniLibs.srcDir(layout.buildDirectory.dir("rust/jniLibs"))
+        java.srcDir(layout.buildDirectory.dir("rust/kotlin"))
+    }
+}
+
+kotlin {
+    compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
+}
+
+dependencies {
+    implementation("androidx.activity:activity-compose:1.10.1")
+    implementation("androidx.compose.material3:material3:1.3.2")
+    implementation("net.java.dev.jna:jna:5.18.1@aar")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+}
