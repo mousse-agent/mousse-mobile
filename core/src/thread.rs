@@ -23,6 +23,8 @@ pub struct MobileMessage {
     pub step: Option<String>,
     pub text: String,
     pub attachments: bool,
+    pub shortened: bool,
+    pub media: Vec<super::thread_media::MobileMedia>,
     pub hidden: bool,
 }
 
@@ -146,6 +148,8 @@ fn message(value: &Value) -> Result<MobileMessage, RpcError> {
         step,
         text: display,
         attachments,
+        shortened: text.len() > TEXT_BYTES,
+        media: super::thread_media::media(value, text),
         hidden: value["hidden"] == true || !value["launchedThread"].is_null(),
     })
 }
@@ -353,7 +357,7 @@ impl Projection {
     }
 }
 
-async fn read(
+pub(super) async fn read(
     sessions: &MobileSessions,
     computer: &str,
     method: &'static str,

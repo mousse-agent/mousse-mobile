@@ -64,6 +64,7 @@ pub struct MobileIdentity {
     peers: PeerStore,
     relay: Arc<crate::routes::RelayState>,
     direct: DirectRecordStore,
+    pub(crate) sandbox: std::path::PathBuf,
     sessions: Mutex<Weak<crate::MobileSessions>>,
 }
 
@@ -138,6 +139,7 @@ impl MobileIdentity {
             peers: PeerStore::in_dir(dir),
             relay: Arc::new(crate::routes::RelayState::new(dir)),
             direct: DirectRecordStore::in_dir(dir),
+            sandbox: dir.into(),
             sessions: Mutex::new(Weak::new()),
         }))
     }

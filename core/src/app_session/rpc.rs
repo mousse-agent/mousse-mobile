@@ -79,7 +79,7 @@ impl RpcError {
     }
 }
 
-fn request_id() -> Result<String, RpcError> {
+pub(super) fn request_id() -> Result<String, RpcError> {
     let mut bytes = [0; 16];
     getrandom::fill(&mut bytes).map_err(|_| RpcError::protocol())?;
     let mut number = u128::from_be_bytes(bytes);
@@ -132,10 +132,28 @@ async fn call_on(
     method: &str,
     params: Value,
 ) -> Result<Value, RpcError> {
+    exchange_on(
+        lane,
+        connection,
+        call_header(&request_id()?, method, params, DEADLINE),
+    )
+    .await
+}
+
+pub(super) async fn exchange(
+    connection: &mousse_net_io::Connection,
+    header: Value,
+) -> Result<Value, RpcError> {
+    exchange_on("mousse.rpc", connection, header).await
+}
+
+async fn exchange_on(
+    lane: &str,
+    connection: &mousse_net_io::Connection,
+    header: Value,
+) -> Result<Value, RpcError> {
     let mut channel = Channel::open(connection, lane).await?;
-    channel
-        .send(call_header(&request_id()?, method, params, DEADLINE))
-        .await?;
+    channel.send(header).await?;
     loop {
         if let Some(result) = reply(channel.read().await?)? {
             channel.finish();
@@ -164,7 +182,7 @@ pub(super) async fn info(connection: &mousse_net_io::Connection) -> Result<Value
     call(connection, "net.info", json!({})).await
 }
 
-fn unwrap_routed(value: Value) -> Result<Value, RpcError> {
+pub(super) fn unwrap_routed(value: Value) -> Result<Value, RpcError> {
     match value["ok"].as_bool() {
         Some(true) => value.get("result").cloned().ok_or_else(RpcError::protocol),
         Some(false) => Err(refusal(&value["error"])),

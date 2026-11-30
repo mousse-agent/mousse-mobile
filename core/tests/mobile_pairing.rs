@@ -2,9 +2,10 @@
 //! peer. The public core methods here are the same ones UniFFI exports.
 #![cfg(debug_assertions)]
 
+use base64ct::{Base64, Encoding};
 use mousse_mobile_core::{
-    CallFailureKind, ComputerStatusKind, IdentityError, InvitationArrival, MobileIdentity,
-    MobilePairing, MobileSessions, PairingAttempt, PairingError, PairingStep,
+    CallFailureKind, ComputerStatusKind, IdentityError, InvitationArrival, MobileComposer,
+    MobileIdentity, MobilePairing, MobileSessions, PairingAttempt, PairingError, PairingStep,
     PlatformIdentitySigner,
 };
 use mousse_net_core::{
@@ -19,7 +20,16 @@ use mousse_net_io::{
     DirectEvent, Host, HostConfig, HostEvent, Limits, ListenerKind, SystemClock,
 };
 use serde_json::{json, Value};
-use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
+use sha2::{Digest, Sha256};
+use std::{
+    net::SocketAddr,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    time::Duration,
+};
 use tokio::{net::TcpListener, sync::mpsc, task::JoinHandle, time::timeout};
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -87,6 +97,10 @@ impl Desktop {
     }
 
     async fn with_hello(answer: &'static [u8]) -> Self {
+        Self::with_rpc(answer, None).await
+    }
+
+    async fn with_rpc(answer: &'static [u8], rpc: Option<Arc<LostReply>>) -> Self {
         let signer = Arc::new(SoftwareKey::generate(&mut os_rng()));
         let (host, events) = Host::new(
             signer,
@@ -112,6 +126,7 @@ impl Desktop {
                     let slot = host.admit(ListenerKind::Tcp, Some(from.ip())).unwrap();
                     let host = host.clone();
                     let hello_tx = hello_tx.clone();
+                    let rpc = rpc.clone();
                     tokio::spawn(async move {
                         let Ok(conn) = host.accept_admitted(pipe, slot).await else {
                             return;
@@ -146,7 +161,15 @@ impl Desktop {
                             .await
                             .unwrap();
                         writer.write(answer).await.unwrap();
-                        conn.closed().await;
+                        if let Some(rpc) = rpc {
+                            while let Some(stream) = conn.accept_stream().await {
+                                if stream.label() == "mousse.rpc" {
+                                    rpc.handle(stream).await;
+                                }
+                            }
+                        } else {
+                            conn.closed().await;
+                        }
                     });
                 }
             }
@@ -187,6 +210,159 @@ impl Desktop {
             })
         );
     }
+}
+
+// A TLS test peer that saves the write, then loses its answer until the
+// test releases receipt reads. It deliberately counts duplicate writes.
+#[derive(Default)]
+struct LostReply {
+    messages: Mutex<Vec<Value>>,
+    receipts_visible: AtomicBool,
+    tamper_page: AtomicBool,
+}
+
+impl LostReply {
+    async fn handle(&self, stream: mousse_net_io::MuxStream) {
+        assert_eq!(stream.label(), "mousse.rpc");
+        let (mut reader, writer) = stream.split();
+        let mut frame = Vec::new();
+        let request: Value = loop {
+            frame.extend(reader.read().await.unwrap().unwrap());
+            if frame.len() >= 4 {
+                let size = u32::from_be_bytes(frame[..4].try_into().unwrap()) as usize;
+                if frame.len() == size + 4 {
+                    break serde_json::from_slice(&frame[4..]).unwrap();
+                }
+            }
+        };
+        if request["method"] == "routed.orchestrator.send" {
+            assert_eq!(request["id"], request["params"]["clientRequestId"]);
+            assert!(request["idem"]
+                .as_str()
+                .unwrap()
+                .ends_with(request["id"].as_str().unwrap()));
+            self.messages.lock().unwrap().push(request);
+            writer.reset(mousse_net_core::ErrorCode::Cancelled);
+            return;
+        }
+        let saved = self
+            .messages
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|message| message["id"] == request["id"]);
+        let reply = if request["t"] == "result.get" {
+            if self.receipts_visible.load(Ordering::Relaxed) && saved {
+                json!({"t":"result","result":{"ok":true,"result":{"admitted":true}}})
+            } else {
+                json!({"t":"error","error":{"code":"outcome_uncertain"}})
+            }
+        } else if request["method"] == "routed.orchestrator.sendAccepted" {
+            json!({"t":"result","result":{"ok":true,"result":{"accepted":false}}})
+        } else if request["method"] == "routed.thread.messageImage" {
+            let bytes = test_image_reply();
+            json!({"t":"result","result":{"ok":true,"paged":{"id":"page","pages":1,"bytes":bytes.len(),"sha256":hex(&Sha256::digest(bytes))}}})
+        } else if request["method"] == "routed.page" {
+            let mut bytes = test_image_reply();
+            if self.tamper_page.load(Ordering::Relaxed) {
+                bytes[0] ^= 1;
+            }
+            json!({"t":"result","result":{"ok":true,"result":{"data":Base64::encode_string(&bytes)}}})
+        } else {
+            panic!("unexpected request");
+        };
+        let reply = serde_json::to_vec(&reply).unwrap();
+        let mut encoded = (reply.len() as u32).to_be_bytes().to_vec();
+        encoded.extend(reply);
+        writer.write(&encoded).await.unwrap();
+        writer.finish();
+    }
+}
+
+fn test_image_reply() -> Vec<u8> {
+    serde_json::to_vec(
+        &json!({"ok":true,"result":{"data":Base64::encode_string(b"test picture bytes")}}),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn lost_send_reply_is_recovered_after_cold_open_without_a_second_host_write() {
+    let phone = Phone::new();
+    let identity = phone.identity();
+    let sessions = MobileSessions::new(identity.clone(), "Phone".into()).unwrap();
+    sessions.set_foreground(true).unwrap();
+    let engine = MobilePairing::new(identity).unwrap();
+    let rpc = Arc::new(LostReply::default());
+    let mut desktop = Desktop::with_rpc(
+        br#"{"t":"hello","proto":1,"name":"Desktop","features":["one-way"]}"#,
+        Some(rpc.clone()),
+    )
+    .await;
+    let ticket = desktop.ticket(InvitationKind::InPerson, vec!["mdns:pair-instance".into()]);
+    let attempt = engine
+        .start_invitation(ticket, InvitationArrival::InAppScan, "Phone".into())
+        .unwrap();
+    attempt.update_discovery("pair-instance".into(), vec![desktop.address.to_string()]);
+    let request = desktop
+        .event(|event| match event {
+            HostEvent::ApprovalRequested(request) => Some(request),
+            _ => None,
+        })
+        .await;
+    desktop.host.approve(&request).unwrap();
+    observe(&attempt, |step| {
+        matches!(
+            step,
+            PairingStep::Paired {
+                session_error: None,
+                ..
+            }
+        )
+    })
+    .await;
+    let pin = hex(desktop.host.identity().as_bytes());
+    wait_online(&sessions, &pin).await;
+    let composer = MobileComposer::new(sessions.clone(), pin.clone(), "thread".into());
+    let reply = timeout(WAIT, composer.clone().send("One message".into(), vec![]))
+        .await
+        .unwrap();
+    assert_eq!(reply.failure, Some(CallFailureKind::MayHaveHappened));
+    assert!(composer.has_pending());
+    drop(composer);
+    sessions.set_foreground(false).unwrap();
+    drop(sessions);
+
+    let reopened = MobileSessions::new(phone.identity(), "Phone".into()).unwrap();
+    reopened.set_foreground(true).unwrap();
+    wait_online(&reopened, &pin).await;
+    rpc.receipts_visible.store(true, Ordering::Relaxed);
+    let composer = MobileComposer::new(reopened.clone(), pin.clone(), "thread".into());
+    assert!(composer.has_pending());
+    let reply = timeout(WAIT, composer.clone().retry()).await.unwrap();
+    {
+        let messages = rpc.messages.lock().unwrap();
+        assert_eq!(
+            messages.len(),
+            1,
+            "retry must never dispatch another host write"
+        );
+        assert_eq!(messages[0]["params"]["content"], "One message");
+    }
+    assert_eq!(reply.failure, None);
+    assert!(!composer.has_pending());
+
+    let media = mousse_mobile_core::MobileThreadMedia::new(reopened, pin, "thread".into());
+    let item = mousse_mobile_core::MobileMedia {
+        name: "picture".into(),
+        index: Some(0),
+        source: None,
+    };
+    let genuine = media.clone().image("message".into(), item.clone()).await;
+    assert_eq!(genuine.bytes, b"test picture bytes");
+    rpc.tamper_page.store(true, Ordering::Relaxed);
+    let tampered = media.image("message".into(), item).await;
+    assert!(tampered.bytes.is_empty() && tampered.reason.is_some());
 }
 
 impl Drop for Desktop {

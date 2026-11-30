@@ -1,0 +1,217 @@
+import SwiftUI
+import PhotosUI
+import ImageIO
+
+struct ThreadComposer: View {
+    let composer: MobileComposer
+    let working: Bool
+    @State private var text = ""
+    @State private var photos: [MobilePhoto] = []
+    @State private var picking = false
+    @State private var sending = false
+    @State private var pending = false
+    @State private var notice: String?
+    @State private var discarding = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let notice { Text(notice).font(.caption) }
+            ForEach(photos, id: \.path) { photo in
+                Button {
+                    discard(photo)
+                    photos.removeAll { $0.path == photo.path }
+                } label: {
+                    Label(photo.name, systemImage: "xmark.circle")
+                }
+                .disabled(sending || pending)
+            }
+            if pending && !sending {
+                Button("Discard pending message") { discarding = true }.font(.caption)
+            }
+            HStack {
+                Button { picking = true } label: { Image(systemName: "photo.on.rectangle") }
+                    .accessibilityLabel("Attach photos")
+                    .disabled(sending || pending || photos.count >= 16)
+                TextField("Message", text: $text)
+                    .textFieldStyle(.roundedBorder)
+                    .disabled(sending || pending)
+                Button(sending ? "Sending…" : pending ? "Retry" : working ? "Queue message" : "Send") {
+                    sending = true
+                    notice = nil
+                    Task {
+                        let reply = pending ? await composer.retry() : await composer.send(text: text, photos: photos)
+                        pending = composer.hasPending()
+                        sending = false
+                        if let failure = reply.failure {
+                            notice = reply.reason ?? failure.label
+                        } else {
+                            notice = "Sent"
+                            text = ""
+                            photos.forEach(discard)
+                            photos = []
+                        }
+                    }
+                }
+                .disabled(sending || (!pending && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && photos.isEmpty))
+            }
+        }
+        .padding(8)
+        .background(.regularMaterial)
+        .onAppear { pending = composer.hasPending() }
+        .confirmationDialog("Discard pending message?", isPresented: $discarding) {
+            Button("Discard", role: .destructive) {
+                if composer.discardPending() {
+                    pending = false
+                    notice = nil
+                    text = ""
+                    photos.forEach(discard)
+                    photos = []
+                }
+            }
+        } message: {
+            Text("The computer may already have received this message.")
+        }
+        .sheet(isPresented: $picking) {
+            ThreadPhotoPicker(limit: max(1, 16 - photos.count)) { picked, error in
+                photos.append(contentsOf: picked)
+                notice = error
+            }
+        }
+        .onDisappear {
+            if !sending { photos.forEach(discard); photos = [] }
+        }
+    }
+
+    private func discard(_ photo: MobilePhoto) {
+        try? FileManager.default.removeItem(atPath: photo.path)
+    }
+}
+
+private struct ThreadPhotoPicker: UIViewControllerRepresentable {
+    let limit: Int
+    let complete: ([MobilePhoto], String?) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(complete: complete) }
+
+    func makeUIViewController(context: Context) -> PHPickerViewController {
+        var configuration = PHPickerConfiguration()
+        configuration.filter = .images
+        configuration.selectionLimit = limit
+        configuration.preferredAssetRepresentationMode = .compatible
+        let picker = PHPickerViewController(configuration: configuration)
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ picker: PHPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, PHPickerViewControllerDelegate {
+        let complete: ([MobilePhoto], String?) -> Void
+
+        init(complete: @escaping ([MobilePhoto], String?) -> Void) {
+            self.complete = complete
+        }
+
+        func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+            picker.dismiss(animated: true)
+            Task { @MainActor in
+                var photos: [MobilePhoto] = []
+                var reason: String?
+                for result in results {
+                    if let photo = await copy(result.itemProvider) {
+                        photos.append(photo)
+                    } else {
+                        reason = "That photo couldn’t be opened or is too large to send."
+                    }
+                }
+                complete(photos, reason)
+            }
+        }
+
+        private func copy(_ provider: NSItemProvider) async -> MobilePhoto? {
+            let name = provider.suggestedName
+            return await withCheckedContinuation { continuation in
+                provider.loadFileRepresentation(forTypeIdentifier: "public.image") { url, _ in
+                    guard let url,
+                          let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                          size <= 8 * 1024 * 1024 else {
+                        continuation.resume(returning: nil)
+                        return
+                    }
+                    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                    do {
+                        try FileManager.default.copyItem(at: url, to: file)
+                        continuation.resume(returning: MobilePhoto(path: file.path, name: name ?? url.lastPathComponent))
+                    } catch {
+                        continuation.resume(returning: nil)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private let threadPictures: NSCache<NSString, UIImage> = {
+    let cache = NSCache<NSString, UIImage>()
+    cache.countLimit = 16
+    cache.totalCostLimit = 24 * 1024 * 1024
+    return cache
+}()
+
+struct ThreadPicture: View {
+    let media: MobileThreadMedia
+    let owner: String
+    let thread: String
+    let message: String
+    let item: MobileMedia
+    @State private var picture: UIImage?
+    @State private var reason: String?
+    @State private var retry = 0
+
+    private var key: String {
+        [owner, thread, message, item.index.map(String.init) ?? "", item.source ?? ""]
+            .map { "\($0.utf8.count):\($0)" }.joined()
+    }
+
+    var body: some View {
+        Group {
+            if item.index == nil && item.source == nil {
+                Label(item.name, systemImage: "paperclip").font(.caption)
+                Text("Open this on the computer.").font(.caption).foregroundStyle(.secondary)
+            } else if let picture {
+                Image(uiImage: picture).resizable().scaledToFit()
+                    .frame(maxHeight: 360).accessibilityLabel(item.name.isEmpty ? "Picture" : item.name)
+            } else if let reason {
+                Button { retry += 1 } label: {
+                    Label("Picture can’t load · \(reason)", systemImage: "photo")
+                }
+            } else {
+                ProgressView("Loading picture…")
+            }
+        }
+        .task(id: "\(key)/\(retry)") {
+            guard item.index != nil || item.source != nil else { return }
+            if let cached = threadPictures.object(forKey: key as NSString) {
+                picture = cached
+                return
+            }
+            reason = nil
+            let reply = await media.image(message: message, item: item)
+            guard !Task.isCancelled else { return }
+            if let problem = reply.reason { reason = problem; return }
+            guard let source = CGImageSourceCreateWithData(reply.bytes as CFData, nil),
+                  let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 1024
+                  ] as CFDictionary) else {
+                reason = "Can’t be read"
+                return
+            }
+            let shown = UIImage(cgImage: image)
+            threadPictures.setObject(shown, forKey: key as NSString, cost: image.bytesPerRow * image.height)
+            picture = shown
+        }
+        .onDisappear { picture = nil }
+    }
+}

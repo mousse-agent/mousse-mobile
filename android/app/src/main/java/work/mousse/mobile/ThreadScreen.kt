@@ -7,7 +7,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
@@ -27,6 +27,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import uniffi.mousse_mobile_core.MobileComposer
+import uniffi.mousse_mobile_core.MobileThreadMedia
 import uniffi.mousse_mobile_core.MobileConversation
 import uniffi.mousse_mobile_core.MobileMessage
 import uniffi.mousse_mobile_core.MobileSessions
@@ -58,6 +60,11 @@ internal fun ThreadScreen(sessions: MobileSessions, computer: String, thread: St
             failed = true
         }
     }
+    val composer = remember(sessions, computer, thread) { MobileComposer(sessions, computer, thread) }
+    val media = remember(sessions, computer, thread) { MobileThreadMedia(sessions, computer, thread) }
+    var expanded by remember(computer, thread) { mutableStateOf<String?>(null) }
+    var fullText by remember(computer, thread) { mutableStateOf<String?>(null) }
+    var textMissing by remember(computer, thread) { mutableStateOf(false) }
     val current = state
     Column(Modifier.fillMaxWidth()) {
         current?.failure?.let { Text(current.reason ?: it.label, Modifier.padding(16.dp)) }
@@ -77,14 +84,35 @@ internal fun ThreadScreen(sessions: MobileSessions, computer: String, thread: St
                 Text("No messages", Modifier.padding(16.dp))
         }
         if (current != null) {
-            LazyColumn(reverseLayout = true) {
-                items(current.messages.asReversed()) { row -> MessageRow(row) }
+            val rows = current.messages.asReversed()
+            LazyColumn(modifier = Modifier.weight(1f), reverseLayout = true) {
+                itemsIndexed(rows) { index, row ->
+                    val isExpanded = expanded == row.id
+                    MessageRow(row, if (isExpanded) fullText ?: row.text else row.text) {
+                        if (row.shortened) {
+                            TextButton(onClick = {
+                                expanded = if (isExpanded) null else row.id
+                                fullText = null
+                                textMissing = false
+                            }) { Text(if (isExpanded) "Show less" else "Show more") }
+                            if (isExpanded && fullText == null) {
+                                Text(if (textMissing) "Couldn’t load the full message." else "Loading message…")
+                                LaunchedEffect(row.id) {
+                                    fullText = media.fullText(row.id, rows.getOrNull(index + 1)?.id, rows.getOrNull(index - 1)?.id)
+                                    textMissing = fullText == null
+                                }
+                            }
+                        }
+                        row.media.forEach { ThreadPicture(media, computer, thread, row.id, it) }
+                    }
+                }
                 if (current.hasEarlier) item {
                     LaunchedEffect(current.viewingHistory) {
                         if (!current.viewingHistory && current.messages.isNotEmpty()) watcher?.earlier()
                     }
                 }
             }
+            if (current.loaded) ThreadComposer(composer, current.working)
         }
     }
 }
@@ -92,7 +120,7 @@ internal fun ThreadScreen(sessions: MobileSessions, computer: String, thread: St
 private val inline = Regex("\\*\\*([^*]+)\\*\\*|`([^`]+)`")
 
 @Composable
-private fun MessageRow(row: MobileMessage) {
+private fun MessageRow(row: MobileMessage, text: String, details: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
         val label = row.step ?: when (row.role) {
             "user" -> "You"
@@ -102,7 +130,7 @@ private fun MessageRow(row: MobileMessage) {
         Text(label, style = MaterialTheme.typography.labelMedium)
         SelectionContainer {
             Column {
-                row.text.split("```").forEachIndexed { index, block ->
+                text.split("```").forEachIndexed { index, block ->
                     if (block.isNotEmpty() && index % 2 == 1) {
                         Text(block.substringAfter('\n'), Modifier.horizontalScroll(rememberScrollState()), fontFamily = FontFamily.Monospace)
                     } else if (block.isNotEmpty()) {
@@ -121,8 +149,6 @@ private fun MessageRow(row: MobileMessage) {
                 }
             }
         }
-        if (row.attachments) {
-            Text("Attachments can’t be opened on this version of the phone app.", style = MaterialTheme.typography.bodySmall)
-        }
+        details()
     }
 }
