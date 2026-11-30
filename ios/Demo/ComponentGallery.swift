@@ -257,7 +257,7 @@ struct ComponentGallery: View {
     @ViewBuilder private var panel: some View {
         let sections = ["Now", "Browser", "Limits", "Settings", "About"]
         VStack(alignment: .leading, spacing: MousseTokens.space2) {
-            caption("detailPanelSwipe: swipe left on the box (pushes the panel in the app)")
+            caption("detailPanelSwipe: swipe left on the box")
             Text(swiped == 0 ? "Swipe left here" : "Swiped \(swiped)×").font(MousseType.body).foregroundStyle(MousseColor.text)
                 .frame(maxWidth: .infinity, minHeight: 88).background(MousseColor.sunken)
                 .clipShape(RoundedRectangle(cornerRadius: MousseTokens.radiusCard, style: .continuous))
