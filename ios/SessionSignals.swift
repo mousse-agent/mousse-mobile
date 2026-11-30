@@ -24,7 +24,14 @@ struct SessionSignals: ViewModifier {
             }
     }
 
+    /// As Android's onStart and onStop: the sessions run while the app shows, active or inactive (launching, under
+    /// Control Center or a call), and stop in the background. AppRoot starts them before the first frame, so an
+    /// inactive launch must not stop them again.
     private func setPhase(_ phase: ScenePhase) {
-        try? sessions.setForeground(foreground: phase == .active)
+        switch phase {
+        case .active: try? sessions.setForeground(foreground: true)
+        case .background: try? sessions.setForeground(foreground: false)
+        default: break
+        }
     }
 }

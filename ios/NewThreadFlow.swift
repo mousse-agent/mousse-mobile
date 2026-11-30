@@ -84,7 +84,7 @@ struct NewThreadFlow: View {
                 if let creating { Starting(place: creating) }
                 ForEach(placesOf(step), id: \.computer) { place in
                     ChoiceRow(title: place.computerName,
-                              detail: !place.available ? "Offline" : place.preferred ? "Last used" : nil,
+                              detail: !place.available ? "Offline" : place.lastUsed ? "Last used" : nil,
                               selected: place.preferred, icon: MousseIcons.computer) { start(place) }
                         .disabled(!place.available || creating != nil)
                 }

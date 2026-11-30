@@ -297,7 +297,12 @@ extension View {
 
     /// A short note at the bottom of a list that leaves after a few seconds.
     func homeNote(_ note: Binding<String?>) -> some View {
-        task(id: note.wrappedValue) {
+        onChange(of: note.wrappedValue) { text in
+            // The note shows at the bottom, which stays under the keyboard while searching: put the keyboard away.
+            guard text != nil else { return }
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        }
+        .task(id: note.wrappedValue) {
             guard note.wrappedValue != nil else { return }
             try? await Task.sleep(nanoseconds: 3_500_000_000)
             if !Task.isCancelled { note.wrappedValue = nil }
@@ -361,7 +366,11 @@ private struct ThreadsTab: View {
                     SectionLabel(text: "Bots").padding(.leading, MousseTokens.space4).padding(.top, MousseTokens.space3).homeRow()
                     ForEach(bots, id: \.key) { bot in
                         BotRow(bot: bot, home: model.home, now: now, several: several) {
-                            open(.bot(computer: bot.computer, id: bot.bot.id, name: bot.bot.name))
+                            if bot.available {
+                                open(.bot(computer: bot.computer, id: bot.bot.id, name: bot.bot.name))
+                            } else {
+                                note = "\(bot.computerName) is offline. Its bots open when it’s back."
+                            }
                         }
                         .homeRow()
                     }

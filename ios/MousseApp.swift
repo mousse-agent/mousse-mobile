@@ -56,13 +56,29 @@ struct AppRoot: View {
     let pairing: MobilePairing
     var start = HomeStart()
     @State private var paired: Bool
-    @State private var showingPairing = false
+    /// Pairing another computer, over the home, with the link that opened it if any.
+    @State private var pairingSheet: PairingSheet?
+    /// The link for first-run pairing.
     @State private var invitation: URL?
+
+    private struct PairingSheet: Identifiable {
+        let id = UUID()
+        let invitation: URL?
+    }
 
     init(sessions: MobileSessions, pairing: MobilePairing, start: HomeStart = HomeStart()) {
         self.sessions = sessions
         self.pairing = pairing
         self.start = start
+        // The core tells which computers are paired only once it reconciles, and that ran later, from SessionSignals:
+        // the first frames showed first-run pairing, and a pairing link that opened the app then was lost when the home
+        // replaced it. As Android's onStart, the sessions start before the first frame, in the background only
+        // reconciled. With nothing paired the core publishes nothing, which reads as not paired too.
+        if UIApplication.shared.applicationState == .background {
+            try? sessions.peersChanged()
+        } else {
+            try? sessions.setForeground(foreground: true)
+        }
         _paired = State(initialValue: !sessions.statuses().computers.isEmpty)
     }
 
@@ -83,20 +99,23 @@ struct AppRoot: View {
             var statuses = sessions.statuses()
             while !Task.isCancelled {
                 paired = !statuses.computers.isEmpty
+                // A first-run link is used up once a computer is paired; forgetting the last one later starts clean.
+                if paired { invitation = nil }
                 statuses = await sessions.nextStatuses(afterRevision: statuses.revision)
             }
         }
         .onOpenURL { url in
             guard url.scheme?.lowercased() == "mousse", url.host?.lowercased() == "pair" else { return }
-            invitation = url
-            if paired { showingPairing = true }
+            if paired { pairingSheet = PairingSheet(invitation: url) } else { invitation = url }
         }
-        .sheet(isPresented: $showingPairing) {
+        // The sheet carries its link: a sheet built from isPresented kept the link it had when the body last ran, and
+        // the body doesn't read the link while paired, so a link that opened it was dropped.
+        .sheet(item: $pairingSheet) { sheet in
             NavigationView {
-                PairingView(engine: pairing, invitationURL: invitation)
+                PairingView(engine: pairing, invitationURL: sheet.invitation)
                     .toolbar {
                         ToolbarItem(placement: .navigationBarLeading) {
-                            IconButton(icon: MousseIcons.close, label: "Done", color: MousseColor.text) { showingPairing = false }
+                            IconButton(icon: MousseIcons.close, label: "Done", color: MousseColor.text) { pairingSheet = nil }
                         }
                     }
                     .navigationBarTitleDisplayMode(.inline)
@@ -106,7 +125,6 @@ struct AppRoot: View {
     }
 
     private func pair() {
-        invitation = nil
-        showingPairing = true
+        pairingSheet = PairingSheet(invitation: nil)
     }
 }
