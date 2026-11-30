@@ -206,6 +206,14 @@ mod tests {
             read::<Vec<String>>("ab12", "thread", "t1").unwrap(),
             ["again"]
         );
+        // A refusal clears what is kept, and what the computer shows later is kept again.
+        clear("ab12").unwrap();
+        assert!(read::<Vec<String>>("ab12", "thread", "t1").is_none());
+        write("ab12", "thread", "t1", &vec!["later"]);
+        assert_eq!(
+            read::<Vec<String>>("ab12", "thread", "t1").unwrap(),
+            ["later"]
+        );
         let _ = fs::remove_dir_all(&active);
     }
 }
