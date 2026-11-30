@@ -34,6 +34,10 @@ impl RpcError {
             Self::App(AppError::Net(error)) => CallFailureKind::from_net(error),
             Self::App(AppError::Version) => UpdateNeeded,
             Self::App(AppError::Protocol) => DidNotAnswer,
+            Self::Refused {
+                reason: Some(reason),
+                ..
+            } if reason == "bot_unavailable" => AccessDenied,
             Self::Refused { code, .. } => match code.as_str() {
                 "forbidden" | "computer_forbidden" | "not_authorized" => AccessDenied,
                 "rate_limited" | "busy" | "computer_busy" => Busy,
@@ -51,6 +55,16 @@ impl RpcError {
 
     pub(super) fn reason(&self) -> Option<&'static str> {
         match self {
+            Self::Refused {
+                reason: Some(reason),
+                ..
+            } if reason == "bots_off" => {
+                Some("This computer doesn't let this device reach its bots.")
+            }
+            Self::Refused {
+                reason: Some(reason),
+                ..
+            } if reason == "bot_unavailable" => Some("This bot is gone."),
             Self::Refused { code, .. } if code == "stream_unknown" => {
                 Some("This thread is no longer available on this computer.")
             }
@@ -112,12 +126,13 @@ pub(super) fn reply(frame: Frame) -> Result<Option<Value>, RpcError> {
     }
 }
 
-async fn call(
+async fn call_on(
+    lane: &str,
     connection: &mousse_net_io::Connection,
     method: &str,
     params: Value,
 ) -> Result<Value, RpcError> {
-    let mut channel = Channel::open(connection, "mousse.rpc").await?;
+    let mut channel = Channel::open(connection, lane).await?;
     channel
         .send(call_header(&request_id()?, method, params, DEADLINE))
         .await?;
@@ -127,6 +142,22 @@ async fn call(
             return Ok(result);
         }
     }
+}
+
+async fn call(
+    connection: &mousse_net_io::Connection,
+    method: &str,
+    params: Value,
+) -> Result<Value, RpcError> {
+    call_on("mousse.rpc", connection, method, params).await
+}
+
+pub(super) async fn bot(
+    connection: &mousse_net_io::Connection,
+    method: &str,
+    params: Value,
+) -> Result<Value, RpcError> {
+    call_on("mousse.botrpc", connection, method, params).await
 }
 
 pub(super) async fn info(connection: &mousse_net_io::Connection) -> Result<Value, RpcError> {

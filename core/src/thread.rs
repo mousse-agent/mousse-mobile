@@ -97,7 +97,7 @@ impl Drop for MobileThread {
     }
 }
 
-fn limited(text: &str, max: usize) -> String {
+pub(super) fn limited(text: &str, max: usize) -> String {
     if text.len() <= max {
         return text.into();
     }

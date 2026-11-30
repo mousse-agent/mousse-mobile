@@ -37,24 +37,46 @@ internal fun ComputerListsScreen(sessions: MobileSessions, pair: () -> Unit) {
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var threadId by rememberSaveable { mutableStateOf<String?>(null) }
     var threadTitle by rememberSaveable { mutableStateOf("") }
+    var showingBots by rememberSaveable { mutableStateOf(false) }
+    var botId by rememberSaveable { mutableStateOf<String?>(null) }
+    var botName by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(sessions) {
         while (true) statuses = sessions.nextStatuses(statuses.revision)
     }
     val computer = statuses.computers.find { it.identity == selected }
-    BackHandler(selected != null) { if (threadId != null) threadId = null else selected = null }
+    val back = {
+        when {
+            botId != null -> botId = null
+            showingBots -> showingBots = false
+            threadId != null -> threadId = null
+            else -> selected = null
+        }
+    }
+    BackHandler(selected != null, onBack = back)
 
     Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) {
         if (selected != null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { if (threadId != null) threadId = null else selected = null }) { Text("Back") }
-                Text(if (threadId != null) threadTitle else computer?.name ?: "Threads", style = MaterialTheme.typography.headlineSmall)
+                TextButton(onClick = back) { Text("Back") }
+                val title = when {
+                    botId != null -> botName
+                    showingBots -> "Bots"
+                    threadId != null -> threadTitle
+                    else -> computer?.name ?: "Threads"
+                }
+                Text(title, style = MaterialTheme.typography.headlineSmall)
             }
             val identity = selected
             val thread = threadId
-            if (identity != null && thread != null) {
+            if (identity != null && showingBots) {
+                BotsScreen(sessions, identity, botId, botName) {
+                    botId = it.id
+                    botName = it.name
+                }
+            } else if (identity != null && thread != null) {
                 ThreadScreen(sessions, identity, thread)
             } else computer?.let {
-                Threads(sessions, it.identity) { id, title ->
+                Threads(sessions, it.identity, openBots = { showingBots = true }) { id, title ->
                     threadTitle = title
                     threadId = id
                 }
@@ -81,7 +103,7 @@ internal fun ComputerListsScreen(sessions: MobileSessions, pair: () -> Unit) {
 }
 
 @Composable
-private fun Threads(sessions: MobileSessions, identity: String, open: (String, String) -> Unit) {
+private fun Threads(sessions: MobileSessions, identity: String, openBots: () -> Unit, open: (String, String) -> Unit) {
     var state by remember(identity) { mutableStateOf<MobileThreadList?>(null) }
     var fault by remember(identity) { mutableStateOf<String?>(null) }
     LaunchedEffect(sessions, identity) {
@@ -105,6 +127,7 @@ private fun Threads(sessions: MobileSessions, identity: String, open: (String, S
     }
     val current = state
     LazyColumn {
+        item { ListRow("Bots", modifier = Modifier.clickable(onClick = openBots)) }
         when {
             fault != null -> item { ListRow(fault.orEmpty()) }
             current?.failure != null -> item { ListRow(current.reason ?: current.failure?.label.orEmpty()) }

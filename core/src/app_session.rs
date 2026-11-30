@@ -1,4 +1,7 @@
 //! Client for the app protocol on an authenticated Mousse Net stream.
+#[path = "bots.rs"]
+mod bots;
+pub use bots::*;
 mod lists;
 mod records;
 mod rpc;

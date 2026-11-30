@@ -65,6 +65,9 @@ private struct ComputerThreadsView: View {
 
     var body: some View {
         List {
+            Section {
+                NavigationLink("Bots", destination: BotsView(sessions: sessions, computer: computer.identity))
+            }
             if let fault { Text(fault).foregroundStyle(.secondary) }
             if let state {
                 if let failure = state.failure {
