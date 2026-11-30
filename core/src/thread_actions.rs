@@ -396,6 +396,12 @@ impl MobileThreadActions {
         .and_then(|result| result);
         match result {
             Ok((value, can_set_model, can_set_access)) => {
+                // The same answer carries the `/` list; keeping it here means the list opens at once.
+                super::suggestions::remember(
+                    &self.computer,
+                    &self.thread,
+                    super::suggestions::parse(&value),
+                );
                 let choices = value["providers"]
                     .as_array()
                     .into_iter()
@@ -460,6 +466,78 @@ impl MobileThreadActions {
             Err(error) => MobileModels {
                 revision,
                 failure: Some(error.into()),
+                ..Default::default()
+            },
+        }
+    }
+
+    /// The `/` list kept for this thread (or, until it is read, the computer's newest one), at once.
+    pub fn kept_suggestions(&self) -> super::MobileSuggestions {
+        super::suggestions::kept(&self.computer, &self.thread)
+    }
+
+    /// Reads this thread's `/` list from its computer and keeps it. On failure the kept list stays.
+    pub async fn suggestions(&self) -> super::MobileSuggestions {
+        let result = on_core_runtime(self.sessions.call_app(
+            &self.computer,
+            false,
+            |app| async move {
+                Ok(rpc::routed(
+                    &app.transport,
+                    "routed.composer.options",
+                    json!({"threadId":self.thread}),
+                )
+                .await)
+            },
+        ))
+        .await
+        .and_then(|result| result.map_err(|failure| rpc::call_failure(failure.kind)))
+        .and_then(|result| result);
+        match result {
+            Ok(value) => {
+                let items = super::suggestions::parse(&value);
+                super::suggestions::remember(&self.computer, &self.thread, items.clone());
+                super::MobileSuggestions {
+                    items,
+                    fresh: true,
+                    failure: None,
+                }
+            }
+            Err(error) => super::MobileSuggestions {
+                failure: Some(MobileActionFailure::from(error).reason),
+                ..self.kept_suggestions()
+            },
+        }
+    }
+
+    /// Files and folders of the thread's workspace that match an `@` query, from its computer's
+    /// own search (`files.search`), at most 20.
+    pub async fn search_files(&self, query: String) -> super::MobileFileMatches {
+        let wanted = super::thread::limited(query.trim(), 256);
+        let args = json!({"threadId":self.thread, "query":wanted, "limit":20});
+        let result = on_core_runtime(self.sessions.call_app(
+            &self.computer,
+            false,
+            |app| async move {
+                let info = match app.info().await {
+                    Ok(info) => info,
+                    Err(RpcError::App(super::AppError::Net(error))) => return Err(error),
+                    Err(error) => return Ok(Err(error)),
+                };
+                if !offers_method(info, "routed.files.search", 1) {
+                    return Ok(Err(rpc::call_failure(CallFailureKind::UpdateNeeded)));
+                }
+                Ok(rpc::routed(&app.transport, "routed.files.search", args).await)
+            },
+        ))
+        .await
+        .and_then(|result| result.map_err(|failure| rpc::call_failure(failure.kind)))
+        .and_then(|result| result);
+        match result {
+            Ok(value) => super::suggestions::file_matches(query, &value),
+            Err(error) => super::MobileFileMatches {
+                query,
+                failure: Some(MobileActionFailure::from(error).reason),
                 ..Default::default()
             },
         }

@@ -258,6 +258,9 @@ struct Pending {
     preview: Option<String>,
     #[serde(default)]
     photo_count: u32,
+    /// The skill the message runs as its chat mode, picked from the `/` or `@` list.
+    #[serde(default)]
+    skill: Option<String>,
 }
 
 impl Pending {
@@ -389,7 +392,18 @@ impl MobileComposer {
     }
 
     pub async fn send(self: Arc<Self>, text: String, photos: Vec<MobilePhoto>) -> MobileSendResult {
-        self.attempt(Some((text, photos))).await
+        self.attempt(Some((text, photos, None))).await
+    }
+
+    /// Sends with a skill of the thread's computer as the message's chat mode, as desktop does for
+    /// a skill picked in its composer. Bot chats have no skills and send the text alone.
+    pub async fn send_with_skill(
+        self: Arc<Self>,
+        text: String,
+        photos: Vec<MobilePhoto>,
+        skill: Option<String>,
+    ) -> MobileSendResult {
+        self.attempt(Some((text, photos, skill))).await
     }
 
     pub async fn retry(self: Arc<Self>) -> MobileSendResult {
@@ -438,7 +452,7 @@ impl MobileComposer {
 
     async fn attempt(
         self: Arc<Self>,
-        draft: Option<(String, Vec<MobilePhoto>)>,
+        draft: Option<(String, Vec<MobilePhoto>, Option<String>)>,
     ) -> MobileSendResult {
         let result = match crate::pairing::runtime() {
             Ok(runtime) => runtime
@@ -453,14 +467,17 @@ impl MobileComposer {
         MobileSendResult { failure, reason }
     }
 
-    async fn run(&self, draft: Option<(String, Vec<MobilePhoto>)>) -> Result<(), Failure> {
+    async fn run(
+        &self,
+        draft: Option<(String, Vec<MobilePhoto>, Option<String>)>,
+    ) -> Result<(), Failure> {
         let start = Instant::now();
         let _guard = self
             .outbox
             .busy
             .try_lock()
             .map_err(|_| failure(CallFailureKind::Busy, "Sending…"))?;
-        let (mut row, prepared) = if let Some((text, photos)) = draft {
+        let (mut row, prepared) = if let Some((text, photos, skill)) = draft {
             if self.has_pending() {
                 return Err(failure(
                     CallFailureKind::Busy,
@@ -480,7 +497,7 @@ impl MobileComposer {
             let path = self.path.clone();
             let bot = self.bot;
             let prepared =
-                tokio::task::spawn_blocking(move || prepare(&path, id, text, photos, bot))
+                tokio::task::spawn_blocking(move || prepare(&path, id, text, photos, skill, bot))
                     .await
                     .map_err(|_| {
                         failure(
@@ -539,17 +556,7 @@ impl MobileComposer {
         if marker.is_file() {
             return self.receipt(&pending.id).await;
         }
-        let (wire, mut args) = if self.bot {
-            (
-                BOT_WIRE,
-                json!({"botId":self.thread,"text":pending.text,"clientRequestId":pending.id}),
-            )
-        } else {
-            (
-                WIRE,
-                json!({"threadId":self.thread,"content":pending.text,"clientRequestId":pending.id}),
-            )
-        };
+        let (wire, mut args) = send_args(&self.thread, self.bot, pending);
         let mut staged: Vec<_> = [("content", &pending.content), ("images", &pending.image)]
             .into_iter()
             .filter_map(|(key, item)| item.as_ref().map(|item| (key.to_owned(), item)))
@@ -917,11 +924,28 @@ fn read_pending(path: &Path) -> Result<Pending, Failure> {
     serde_json::from_reader(file.take(192 * 1024)).map_err(|_| unreadable())
 }
 
+/// The method and first arguments of a send. A picked skill goes as the message's chat mode, as
+/// desktop's composer sends it; the computer checks that it offers the skill.
+fn send_args(target: &str, bot: bool, pending: &Pending) -> (&'static str, Value) {
+    if bot {
+        return (
+            BOT_WIRE,
+            json!({"botId":target,"text":pending.text,"clientRequestId":pending.id}),
+        );
+    }
+    let mut args = json!({"threadId":target,"content":pending.text,"clientRequestId":pending.id});
+    if let Some(skill) = &pending.skill {
+        args["mode"] = json!({"type":"skill","skillId":skill});
+    }
+    (WIRE, args)
+}
+
 fn prepare(
     path: &Path,
     id: String,
     text: String,
     photos: Vec<MobilePhoto>,
+    skill: Option<String>,
     bot: bool,
 ) -> Result<Pending, Failure> {
     if (bot && (text.len() > 32 * 1024 || photos.len() > 10))
@@ -960,6 +984,7 @@ fn prepare(
         bot_photos,
         preview,
         photo_count,
+        skill: skill.filter(|skill| !bot && !skill.is_empty() && skill.len() <= 256),
     };
     let tmp = path.join("pending.tmp");
     let mut file = File::create(&tmp).map_err(disk)?;
@@ -1101,6 +1126,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_picked_skill_goes_as_the_chat_mode_of_a_thread_send_only() {
+        let pending = |skill: Option<&str>| Pending {
+            id: "req-1".into(),
+            text: "check the login flow".into(),
+            image: None,
+            content: None,
+            bot_photos: Vec::new(),
+            preview: None,
+            photo_count: 0,
+            skill: skill.map(str::to_owned),
+        };
+        let (wire, args) = send_args("t1", false, &pending(Some("review")));
+        assert_eq!(wire, WIRE);
+        assert_eq!(args["mode"], json!({"type":"skill","skillId":"review"}));
+        assert_eq!(args["content"], "check the login flow");
+        let (_, args) = send_args("t1", false, &pending(None));
+        assert!(args.get("mode").is_none(), "no skill, no mode");
+        let (wire, args) = send_args("b1", true, &pending(Some("review")));
+        assert_eq!(wire, BOT_WIRE);
+        assert!(args.get("mode").is_none(), "bot chats have no skills");
+    }
+
+    #[test]
     fn a_lost_reply_after_dispatch_keeps_the_original_request_after_reopen() {
         let dir = std::env::temp_dir().join(rpc::request_id().unwrap());
         let pending = prepare(
@@ -1108,6 +1156,7 @@ mod tests {
             rpc::request_id().unwrap(),
             "One message".into(),
             Vec::new(),
+            Some("review".into()),
             false,
         )
         .unwrap();
@@ -1118,6 +1167,11 @@ mod tests {
         // The host saved the message, but the app never received its reply.
         let reopened = read_pending(&dir).unwrap();
         assert_eq!(reopened.id, pending.id);
+        assert_eq!(
+            reopened.skill.as_deref(),
+            Some("review"),
+            "a retry keeps the picked skill"
+        );
         assert!(
             claim_dispatch(&marker).is_err(),
             "a replay would reach the host twice"

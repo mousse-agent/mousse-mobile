@@ -245,5 +245,10 @@ object MousseIcons {
     val search = MousseIcon("search", stroke = floatArrayOf(0f, 15.6f, 15.6f, 1f, 20f, 20f), circles = floatArrayOf(10.5f, 10.5f, 6.5f))
     val chat = MousseIcon("chat", stroke = floatArrayOf(0f, 5f, 7f, 2f, 5f, 5.6f, 6.1f, 4.5f, 7.5f, 4.5f, 1f, 16.5f, 4.5f, 2f, 17.9f, 4.5f, 19f, 5.6f, 19f, 7f, 1f, 19f, 13.5f, 2f, 19f, 14.9f, 17.9f, 16f, 16.5f, 16f, 1f, 10.5f, 16f, 1f, 6.5f, 19.5f, 1f, 6.5f, 16f, 2f, 5.6f, 15.8f, 5f, 14.8f, 5f, 13.5f, 3f))
     val mouse = MousseIcon("mouse", circles = floatArrayOf(6.4f, 7.2f, 3f, 17.6f, 7.2f, 3f, 12f, 13.8f, 6.4f), fillCircles = floatArrayOf(9.6f, 13.2f, 1.05f, 14.4f, 13.2f, 1.05f, 12f, 16.2f, 0.9f))
-    val all = listOf(back, chevronRight, chevronDown, plus, close, check, image, send, stop, copy, folder, file, computer, refresh, more, scan, link, sparkle, terminal, alert, info, question, shield, arrowDown, code, lock, offline, search, chat, mouse)
+    val slash = MousseIcon("slash", stroke = floatArrayOf(0f, 14.2f, 7f, 1f, 9.8f, 17f), rects = floatArrayOf(3.5f, 3.5f, 17f, 17f, 4.5f))
+    val at = MousseIcon("at", stroke = floatArrayOf(0f, 15.5f, 12f, 1f, 15.5f, 13.5f, 2f, 15.5f, 14.9f, 16.5f, 15.9f, 17.8f, 15.9f, 2f, 19.4f, 15.9f, 20.5f, 14.6f, 20.5f, 12.4f, 1f, 20.5f, 12f, 2f, 20.5f, 7.3f, 16.7f, 3.5f, 12f, 3.5f, 2f, 7.3f, 3.5f, 3.5f, 7.3f, 3.5f, 12f, 2f, 3.5f, 16.7f, 7.3f, 20.5f, 12f, 20.5f, 2f, 13.9f, 20.5f, 15.5f, 19.9f, 16.8f, 19f), circles = floatArrayOf(12f, 12f, 3.5f))
+    val steer = MousseIcon("steer", stroke = floatArrayOf(0f, 5f, 19.5f, 1f, 5f, 15f, 2f, 5f, 10.6f, 8.6f, 7f, 13f, 7f, 1f, 19f, 7f, 0f, 15.5f, 3.5f, 1f, 19f, 7f, 1f, 15.5f, 10.5f))
+    val recent = MousseIcon("recent", stroke = floatArrayOf(0f, 12f, 7.5f, 1f, 12f, 12f, 1f, 15f, 14f), circles = floatArrayOf(12f, 12f, 8.5f))
+    val skill = MousseIcon("skill", stroke = floatArrayOf(0f, 13f, 3.5f, 1f, 5.5f, 13.5f, 1f, 11.5f, 13.5f, 1f, 10.5f, 20.5f, 1f, 18.5f, 10f, 1f, 12.5f, 10f, 3f))
+    val all = listOf(back, chevronRight, chevronDown, plus, close, check, image, send, stop, copy, folder, file, computer, refresh, more, scan, link, sparkle, terminal, alert, info, question, shield, arrowDown, code, lock, offline, search, chat, mouse, slash, at, steer, recent, skill)
 }

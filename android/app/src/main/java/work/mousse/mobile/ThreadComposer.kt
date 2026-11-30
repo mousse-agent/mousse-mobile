@@ -55,6 +55,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -70,6 +72,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -84,6 +87,7 @@ import uniffi.mousse_mobile_core.MobilePhoto
 import uniffi.mousse_mobile_core.MobileThreadActions
 import uniffi.mousse_mobile_core.MobileThreadMedia
 import uniffi.mousse_mobile_core.setSendTracing
+import uniffi.mousse_mobile_core.slashQuery
 import uniffi.mousse_mobile_core.visibleOutgoing
 
 private const val remoteFilesRefusal = "Files can't be attached to threads on another computer yet."
@@ -103,11 +107,15 @@ internal fun ThreadComposer(
     photoLimit: Int = 16,
     settings: MobileConversation? = null,
     computer: String = "",
+    newThread: (() -> Unit)? = null,
 ) {
     val c = Mousse.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var text by remember(composer) { mutableStateOf("") }
+    var field by remember(composer) { mutableStateOf(TextFieldValue("")) }
+    val text = field.text
+    val commands = if (controls != null && settings != null) rememberComposerCommands(controls, computer, newThread != null) else null
+    val focus = remember { FocusRequester() }
     var photos by remember(composer) { mutableStateOf(emptyList<MobilePhoto>()) }
     var pending by remember(composer) { mutableStateOf(composer.hasPending()) }
     var savingSettings by remember(composer) { mutableStateOf(false) }
@@ -135,7 +143,7 @@ internal fun ThreadComposer(
                     if (composer.discardPending()) {
                         pending = false
                         notice = null
-                        text = ""
+                        field = TextFieldValue("")
                         photos.forEach { File(it.path).delete() }
                         photos = emptyList()
                     }
@@ -147,42 +155,19 @@ internal fun ThreadComposer(
     }
     val locked = !enabled || pending || sending
     val stopping = working && controls != null && runId != null && !pending && text.isBlank() && photos.isEmpty()
-    val canSteer = working && controls != null && runId != null && !pending && photos.isEmpty() && text.isNotBlank()
+    val canSteer = working && controls != null && runId != null && !pending && photos.isEmpty() && text.isNotBlank() &&
+        commands?.command(text) == null
     val ready = enabled && !savingSettings && !sending && (pending || text.isNotBlank() || photos.isNotEmpty())
 
-    fun send() {
-        sending = true
-        notice = null
-        setSendTracing(android.util.Log.isLoggable("MousseSend", android.util.Log.DEBUG))
-        sendTrace("tap")
-        scope.launch {
-            try {
-                val result = if (pending) composer.retry() else composer.send(text, photos)
-                pending = composer.hasPending()
-                sendTrace("finished")
-                val failure = result.failure
-                notice = result.reason ?: failure?.label
-                if (failure == null) {
-                    text = ""
-                    photos.forEach { File(it.path).delete() }
-                    photos = emptyList()
-                }
-            } finally {
-                sending = false
-            }
-        }
-    }
-
-    fun steer() {
+    fun steer(draft: String = text) {
         val run = runId ?: return
         sending = true
         notice = null
-        val draft = text
         scope.launch {
             try {
                 val failure = controls?.steer(run, draft)
                 notice = failure?.reason
-                if (failure == null) text = ""
+                if (failure == null) field = TextFieldValue("")
             } finally {
                 sending = false
             }
@@ -195,6 +180,66 @@ internal fun ThreadComposer(
         scope.launch {
             try {
                 notice = controls?.stopTurn(run)?.reason
+            } finally {
+                sending = false
+            }
+        }
+    }
+
+    /**
+     * Runs a `/command` the thread's computer offers, as desktop's window does, instead of sending it: typed in full
+     * ([message]) or picked from the list ([picked]). Returns false for anything that should be sent as written.
+     */
+    fun runCommand(message: String, picked: String? = null): Boolean {
+        val found = if (picked != null) null else commands?.command(message)
+        val name = picked ?: found?.item?.name ?: return false
+        val rest = found?.argument.orEmpty()
+        val running = working && runId != null && controls != null
+        when (name) {
+            "stop" -> if (running) stop() else notice = "Nothing is running."
+            "new" -> newThread?.invoke()
+            "skills" -> return true
+            "steer" -> {
+                if (rest.isBlank()) notice = "Type what to tell the agent after /steer."
+                else if (running) steer(rest)
+                // With no turn running, desktop sends the text as an ordinary message.
+                else {
+                    field = TextFieldValue(rest)
+                    return false
+                }
+                return true
+            }
+            else -> return false
+        }
+        // A typed command is used up; a draft the list was opened over stays.
+        if (picked == null || slashQuery(message) != null) field = TextFieldValue("")
+        return true
+    }
+
+    fun send() {
+        if (!pending && photos.isEmpty() && runCommand(text)) return
+        // A picked skill is written `@name`; it goes with the message as its skill, as on desktop.
+        val skill = if (pending) null else commands?.skillIn(text)
+        sending = true
+        notice = null
+        setSendTracing(android.util.Log.isLoggable("MousseSend", android.util.Log.DEBUG))
+        sendTrace("tap")
+        scope.launch {
+            try {
+                val result = when {
+                    pending -> composer.retry()
+                    skill != null -> composer.sendWithSkill(skill.second, photos, skill.first)
+                    else -> composer.send(text, photos)
+                }
+                pending = composer.hasPending()
+                sendTrace("finished")
+                val failure = result.failure
+                notice = result.reason ?: failure?.label
+                if (failure == null) {
+                    field = TextFieldValue("")
+                    photos.forEach { File(it.path).delete() }
+                    photos = emptyList()
+                }
             } finally {
                 sending = false
             }
@@ -218,6 +263,21 @@ internal fun ThreadComposer(
                     Text("Discard pending message", style = Mousse.type.footnote, color = c.danger)
                 }
             }
+        }
+        if (commands != null && enabled && !pending) {
+            ComposerCommandList(
+                commands, field,
+                onAction = { action ->
+                    when (action) {
+                        is ComposerCommandAction.Edit -> {
+                            field = action.value
+                            focus.requestFocus()
+                        }
+                        is ComposerCommandAction.Run -> runCommand(text, action.name)
+                    }
+                },
+                onHintDismiss = { field = it },
+            )
         }
         // Desktop's agent chat composer: focusing it runs the rim glint once from 30% to the middle, then it rests there.
         val glint = remember { Animatable(0.5f) }
@@ -252,14 +312,18 @@ internal fun ThreadComposer(
                     Spacer(Modifier.width(MousseTokens.space3))
                 }
                 BasicTextField(
-                    value = text,
-                    onValueChange = { text = it },
+                    value = field,
+                    onValueChange = {
+                        if (it.text != field.text) commands?.typed()
+                        field = it
+                    },
                     enabled = !locked,
                     textStyle = Mousse.type.body.copy(color = c.text),
                     cursorBrush = SolidColor(c.accent),
                     maxLines = 6,
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                    modifier = Modifier.weight(1f).heightIn(min = MousseTokens.touch).semantics { contentDescription = "Message" },
+                    modifier = Modifier.weight(1f).heightIn(min = MousseTokens.touch).focusRequester(focus)
+                        .semantics { contentDescription = "Message" },
                     decorationBox = { inner ->
                         Box(Modifier.padding(vertical = 12.dp), contentAlignment = Alignment.CenterStart) {
                             if (text.isEmpty()) Text("Message", style = Mousse.type.body, color = c.placeholder, maxLines = 1)
@@ -295,8 +359,11 @@ internal fun ThreadComposer(
                 // stay composed, so a sheet they opened keeps its search field's focus.
                 val folded = typingInLandscape()
                 Box(if (folded) Modifier.height(0.dp).clipToBounds().clearAndSetSemantics { } else Modifier) {
-                    ComposerSettings(controls, settings, computer, enabled && !sending && !pending, savingSettings) {
-                        savingSettings = it
+                    ComposerSettings(controls, settings, computer, enabled && !sending && !pending, savingSettings, { savingSettings = it }) {
+                        if (commands != null) {
+                            ComposerListButton(MousseIcons.slash, "Commands and skills", commands.browsing != null,
+                                { commands.toggleBrowsing() }, enabled = enabled && !sending && !pending)
+                        }
                     }
                 }
             }

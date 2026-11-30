@@ -186,6 +186,21 @@ final class DemoWorld: @unchecked Sendable {
 
     func preview(_ path: String) -> String? { data.object("previews")?.text(path) }
 
+    /// The demo's `composer.options` commands and skills, read by the core's own parser.
+    func suggestions() -> [MobileSuggestion] {
+        guard let options = data.object("composerOptions"),
+              let bytes = try? JSONSerialization.data(withJSONObject: options),
+              let json = String(data: bytes, encoding: .utf8) else { return [] }
+        return suggestionsFromOptions(json: json)
+    }
+
+    func searchFiles(_ query: String) -> [MobileFileMatch] {
+        let groups = (data.object("files") ?? [:]).values.compactMap { $0 as? [JSON] }
+        let all = groups.flatMap { $0 }.map { MobileFileMatch(path: $0.text("path") ?? "", folder: $0.flag("directory")) }
+        return Array(all.filter { query.isEmpty || $0.path.localizedCaseInsensitiveContains(query) }
+            .sorted { $0.path < $1.path }.prefix(20))
+    }
+
     static func message(_ value: JSON) -> MobileMessage {
         MobileMessage(id: value.text("id") ?? "", role: value.text("role") ?? "assistant", step: value.text("step"),
                       text: value.text("text") ?? "", attachments: false, shortened: value.flag("shortened"),
@@ -382,6 +397,17 @@ private final class DemoActions: MobileThreadActions, @unchecked Sendable {
     override func watchCatalog() throws -> MobileLists {
         DemoList(MobileThreadList(revision: 1, loaded: true, modelRevision: "m1", threads: [], failure: nil, reason: nil))
     }
+    override func keptSuggestions() -> MobileSuggestions {
+        MobileSuggestions(items: world.suggestions(), fresh: false, failure: nil)
+    }
+    override func suggestions() async -> MobileSuggestions {
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        return MobileSuggestions(items: world.suggestions(), fresh: true, failure: nil)
+    }
+    override func searchFiles(query: String) async -> MobileFileMatches {
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        return MobileFileMatches(query: query, items: world.searchFiles(query), failure: nil)
+    }
 }
 
 private final class DemoComposer: MobileComposer, @unchecked Sendable {
@@ -399,6 +425,9 @@ private final class DemoComposer: MobileComposer, @unchecked Sendable {
         outbox.update { $0.revision += 1; $0.rows.removeAll { $0.keys.allSatisfy(confirmed.contains) } }
     }
     override func retry() async -> MobileSendResult { MobileSendResult(failure: nil, reason: nil) }
+    override func sendWithSkill(text: String, photos: [MobilePhoto], skill: String?) async -> MobileSendResult {
+        await send(text: skill.map { "[\($0)] \(text)" } ?? text, photos: photos)
+    }
     override func send(text: String, photos: [MobilePhoto]) async -> MobileSendResult {
         sent += 1
         let key = "demo-\(sent)"

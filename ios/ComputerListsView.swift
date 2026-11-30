@@ -120,7 +120,8 @@ struct ComputerThreadsView: View {
                     }
                     if state.failure == nil {
                         ForEach(state.threads, id: \.id) { thread in
-                            NavigationLink(destination: ThreadView(sessions: sessions, computer: computer.identity, computerName: computer.name, thread: thread)) {
+                            NavigationLink(destination: ThreadView(sessions: sessions, computer: computer.identity, computerName: computer.name,
+                                                                   thread: thread, newThread: startThread)) {
                                 ThreadRowView(thread: thread)
                             }
                             .listRowBackground(MousseColor.raised)
@@ -169,7 +170,8 @@ struct ComputerThreadsView: View {
         .background {
             NavigationLink(isActive: $showCreatedThread) {
                 if let newThread {
-                    ThreadView(sessions: sessions, computer: computer.identity, computerName: computer.name, thread: newThread)
+                    ThreadView(sessions: sessions, computer: computer.identity, computerName: computer.name, thread: newThread,
+                               newThread: startThread)
                 }
             } label: { EmptyView() }
         }

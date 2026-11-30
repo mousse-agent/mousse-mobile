@@ -45,7 +45,8 @@ import java.util.TimeZone
 private val gallerySections = listOf(
     "buttons" to "Buttons", "icons" to "Icon buttons and icons", "fields" to "Text and search fields",
     "status" to "Status chips and marks", "lists" to "Lists", "states" to "States and loading",
-    "progress" to "Progress", "surfaces" to "Lit surfaces", "sheet" to "Sheet", "panel" to "Detail panel",
+    "progress" to "Progress", "surfaces" to "Lit surfaces", "suggestions" to "Composer suggestions",
+    "sheet" to "Sheet", "panel" to "Detail panel",
     "faces" to "Bot faces", "type" to "Type",
 )
 
@@ -75,6 +76,7 @@ internal fun ComponentGallery(section: String?) {
                     "states" -> item(key = id) { States() }
                     "progress" -> item(key = id) { Progress() }
                     "surfaces" -> item(key = id) { Surfaces() }
+                    "suggestions" -> item(key = id) { Suggestions() }
                     "sheet" -> item(key = id) {
                         Padded { MousseButton("Show sheet", { sheetOpen = true }, icon = MousseIcons.more) }
                     }
@@ -99,6 +101,35 @@ private fun Padded(content: @Composable () -> Unit) {
 @Composable
 private fun Caption(text: String, modifier: Modifier = Modifier) {
     Text(text, style = Mousse.type.caption, color = Mousse.colors.textMuted, modifier = modifier)
+}
+
+@Composable
+private fun Suggestions() = Padded {
+    val steer = Suggestion("steer", "/steer", "Inject guidance mid-turn", MousseIcons.steer, hint = "<prompt>")
+    ComposerSuggestions(
+        listOf(
+            SuggestionSection("Recent", listOf(steer)),
+            SuggestionSection("Commands", listOf(Suggestion("stop", "/stop", "Stop the running turn", MousseIcons.stop))),
+            SuggestionSection("Skills", listOf(
+                Suggestion("review", "review", "Review a pull request in one pass", MousseIcons.skill, badge = "Project"),
+            )),
+            SuggestionSection("Files", listOf(
+                Suggestion("file", "docs/release.md", icon = MousseIcons.file, tint = Mousse.colors.textSecondary),
+            )),
+        ),
+        {},
+    )
+    Caption("Loading, empty and failed")
+    ComposerSuggestions(emptyList(), {}, loading = true)
+    ComposerSuggestions(emptyList(), {}, note = "Nothing matches. Send it as a message.")
+    ComposerSuggestions(emptyList(), {}, note = "Couldn’t load commands. The computer is offline.", noteTone = Tone.Danger)
+    Caption("Hint after picking a command, and the list button closed and open")
+    ComposerHint(steer, {})
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        ComposerListButton(MousseIcons.slash, "Commands and skills", false, {})
+        ComposerListButton(MousseIcons.slash, "Commands and skills, open", true, {})
+        ComposerListButton(MousseIcons.at, "Mentions, disabled", false, {}, enabled = false)
+    }
 }
 
 @Composable

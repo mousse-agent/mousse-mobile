@@ -14,8 +14,8 @@ struct ComponentGallery: View {
         Part(id: "fields", title: "Text and search fields"), Part(id: "status", title: "Status chips and marks"),
         Part(id: "lists", title: "Lists"), Part(id: "states", title: "States and loading"),
         Part(id: "progress", title: "Progress"), Part(id: "surfaces", title: "Lit surfaces"),
-        Part(id: "sheet", title: "Sheet"), Part(id: "panel", title: "Detail panel"), Part(id: "faces", title: "Bot faces"),
-        Part(id: "type", title: "Type"),
+        Part(id: "suggestions", title: "Composer suggestions"), Part(id: "sheet", title: "Sheet"),
+        Part(id: "panel", title: "Detail panel"), Part(id: "faces", title: "Bot faces"), Part(id: "type", title: "Type"),
     ]
     private static let faceStates = ["idle", "working", "needs_you", "stuck", "paused", "happy"]
     private static let mousse = FaceLook(appearance: #"{"kind":"mousse","colour":"purple","accessory":"headphones","eyeColour":"white"}"#, state: "idle")
@@ -70,6 +70,7 @@ struct ComponentGallery: View {
         case "states": states
         case "progress": progress
         case "surfaces": surfaces
+        case "suggestions": suggestions
         case "sheet":
             Button { sheetOpen = true } label: {
                 HStack(spacing: 8) {
@@ -294,6 +295,37 @@ struct ComponentGallery: View {
             }
             .plainRow()
         }
+    }
+
+    private static let steer = Suggestion(key: "steer", title: "/steer", detail: "Inject guidance mid-turn",
+                                          icon: MousseIcons.steer, hint: "<prompt>")
+
+    @ViewBuilder private var suggestions: some View {
+        ComposerSuggestions(sections: [
+            SuggestionSection(title: "Recent", items: [Self.steer]),
+            SuggestionSection(title: "Commands", items: [
+                Suggestion(key: "stop", title: "/stop", detail: "Stop the running turn", icon: MousseIcons.stop),
+            ]),
+            SuggestionSection(title: "Skills", items: [
+                Suggestion(key: "review", title: "review", detail: "Review a pull request in one pass", icon: MousseIcons.skill,
+                           badge: "Project"),
+            ]),
+            SuggestionSection(title: "Files", items: [
+                Suggestion(key: "file", title: "docs/release.md", icon: MousseIcons.file, tint: MousseColor.textSecondary),
+            ]),
+        ]) { _ in }
+        .plainRow()
+        ComposerSuggestions(sections: [], loading: true) { _ in }.plainRow()
+        ComposerSuggestions(sections: [], note: "Nothing matches. Send it as a message.") { _ in }.plainRow()
+        ComposerSuggestions(sections: [], note: "Couldn’t load commands. The computer is offline.", noteTone: .danger) { _ in }
+            .plainRow()
+        ComposerHint(item: Self.steer) {}.plainRow()
+        HStack {
+            ComposerListButton(icon: MousseIcons.slash, label: "Commands and skills", open: false) {}
+            ComposerListButton(icon: MousseIcons.slash, label: "Commands and skills, open", open: true) {}
+            ComposerListButton(icon: MousseIcons.at, label: "Mentions, disabled", open: false, enabled: false) {}
+        }
+        .plainRow()
     }
 
     @ViewBuilder private var surfaces: some View {

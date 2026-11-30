@@ -200,6 +200,7 @@ impl MobileSessions {
             }
             _ => Ok(()),
         };
+        crate::app_session::forget_suggestions(&computer);
         gone(self.identity.relay().forget(&pin))?;
         gone(crate::app_session::home_cache::forget(
             &crate::app_session::home_cache::root(&self.identity.sandbox),
