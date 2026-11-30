@@ -11,6 +11,7 @@ struct PairingView: View {
     @State private var code = ""
     @State private var message: String?
     @State private var discoveryDenied = false
+    @State private var hasDiscoveryRoute = false
     @State private var hasTailnetRoute = false
     @State private var continueWithoutDiscovery: (() -> Void)?
     @State private var discovery: PairingDiscovery?
@@ -176,6 +177,13 @@ struct PairingView: View {
                 Text("If you’re using Tailscale, turn it on on this phone and try again.")
                     .foregroundStyle(.secondary)
             }
+            if hasDiscoveryRoute && (error == .NoRoute || error == .Unreachable) {
+                Button("Scan QR code") {
+                    reset()
+                    scanner = true
+                }
+                Button("Paste link") { changeEntry(.link) }
+            }
             Button("Back") { changeEntry(entry) }
         case .cancelled:
             Text("Cancelled.")
@@ -194,6 +202,7 @@ struct PairingView: View {
         link = ""
         do {
             let details = try engine.inspectInvitation(input: input, arrival: arrival)
+            hasDiscoveryRoute = !details.discoveryInstances.isEmpty
             hasTailnetRoute = details.hasTailnetRoute
             let begin = {
                 pending = false
@@ -304,6 +313,7 @@ struct PairingView: View {
         code = ""
         message = nil
         discoveryDenied = false
+        hasDiscoveryRoute = false
         hasTailnetRoute = false
     }
 
