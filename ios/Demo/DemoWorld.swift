@@ -71,6 +71,7 @@ final class DemoWorld: @unchecked Sendable {
     lazy var sessions: MobileSessions = DemoSessions(world: self)
     lazy var core: CoreObjects = DemoCore(world: self)
     lazy var panels = DemoPanels(data: data.object("botPanels") ?? [:], folder: folder)
+    lazy var home = DemoHome(fixture: computers.isEmpty ? ["computers": [Any]()] : data.object("home") ?? [:], usage: data.object("usage"))
 
     init?(empty: Bool) {
         guard let folder = Bundle.main.resourceURL?.appendingPathComponent("demo"),
@@ -108,12 +109,21 @@ final class DemoWorld: @unchecked Sendable {
             failure: list.text("failure").map(Self.failureKind), reason: list.text("reason"))
     }
 
-    func threadRow(_ id: String) -> MobileThreadRow {
+    func threadTitle(_ id: String) -> String {
+        let view = home.current()
+        if let row = (view.threads + view.archived).first(where: { $0.id == id }) { return row.title }
         for computer in (data.object("threadLists") ?? [:]).keys {
-            if let row = threadList(computer).threads.first(where: { $0.id == id }) { return row }
+            if let row = threadList(computer).threads.first(where: { $0.id == id }) { return row.title }
         }
-        return MobileThreadRow(id: id, title: "Thread", project: nil, activity: nil, updatedAt: nil)
+        return "Thread"
     }
+
+    func botName(_ computer: String, id: String) -> String {
+        botView(computer, bot: nil).bots.first { $0.id == id }?.name
+            ?? home.current().bots.first { $0.computer == computer && $0.bot.id == id }?.bot.name ?? ""
+    }
+
+    func reach(_ computer: String) -> [MobileReach] { DemoHome.reach(data.object("reach"), computer: computer) }
 
     func conversation(_ thread: String) -> DemoState<MobileConversation> {
         lock.lock(); defer { lock.unlock() }
@@ -335,6 +345,8 @@ private final class DemoCore: CoreObjects, @unchecked Sendable {
     override func botBrowser(_ sessions: MobileSessions, computer: String, bot: String, width: UInt32, fps: UInt32) throws -> MobileBotBrowser {
         world.panels.browser(bot: bot, fps: fps)
     }
+    override func home(_ sessions: MobileSessions) throws -> MobileHome { world.home }
+    override func reach(_ sessions: MobileSessions, computer: String) -> [MobileReach] { world.reach(computer) }
 }
 
 private final class DemoSessions: MobileSessions, @unchecked Sendable {

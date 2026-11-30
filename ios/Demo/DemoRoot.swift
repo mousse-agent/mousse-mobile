@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Debug-only demo mode: the real views on fixture data. Launch arguments (read through UserDefaults):
-/// -demo 1 -route studio/bot/b-plusie -theme dark [-font 1.6] [-world empty]. Routes: docs/agent-ui-loop.md.
+/// -demo 1 -route home/bots -theme dark [-font 1.6] [-world empty]. Routes: docs/agent-ui-loop.md.
 struct DemoRoot: View {
     let world: DemoWorld
     let route: [String]
@@ -31,45 +31,46 @@ struct DemoRoot: View {
     }
 
     @ViewBuilder private var screen: some View {
-        let first = route.first ?? "computers"
-        let id = route.count > 2 ? route[2] : nil
-        if first == "components" {
+        if route.first == "components" {
             ComponentGallery(section: route.count > 1 ? route[1] : nil)
-        } else if first == "computers" {
-            ComputerListsView(sessions: world.sessions, pairing: DemoPairing(first: .connecting))
-        } else if first == "pairing" {
+        } else if route.first == "pairing" {
             let step = route.count > 1 ? DemoPairing.step(route[1]) : nil
             NavigationView {
                 PairingView(engine: DemoPairing(first: step ?? .connecting),
                             invitationURL: step == nil ? nil : URL(string: "mousse://pair#demo"))
             }
             .navigationViewStyle(.stack)
-        } else if let computer = world.computers.first(where: { $0.identity == first }) {
-            NavigationView {
-                switch route.count > 1 ? route[1] : "" {
-                case "thread":
-                    ThreadView(sessions: world.sessions, computer: computer.identity,
-                               computerName: computer.name, thread: world.threadRow(id ?? ""))
-                case "bots":
-                    BotsView(sessions: world.sessions, computer: computer.identity)
-                case "bot":
-                    // studio/bot/b-plusie/<section> opens the bot's panel there; …/mini shows the browser's small window.
-                    BotsView(sessions: world.sessions, computer: computer.identity,
-                             bot: world.botView(computer.identity, bot: id).bots.first)
-                        .environment(\.botPanelStart, route.count > 3 ? route[3] : nil)
-                case "new":
-                    ComputerThreadsView(sessions: world.sessions, computer: computer)
-                        .sheet(isPresented: .constant(true)) {
-                            NewThreadSheet(start: world.core.threadStart(world.sessions, computer: computer.identity),
-                                           computerName: computer.name) { _ in }
-                        }
-                default:
-                    ComputerThreadsView(sessions: world.sessions, computer: computer)
-                }
-            }
-            .navigationViewStyle(.stack)
         } else {
-            Text("Unknown demo route: \(route.joined(separator: "/"))")
+            AppRoot(sessions: world.sessions, pairing: DemoPairing(first: .connecting), start: start)
+        }
+    }
+
+    /// Where the home opens for the route.
+    private var start: HomeStart {
+        let first = route.first ?? "home"
+        let second = route.count > 1 ? route[1] : nil
+        switch first {
+        case "home":
+            switch second {
+            case "bots": return HomeStart(tab: HomeTabKey.bots)
+            case "usage": return HomeStart(tab: HomeTabKey.usage)
+            case "archived": return HomeStart(stack: [.archived])
+            case "select": return HomeStart(selecting: 2)
+            case "filter": return HomeStart(filter: route.count > 2 ? route[2] : HomeFilter.all)
+            case "project": return HomeStart(filter: "p:" + route.dropFirst(2).joined(separator: "/"))
+            default: return HomeStart()
+            }
+        case "new":
+            return HomeStart(newThread: true, newProject: second)
+        case "settings", "computers":
+            return HomeStart(stack: [.settings] + (second.map { [.computer($0)] } ?? []))
+        default:
+            let id = route.count > 2 ? route[2] : ""
+            switch second {
+            case "thread": return HomeStart(stack: [.thread(computer: first, id: id, title: world.threadTitle(id))])
+            case "bot": return HomeStart(tab: HomeTabKey.bots, stack: [.bot(computer: first, id: id, name: world.botName(first, id: id))])
+            default: return HomeStart()
+            }
         }
     }
 }
