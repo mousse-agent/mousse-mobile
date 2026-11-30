@@ -4,7 +4,7 @@ package work.mousse.mobile
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-internal object MousseTokens {
+object MousseTokens {
     val space1 = 4.dp
     val space2 = 8.dp
     val space3 = 12.dp
@@ -27,7 +27,7 @@ internal object MousseTokens {
     val faceHero = 96.dp
 }
 
-internal fun mousseColors(dark: Boolean) = if (dark) MousseColors(
+fun mousseColors(dark: Boolean) = if (dark) MousseColors(
     canvas = Color(0xFF000000),
     chrome = Color(0xFF000000),
     raised = Color(0xFF111113),
@@ -141,7 +141,7 @@ internal fun mousseColors(dark: Boolean) = if (dark) MousseColors(
     dark = false,
 )
 
-internal data class MousseColors(
+data class MousseColors(
     val canvas: Color,
     val chrome: Color,
     val raised: Color,
@@ -199,7 +199,7 @@ internal data class MousseColors(
     val dark: Boolean,
 )
 
-internal object MousseTypeSpecs {
+object MousseTypeSpecs {
     val largeTitle = MousseTypeSpec(30f, 600, 36f, -0.5f)
     val title = MousseTypeSpec(20f, 600, 26f, -0.3f)
     val headline = MousseTypeSpec(17f, 600, 22f, -0.2f)
@@ -214,7 +214,7 @@ internal object MousseTypeSpecs {
     val codeSmall = MousseTypeSpec(12f, 400, 16f, 0f)
 }
 
-internal object MousseIcons {
+object MousseIcons {
     val back = MousseIcon("back", stroke = floatArrayOf(0f, 15f, 5f, 1f, 8f, 12f, 1f, 15f, 19f))
     val chevronRight = MousseIcon("chevronRight", stroke = floatArrayOf(0f, 9.5f, 6f, 1f, 15.5f, 12f, 1f, 9.5f, 18f))
     val chevronDown = MousseIcon("chevronDown", stroke = floatArrayOf(0f, 6f, 9.5f, 1f, 12f, 15.5f, 1f, 18f, 9.5f))
@@ -245,4 +245,5 @@ internal object MousseIcons {
     val search = MousseIcon("search", stroke = floatArrayOf(0f, 15.6f, 15.6f, 1f, 20f, 20f), circles = floatArrayOf(10.5f, 10.5f, 6.5f))
     val chat = MousseIcon("chat", stroke = floatArrayOf(0f, 5f, 7f, 2f, 5f, 5.6f, 6.1f, 4.5f, 7.5f, 4.5f, 1f, 16.5f, 4.5f, 2f, 17.9f, 4.5f, 19f, 5.6f, 19f, 7f, 1f, 19f, 13.5f, 2f, 19f, 14.9f, 17.9f, 16f, 16.5f, 16f, 1f, 10.5f, 16f, 1f, 6.5f, 19.5f, 1f, 6.5f, 16f, 2f, 5.6f, 15.8f, 5f, 14.8f, 5f, 13.5f, 3f))
     val mouse = MousseIcon("mouse", circles = floatArrayOf(6.4f, 7.2f, 3f, 17.6f, 7.2f, 3f, 12f, 13.8f, 6.4f), fillCircles = floatArrayOf(9.6f, 13.2f, 1.05f, 14.4f, 13.2f, 1.05f, 12f, 16.2f, 0.9f))
+    val all = listOf(back, chevronRight, chevronDown, plus, close, check, image, send, stop, copy, folder, file, computer, refresh, more, scan, link, sparkle, terminal, alert, info, question, shield, arrowDown, code, lock, offline, search, chat, mouse)
 }

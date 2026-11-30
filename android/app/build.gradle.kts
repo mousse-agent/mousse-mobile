@@ -2,9 +2,9 @@ import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
-    id("com.android.application") version "8.13.2"
-    id("org.jetbrains.kotlin.android") version "2.2.21"
-    id("org.jetbrains.kotlin.plugin.compose") version "2.2.21"
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 val releaseVersion = Properties().apply {
@@ -54,8 +54,7 @@ android {
     buildTypes.getByName("debug").applicationIdSuffix =
         providers.gradleProperty("mousseDebugApplicationIdSuffix").orNull
 
-    sourceSets.getByName("main").assets.srcDir("../../assets")
-    // Demo fixtures ship in debug builds only (docs/agent-ui-loop.md).
+    // Fonts and bot faces come with :ui. Demo fixtures ship in debug builds only (docs/agent-ui-loop.md).
     sourceSets.getByName("debug").assets.srcDir("../../fixtures")
 
     buildFeatures {
@@ -83,6 +82,7 @@ val verifierVersion = Regex("""name = "rustls-platform-verifier-android"\r?\nver
     ?: error("Android platform verifier is missing from Cargo.lock")
 
 dependencies {
+    implementation(project(":ui"))
     implementation("org.rustls:rustls-platform-verifier:$verifierVersion")
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")

@@ -3,22 +3,22 @@ import UIKit
 
 /// Copies text and shows Copied with a check for two seconds, as the desktop does. At rest it is desktop's quiet copy
 /// icon in a 44pt target.
-struct CopyButton: View {
-    let label: String
-    let text: () async -> String?
+public struct CopyButton: View {
+    public let label: String
+    public let text: () async -> String?
     @State private var copied = false
     @State private var resetting: Task<Void, Never>?
 
-    init(_ label: String = "Copy", text: @escaping () async -> String?) {
+    public init(_ label: String = "Copy", text: @escaping () async -> String?) {
         self.label = label
         self.text = text
     }
 
-    init(_ label: String = "Copy", text: String) {
+    public init(_ label: String = "Copy", text: String) {
         self.init(label) { text }
     }
 
-    var body: some View {
+    public var body: some View {
         Button {
             Task { @MainActor in
                 guard let value = await text() else { return }

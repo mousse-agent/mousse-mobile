@@ -69,7 +69,7 @@ struct ComposerSettings: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         if let error = catalog?.failure {
-                            note(error.reason, color: MousseColor.danger)
+                            note(error.reason, tone: .danger)
                         } else if let catalog {
                             switch picker {
                             case .model:
@@ -137,10 +137,8 @@ struct ComposerSettings: View {
     }
 
     /// A quiet line inside a sheet: a note, an empty result, or a refusal.
-    private func note(_ text: String, color: Color = MousseColor.textSecondary) -> some View {
-        Text(text).font(MousseType.callout).foregroundStyle(color)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, MousseTokens.space5).padding(.vertical, MousseTokens.space3)
+    private func note(_ text: String, tone: Tone = .neutral) -> some View {
+        SheetNote(text: text, tone: tone)
     }
 
     private func sheetLabel(_ text: String) -> some View {
@@ -154,16 +152,8 @@ struct ComposerSettings: View {
         let byKey = Dictionary(visible.map { (modelKey($0), $0) }, uniquingKeysWith: { first, _ in first })
         let recents = query.isEmpty ? (UserDefaults.standard.stringArray(forKey: recentKey) ?? []).compactMap { byKey[$0] } : []
         let groups = Dictionary(grouping: visible, by: { $0.providerLabel })
-        HStack(spacing: 8) {
-            IconView(icon: MousseIcons.search, size: 17, color: MousseColor.textMuted)
-            TextField("Search models", text: $query)
-                .font(MousseType.body).foregroundStyle(MousseColor.text).tint(MousseColor.accent)
-                .accessibilityLabel("Search models")
-        }
-        .padding(.horizontal, 12)
-        .frame(minHeight: 44)
-        .background(MousseColor.pressed, in: RoundedRectangle(cornerRadius: MousseTokens.radiusControl, style: .continuous))
-        .padding(.horizontal, MousseTokens.space4).padding(.bottom, MousseTokens.space2)
+        SearchField(label: "Search models", text: $query)
+            .padding(.horizontal, MousseTokens.space4).padding(.bottom, MousseTokens.space2)
         if !recents.isEmpty {
             sheetLabel("Recent")
             rows(recents, showProvider: true)
