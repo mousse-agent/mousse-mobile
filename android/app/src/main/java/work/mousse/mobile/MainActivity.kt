@@ -21,13 +21,29 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import java.io.File
+import uniffi.mousse_mobile_core.IdentityException
 import uniffi.mousse_mobile_core.engineProtocol
 
 class MainActivity : ComponentActivity() {
+    private val identity by lazy { runCatching { openMobileIdentity(this) } }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val protocolVersion = engineProtocol()
+        val activeIdentity = identity.getOrNull()
+        if (BuildConfig.DEBUG && activeIdentity != null &&
+            intent.getBooleanExtra("check-identity", false)
+        ) {
+            val other = AndroidIdentitySigner("work.mousse.mobile.identity.control")
+            try {
+                activeIdentity.checkSessionPin(other.publicKeySec1())
+                error("Wrong key accepted")
+            } catch (_: IdentityException.WrongIdentity) {
+                File(noBackupFilesDir, "caller/identity-check").writeText(activeIdentity.fingerprint())
+            }
+        }
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(background = Color(0xFF1B1C23))) {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -49,6 +65,9 @@ class MainActivity : ComponentActivity() {
                             style = MaterialTheme.typography.bodyMedium,
                             textAlign = TextAlign.Center,
                         )
+                        if (activeIdentity == null) {
+                            Text("Couldn’t open this device’s key", color = Color.White)
+                        }
                     }
                 }
             }

@@ -26,6 +26,10 @@ cd "$root/core"
 cargo build --locked --release --features bindgen --bin uniffi-bindgen
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$toolchain/aarch64-linux-android24-clang"
 export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$toolchain/x86_64-linux-android24-clang"
+export CC_aarch64_linux_android="$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"
+export CC_x86_64_linux_android="$CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER"
+export AR_aarch64_linux_android="$toolchain/llvm-ar"
+export AR_x86_64_linux_android="$toolchain/llvm-ar"
 
 rm -rf "$out/kotlin" "$out/jniLibs"
 build_abi() {

@@ -4,6 +4,8 @@ import SwiftUI
 struct MousseApp: App {
     private let protocolVersion = engineProtocol()
 
+    private let identity = Result { try openMobileIdentity() }
+
     var body: some Scene {
         WindowGroup {
             ZStack {
@@ -18,6 +20,11 @@ struct MousseApp: App {
                         .font(.subheadline.monospacedDigit())
                         .foregroundColor(.white.opacity(0.68))
                         .accessibilityIdentifier("engine-protocol")
+                    if case .failure = identity {
+                        Text("Couldn’t open this device’s key")
+                            .font(.subheadline)
+                            .foregroundColor(.white)
+                    }
                 }
                 .multilineTextAlignment(.center)
                 .padding(24)
