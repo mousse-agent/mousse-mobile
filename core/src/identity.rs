@@ -1,6 +1,6 @@
 use std::{
     path::Path,
-    sync::Arc,
+    sync::{Arc, Mutex, Weak},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -63,12 +63,24 @@ pub struct MobileIdentity {
     signer: Arc<MobileSigner>,
     peers: PeerStore,
     direct: DirectRecordStore,
+    sessions: Mutex<Weak<crate::MobileSessions>>,
 }
 
 impl MobileIdentity {
     pub(crate) fn signer(&self) -> mousse_net_io::SharedSigner {
         self.signer.clone()
     }
+    pub(crate) fn remember_sessions(&self, sessions: &Arc<crate::MobileSessions>) {
+        *self.sessions.lock().unwrap() = Arc::downgrade(sessions);
+    }
+
+    pub(crate) fn peers_changed(&self) {
+        let sessions = self.sessions.lock().unwrap().upgrade();
+        if let Some(sessions) = sessions {
+            let _ = sessions.peers_changed();
+        }
+    }
+
     pub fn peers(&self) -> &PeerStore {
         &self.peers
     }
@@ -120,6 +132,7 @@ impl MobileIdentity {
             }),
             peers: PeerStore::in_dir(dir),
             direct: DirectRecordStore::in_dir(dir),
+            sessions: Mutex::new(Weak::new()),
         }))
     }
 

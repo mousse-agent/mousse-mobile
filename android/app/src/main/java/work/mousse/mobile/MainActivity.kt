@@ -22,6 +22,7 @@ import java.io.File
 import uniffi.mousse_mobile_core.IdentityException
 import uniffi.mousse_mobile_core.InvitationArrival
 import uniffi.mousse_mobile_core.MobilePairing
+import uniffi.mousse_mobile_core.MobileSessions
 
 class MainActivity : ComponentActivity() {
     private val identity by lazy { runCatching { openMobileIdentity(this) } }
@@ -50,6 +51,11 @@ class MainActivity : ComponentActivity() {
         }
         val screen = activeIdentity?.let {
             runCatching { PairingScreenState(this, MobilePairing(it), Build.MODEL) }.getOrNull()
+        }
+        activeIdentity?.let {
+            runCatching { MobileSessions(it, Build.MODEL) }.getOrNull()?.let { sessions ->
+                lifecycle.addObserver(SessionSignals(this, sessions))
+            }
         }
         pairing = screen
         receiveLink(intent)

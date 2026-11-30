@@ -1,4 +1,4 @@
-mod hello;
+pub(crate) mod hello;
 
 use crate::MobileIdentity;
 use mousse_net_core::{
@@ -277,7 +277,7 @@ impl CodeEntry for CodePrompt {
     }
 }
 
-fn runtime() -> Result<&'static Runtime, PairingError> {
+pub(crate) fn runtime() -> Result<&'static Runtime, PairingError> {
     static RUNTIME: OnceLock<Option<Runtime>> = OnceLock::new();
     RUNTIME
         .get_or_init(|| {
@@ -387,7 +387,11 @@ impl MobilePairing {
                 None => PairingStep::Cancelled,
                 Some(Err(error)) => failed(error),
                 Some(Ok((peer, connection))) => {
-                    finish_pairing(peer.identity, peer.name, Some(connection), &device_name).await
+                    let step =
+                        finish_pairing(peer.identity, peer.name, Some(connection), &device_name)
+                            .await;
+                    self.identity.peers_changed();
+                    step
                 }
             };
             publish(&task.status, step);
@@ -640,13 +644,15 @@ impl MobilePairing {
         let step = match result {
             Ok(joined) if joined.end == DirectEnd::Paired => match paired {
                 Some(host) => {
-                    finish_pairing(
+                    let step = finish_pairing(
                         hex(host.identity.as_bytes()),
                         host.name,
                         joined.connection,
                         &name,
                     )
-                    .await
+                    .await;
+                    self.identity.peers_changed();
+                    step
                 }
                 None => failed(PairingError::Internal),
             },

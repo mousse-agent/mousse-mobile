@@ -1,5 +1,10 @@
 mod identity;
 mod pairing;
+mod session;
+mod status;
+pub use session::*;
+pub use status::*;
+
 pub use identity::{IdentityError, MobileIdentity, PlatformIdentitySigner};
 pub use pairing::*;
 

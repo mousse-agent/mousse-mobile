@@ -1,0 +1,428 @@
+use crate::{
+    pairing::{hello, runtime},
+    CallFailure, CallFailureKind, ComputerStatus, ComputerStatusKind, MobileIdentity, PairingError,
+};
+use mousse_net_core::{identity::PublicKey, ErrorCode};
+use mousse_net_io::{
+    caller::{Caller, Search},
+    pipe::{AddrPolicy, LocalRoute, Route},
+    store::PeerRecord,
+    Connection, Limits, NetError, SystemClock,
+};
+use std::{
+    collections::BTreeMap,
+    future::Future,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::{sync::watch, time};
+
+const CONNECT_WAIT: Duration = Duration::from_secs(5);
+const RETRY_MAX: Duration = Duration::from_secs(30);
+
+#[derive(Clone, Default, uniffi::Record)]
+pub struct SessionStatuses {
+    pub revision: u64,
+    pub computers: Vec<ComputerStatus>,
+}
+
+#[derive(Clone)]
+struct Link {
+    kind: ComputerStatusKind,
+    connection: Option<Arc<Connection>>,
+}
+
+impl Link {
+    fn down(kind: ComputerStatusKind) -> Self {
+        Self {
+            kind,
+            connection: None,
+        }
+    }
+}
+
+struct Worker {
+    record: PeerRecord,
+    refresh: watch::Sender<()>,
+    link: watch::Sender<Link>,
+}
+
+struct State {
+    foreground: bool,
+    workers: BTreeMap<String, Worker>,
+}
+
+impl Worker {
+    fn stop(&self) {
+        if let Some(connection) = &self.link.borrow().connection {
+            connection.close(ErrorCode::Cancelled);
+        }
+        self.link
+            .send_replace(Link::down(ComputerStatusKind::Offline));
+    }
+}
+
+impl State {
+    fn stop_all(&mut self) {
+        for (_, worker) in std::mem::take(&mut self.workers) {
+            worker.stop();
+        }
+    }
+}
+
+struct Book {
+    state: Mutex<State>,
+    statuses: watch::Sender<SessionStatuses>,
+}
+
+impl Book {
+    fn publish(&self, state: &State) {
+        let computers = state
+            .workers
+            .values()
+            .map(|worker| ComputerStatus {
+                identity: worker.record.identity.clone(),
+                name: worker.record.name.clone(),
+                kind: worker.link.borrow().kind,
+            })
+            .collect::<Vec<_>>();
+        self.statuses.send_if_modified(|status| {
+            if status.computers == computers {
+                return false;
+            }
+            status.revision += 1;
+            status.computers = computers;
+            true
+        });
+    }
+}
+
+/// Foreground-only, caller-only sessions to saved computers.
+#[derive(uniffi::Object)]
+pub struct MobileSessions {
+    identity: Arc<MobileIdentity>,
+    caller: Arc<Caller>,
+    name: String,
+    book: Arc<Book>,
+}
+
+#[uniffi::export]
+impl MobileSessions {
+    #[uniffi::constructor]
+    pub fn new(
+        identity: Arc<MobileIdentity>,
+        device_name: String,
+    ) -> Result<Arc<Self>, PairingError> {
+        let mut caller = Caller::new(
+            identity.signer(),
+            Arc::new(SystemClock::new()),
+            Limits::DEFAULT,
+        );
+        caller.use_addr_policy(AddrPolicy::for_build()?);
+        let (statuses, _) = watch::channel(SessionStatuses::default());
+        let sessions = Arc::new(Self {
+            identity: identity.clone(),
+            caller: Arc::new(caller),
+            name: device_name,
+            book: Arc::new(Book {
+                state: Mutex::new(State {
+                    foreground: false,
+                    workers: BTreeMap::new(),
+                }),
+                statuses,
+            }),
+        });
+        identity.remember_sessions(&sessions);
+        Ok(sessions)
+    }
+
+    pub fn set_foreground(&self, foreground: bool) -> Result<(), PairingError> {
+        let mut state = self.book.state.lock().unwrap();
+        if state.foreground == foreground {
+            return Ok(());
+        }
+        state.foreground = foreground;
+        if let Err(error) = self.reconcile(&mut state) {
+            state.foreground = false;
+            state.stop_all();
+            self.book.publish(&state);
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub fn peers_changed(&self) -> Result<(), PairingError> {
+        self.reconcile(&mut self.book.state.lock().unwrap())
+    }
+
+    pub fn network_changed(&self) {
+        let state = self.book.state.lock().unwrap();
+        if state.foreground {
+            for worker in state.workers.values() {
+                worker.refresh.send_replace(());
+            }
+        }
+    }
+
+    pub fn statuses(&self) -> SessionStatuses {
+        self.book.statuses.borrow().clone()
+    }
+
+    pub async fn next_statuses(&self, after_revision: u64) -> SessionStatuses {
+        let mut receiver = self.book.statuses.subscribe();
+        receiver
+            .wait_for(|status| status.revision > after_revision)
+            .await
+            .map(|status| status.clone())
+            .unwrap_or_default()
+    }
+}
+
+impl Drop for MobileSessions {
+    fn drop(&mut self) {
+        self.book.state.lock().unwrap().stop_all();
+    }
+}
+
+impl MobileSessions {
+    fn reconcile(&self, state: &mut State) -> Result<(), PairingError> {
+        let peers = self.identity.peers().load()?;
+        let rt = runtime()?;
+        state.workers.retain(|id, worker| {
+            let keep = peers
+                .iter()
+                .any(|peer| peer.identity == *id && same_record(peer, &worker.record))
+                && state.foreground == !worker.refresh.is_closed();
+            if !keep {
+                worker.stop();
+            }
+            keep
+        });
+        for record in peers {
+            if state.workers.contains_key(&record.identity) {
+                continue;
+            }
+            let (refresh, signal) = watch::channel(());
+            let initial = if state.foreground {
+                ComputerStatusKind::Connecting
+            } else {
+                ComputerStatusKind::Offline
+            };
+            let (link, _) = watch::channel(Link::down(initial));
+            if state.foreground {
+                rt.spawn(run_peer(
+                    self.caller.clone(),
+                    self.name.clone(),
+                    record.clone(),
+                    signal,
+                    link.clone(),
+                    self.book.clone(),
+                ));
+            }
+            state.workers.insert(
+                record.identity.clone(),
+                Worker {
+                    record,
+                    refresh,
+                    link,
+                },
+            );
+        }
+        self.book.publish(state);
+        Ok(())
+    }
+
+    /// The single gate for app calls. One invocation issues the supplied operation at
+    /// most once. A write whose result is lost is never replayed on the next path.
+    pub async fn call<T, F, Fut>(
+        &self,
+        identity: &str,
+        write: bool,
+        invoke: F,
+    ) -> Result<T, CallFailure>
+    where
+        F: FnOnce(Arc<Connection>) -> Fut,
+        Fut: Future<Output = Result<T, NetError>>,
+    {
+        let (name, mut link) = {
+            let state = self.book.state.lock().unwrap();
+            let worker = state.workers.get(identity).ok_or_else(|| CallFailure {
+                computer: identity.to_owned(),
+                kind: CallFailureKind::Offline,
+            })?;
+            (worker.record.name.clone(), worker.link.subscribe())
+        };
+        let failed = |kind| CallFailure {
+            computer: name.clone(),
+            kind,
+        };
+        let connection = time::timeout(CONNECT_WAIT, async {
+            loop {
+                let snapshot = link.borrow_and_update().clone();
+                match snapshot.kind {
+                    ComputerStatusKind::Online => {
+                        return snapshot.connection.ok_or(CallFailureKind::Offline)
+                    }
+                    ComputerStatusKind::Offline => return Err(CallFailureKind::Offline),
+                    ComputerStatusKind::AccessDenied => return Err(CallFailureKind::AccessDenied),
+                    ComputerStatusKind::UpdateNeeded => return Err(CallFailureKind::UpdateNeeded),
+                    ComputerStatusKind::Connecting => {}
+                }
+                link.changed().await.map_err(|_| CallFailureKind::Offline)?;
+            }
+        })
+        .await
+        .map_err(|_| failed(CallFailureKind::Connecting))?
+        .map_err(failed)?;
+        let result = time::timeout(Duration::from_secs(15), invoke(connection)).await;
+        let kind = match result {
+            Ok(Ok(value)) => return Ok(value),
+            Ok(Err(error)) => CallFailureKind::from_net(&error),
+            Err(_) => CallFailureKind::DidNotAnswer,
+        };
+        Err(failed(
+            if write
+                && matches!(
+                    kind,
+                    CallFailureKind::Offline | CallFailureKind::DidNotAnswer
+                )
+            {
+                CallFailureKind::MayHaveHappened
+            } else {
+                kind
+            },
+        ))
+    }
+}
+
+fn same_record(a: &PeerRecord, b: &PeerRecord) -> bool {
+    a.name == b.name
+        && a.routes == b.routes
+        && a.addresses == b.addresses
+        && a.last_route == b.last_route
+}
+
+fn candidates(record: &PeerRecord) -> Search {
+    let mut routes = Vec::new();
+    for hint in record
+        .last_route
+        .iter()
+        .chain(&record.addresses)
+        .chain(&record.routes)
+    {
+        if let Ok(route @ Route::Tcp { .. }) = Route::parse(hint) {
+            if let Some(route) = LocalRoute::from_route(route) {
+                if !routes.contains(&route) {
+                    routes.push(route);
+                }
+            }
+        }
+    }
+    Search::of(routes)
+}
+
+fn update(book: &Book, sender: &watch::Sender<Link>, link: Link) {
+    let state = book.state.lock().unwrap();
+    if state
+        .workers
+        .values()
+        .any(|worker| worker.link.same_channel(sender))
+    {
+        sender.send_replace(link);
+        book.publish(&state);
+    }
+}
+
+async fn run_peer(
+    caller: Arc<Caller>,
+    name: String,
+    record: PeerRecord,
+    mut signal: watch::Receiver<()>,
+    link: watch::Sender<Link>,
+    book: Arc<Book>,
+) {
+    use ComputerStatusKind::*;
+    let Ok(pin) = record.pin() else {
+        update(&book, &link, Link::down(Offline));
+        return;
+    };
+    let mut retry = Duration::from_secs(1);
+    loop {
+        if signal.has_changed().is_err() {
+            return;
+        }
+        signal.borrow_and_update();
+        update(&book, &link, Link::down(Connecting));
+        let opened = tokio::select! {
+            biased;
+            wake = signal.changed() => {
+                if wake.is_err() { return; }
+                retry = Duration::from_secs(1);
+                continue;
+            }
+            result = open(&caller, candidates(&record), pin, &name) => result,
+        };
+        let kind = match opened {
+            Ok(connection) => {
+                retry = Duration::from_secs(1);
+                let connection = Arc::new(connection);
+                update(
+                    &book,
+                    &link,
+                    Link {
+                        kind: Online,
+                        connection: Some(connection.clone()),
+                    },
+                );
+                let reason = tokio::select! {
+                    biased;
+                    wake = signal.changed() => {
+                        connection.close(ErrorCode::Cancelled);
+                        update(&book, &link, Link::down(Connecting));
+                        if wake.is_err() { return; }
+                        continue;
+                    }
+                    reason = connection.closed() => reason,
+                };
+                CallFailureKind::from_net(&connection.closed_error(reason)).status()
+            }
+            Err(error) => error.status(),
+        };
+        update(&book, &link, Link::down(kind));
+        tokio::select! {
+            wake = signal.changed() => {
+                if wake.is_err() { return; }
+                retry = Duration::from_secs(1);
+            }
+            _ = time::sleep(retry), if kind == Offline => {
+                retry = (retry * 2).min(RETRY_MAX);
+            }
+        }
+    }
+}
+
+async fn open(
+    caller: &Caller,
+    search: Search,
+    pin: PublicKey,
+    name: &str,
+) -> Result<Connection, CallFailureKind> {
+    let (connection, _) = caller
+        .search(search, pin)
+        .await
+        .map_err(|error| CallFailureKind::from_net(&error))?;
+    hello::exchange(&connection, name)
+        .await
+        .map_err(|error| match error {
+            PairingError::NeedsUpdate => CallFailureKind::UpdateNeeded,
+            PairingError::NotAuthorized => CallFailureKind::AccessDenied,
+            PairingError::Busy => CallFailureKind::Busy,
+            _ => CallFailureKind::Offline,
+        })?;
+    if caller.is_reopening(&connection) {
+        caller
+            .reopened(&connection)
+            .map_err(|error| CallFailureKind::from_net(&error))?;
+    }
+    Ok(connection)
+}
