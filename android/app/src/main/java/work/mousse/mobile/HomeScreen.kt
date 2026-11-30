@@ -480,6 +480,7 @@ internal fun BotRow(bot: MobileHomeBot, home: MobileHome, now: Long, several: Bo
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun BotsTab(view: MobileHomeView, home: MobileHome, query: String, setQuery: (String) -> Unit, open: (MobileHomeBot) -> Unit) {
     val now = rememberNow()
