@@ -42,7 +42,7 @@ import uniffi.mousse_mobile_core.heldHostRows
 import uniffi.mousse_mobile_core.MobileThread
 
 @Composable
-internal fun ThreadScreen(sessions: MobileSessions, computer: String, thread: String) {
+internal fun ThreadScreen(sessions: MobileSessions, computer: String, thread: String, computerName: String = "") {
     val workspace = remember(sessions, computer, thread) { MobileWorkspace(sessions, computer, thread) }
     var showingFiles by rememberSaveable(computer, thread) { mutableStateOf(false) }
     if (showingFiles) {
@@ -90,6 +90,7 @@ internal fun ThreadScreen(sessions: MobileSessions, computer: String, thread: St
     }
     val controls = remember(watcher) { watcher?.controls() }
     Column(Modifier.fillMaxWidth()) {
+        if (computerName.isNotEmpty()) Text(computerName, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.labelMedium)
         TextButton(onClick = { showingFiles = true }) { Text("Files") }
         current?.failure?.let { Text(current.reason ?: it.label, Modifier.padding(16.dp)) }
         if (current?.working == true) Text("Working…", Modifier.padding(16.dp))
@@ -144,7 +145,7 @@ internal fun ThreadScreen(sessions: MobileSessions, computer: String, thread: St
                     }
                 }
             }
-            if (current.loaded) ThreadComposer(composer, current.working, controls, current.runId)
+            if (current.loaded) ThreadComposer(composer, current.working, controls, current.runId, settings = current, computer = computer)
         }
     }
 }

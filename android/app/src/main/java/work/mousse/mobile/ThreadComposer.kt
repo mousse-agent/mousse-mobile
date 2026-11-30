@@ -35,6 +35,7 @@ import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uniffi.mousse_mobile_core.MobileConversation
 import uniffi.mousse_mobile_core.MobileComposer
 import uniffi.mousse_mobile_core.MobileMedia
 import uniffi.mousse_mobile_core.MobilePhoto
@@ -55,12 +56,15 @@ internal fun ThreadComposer(
     runId: String? = null,
     enabled: Boolean = true,
     photoLimit: Int = 16,
+    settings: MobileConversation? = null,
+    computer: String = "",
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var text by remember(composer) { mutableStateOf("") }
     var photos by remember(composer) { mutableStateOf(emptyList<MobilePhoto>()) }
     var pending by remember(composer) { mutableStateOf(composer.hasPending()) }
+    var savingSettings by remember(composer) { mutableStateOf(false) }
     var sending by remember(composer) { mutableStateOf(false) }
     var notice by remember(composer) { mutableStateOf<String?>(null) }
     var discarding by remember(composer) { mutableStateOf(false) }
@@ -97,6 +101,11 @@ internal fun ThreadComposer(
     Column(Modifier.fillMaxWidth().padding(horizontal = MousseSpacing.small)
         .background(MaterialTheme.colorScheme.surfaceContainer, MousseSpacing.bubble)
         .padding(MousseSpacing.small)) {
+        if (controls != null && settings != null) {
+            ComposerSettings(controls, settings, computer, enabled && !sending && !pending, savingSettings) {
+                savingSettings = it
+            }
+        }
         notice?.let { Text(it) }
         if (enabled && pending && !sending) {
             TextButton(onClick = { discarding = true }) { Text("Discard pending message") }
@@ -119,7 +128,7 @@ internal fun ThreadComposer(
             if (photoLimit > 0) TextButton(enabled = enabled && !pending && !sending && photos.size < photoLimit, onClick = { pick.launch("image/*") }) {
                 Text("Attach photos")
             }
-            Button(enabled = enabled && !sending && (pending || text.isNotBlank() || photos.isNotEmpty()), onClick = {
+            Button(enabled = enabled && !savingSettings && !sending && (pending || text.isNotBlank() || photos.isNotEmpty()), onClick = {
                 sending = true
                 notice = null
                 setSendTracing(android.util.Log.isLoggable("MousseSend", android.util.Log.DEBUG))
@@ -145,7 +154,7 @@ internal fun ThreadComposer(
             }
         }
         if (working && controls != null && runId != null && !pending && photos.isEmpty()) {
-            TextButton(enabled = !sending && text.isNotBlank(), onClick = {
+            TextButton(enabled = !savingSettings && !sending && text.isNotBlank(), onClick = {
                 sending = true
                 notice = null
                 val draft = text

@@ -6,8 +6,6 @@ struct ThreadControls: View {
     let state: MobileConversation
     @State private var busy = false
     @State private var failure: String?
-    @State private var picking = false
-    @State private var models: MobileModels?
 
     var body: some View {
         if let failure { Text(failure).foregroundStyle(.secondary) }
@@ -16,30 +14,6 @@ struct ThreadControls: View {
                 .disabled(busy)
 
         }
-        Button(state.modelId.map { "Model: \($0)" } ?? "Choose model") { picking = true }
-            .disabled(busy || state.failure != nil || !state.loaded)
-            .sheet(isPresented: $picking, onDismiss: { models = nil }) {
-                NavigationView {
-                    List {
-                        if let models {
-                            if let failure = models.failure {
-                                Text(failure.reason)
-                            } else if models.choices.isEmpty {
-                                Text("No models available")
-                            }
-                            ForEach(Array(models.choices.enumerated()), id: \.offset) { _, model in
-                                Button(model.label) {
-                                    let revision = state.settingsRevision
-                                    picking = false
-                                    perform { await controls.setModel(model: model, revision: revision) }
-                                }
-                            }
-                        } else {
-                            ProgressView("Loading models…")
-                        }
-                    }.mousseList().navigationTitle("Choose model")
-                }.task { await watchModels() }
-            }
         ForEach(state.requests, id: \.id) { request in
             ThreadRequestCard(request: request, busy: busy) { answer in
                 perform { await controls.answer(request: request.id, selections: answer) }
@@ -57,30 +31,6 @@ struct ThreadControls: View {
         }
     }
 
-    private func watchModels() async {
-        do {
-            let catalog = try controls.watchCatalog()
-            defer { catalog.stop() }
-            await withTaskCancellationHandler {
-                var next = catalog.current()
-                var refresh = true
-                while !Task.isCancelled {
-                    if let failure = next.failure {
-                        models = MobileModels(revision: nil, choices: [], failure: MobileActionFailure(
-                            kind: failure, reason: next.reason ?? failure.label
-                        ))
-                        refresh = true
-                    } else if next.loaded && (refresh || models?.revision != next.modelRevision) {
-                        models = await controls.models(revision: next.modelRevision)
-                        refresh = false
-                    }
-                    next = await catalog.next(after: next.revision)
-                }
-            } onCancel: { catalog.stop() }
-        } catch {
-            failure = "Couldn’t load models."
-        }
-    }
 }
 
 private struct ThreadRequestCard: View {

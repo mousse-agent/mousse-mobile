@@ -155,7 +155,7 @@ impl MobileRequest {
 
 // UniFFI polls these futures on the Swift or Kotlin executor. Enter the
 // core's reactor for each poll, without holding a runtime guard across an await.
-async fn on_core_runtime<T>(future: impl Future<Output = T>) -> Result<T, RpcError> {
+pub(super) async fn on_core_runtime<T>(future: impl Future<Output = T>) -> Result<T, RpcError> {
     let runtime = crate::pairing::runtime().map_err(|_| RpcError::protocol())?;
     let mut future = std::pin::pin!(future);
     Ok(poll_fn(|context| {
@@ -209,13 +209,39 @@ pub struct MobileModel {
     pub id: String,
     pub label: String,
     pub provider: String,
+    pub provider_label: String,
     pub instance: Option<String>,
+    pub efforts: Vec<String>,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct MobileModelSelection {
+    pub id: String,
+    pub provider: Option<String>,
+    pub instance: Option<String>,
+    pub effort: Option<String>,
+}
+
+impl MobileModelSelection {
+    pub(super) fn parse(value: &Value) -> Option<Self> {
+        Some(Self {
+            id: value["model"].as_str()?.to_owned(),
+            provider: value["llmProvider"].as_str().map(str::to_owned),
+            instance: value["instanceId"].as_str().map(str::to_owned),
+            effort: value["effort"].as_str().map(str::to_owned),
+        })
+    }
+}
+
+const ACCESS: [&str; 4] = ["ask", "accept_edits", "auto", "full"];
 
 #[derive(Clone, Debug, Default, uniffi::Record)]
 pub struct MobileModels {
     pub revision: Option<String>,
     pub choices: Vec<MobileModel>,
+    pub default_model: Option<MobileModelSelection>,
+    pub default_access: Option<String>,
+    pub access_choices: Vec<String>,
     pub failure: Option<MobileActionFailure>,
 }
 
@@ -340,6 +366,7 @@ impl MobileThreadActions {
                     .as_array()
                     .into_iter()
                     .flatten()
+                    .take(128)
                     .flat_map(|provider| {
                         provider["models"]
                             .as_array()
@@ -349,20 +376,48 @@ impl MobileThreadActions {
                                 let id = model["id"].as_str()?;
                                 Some(MobileModel {
                                     id: id.into(),
-                                    label: format!(
-                                        "{} · {}",
-                                        provider["label"].as_str().unwrap_or_default(),
-                                        model["label"].as_str().unwrap_or(id)
-                                    ),
+                                    label: model["label"].as_str().unwrap_or(id).into(),
                                     provider: provider["id"].as_str()?.into(),
+                                    provider_label: provider["label"]
+                                        .as_str()
+                                        .or_else(|| provider["id"].as_str())?
+                                        .into(),
                                     instance: provider["instanceId"].as_str().map(str::to_owned),
+                                    efforts: model["efforts"]
+                                        .as_array()
+                                        .into_iter()
+                                        .flatten()
+                                        .filter_map(Value::as_str)
+                                        .filter(|effort| !effort.is_empty() && effort.len() <= 64)
+                                        .take(16)
+                                        .map(str::to_owned)
+                                        .collect(),
                                 })
                             })
                     })
+                    .take(4096)
                     .collect();
+                let permission = &value["permission"];
+                let default_access = permission["defaultMode"]
+                    .as_str()
+                    .filter(|mode| ACCESS.contains(mode))
+                    .map(str::to_owned);
+                let access_choices = permission["limit"]
+                    .as_str()
+                    .and_then(|limit| ACCESS.iter().position(|mode| *mode == limit))
+                    .map(|index| {
+                        ACCESS[..=index]
+                            .iter()
+                            .map(|mode| (*mode).to_owned())
+                            .collect()
+                    })
+                    .unwrap_or_default();
                 MobileModels {
                     revision,
                     choices,
+                    default_model: MobileModelSelection::parse(&value["defaultModel"]),
+                    default_access,
+                    access_choices,
                     failure: None,
                 }
             }
@@ -393,6 +448,7 @@ impl MobileThreadActions {
     pub async fn set_model(
         &self,
         model: MobileModel,
+        effort: Option<String>,
         revision: Option<u64>,
     ) -> Option<MobileActionFailure> {
         async {
@@ -401,11 +457,28 @@ impl MobileThreadActions {
             if let Some(instance) = model.instance {
                 model_json["instanceId"] = json!(instance);
             }
+            if let Some(effort) = effort {
+                model_json["effort"] = json!(effort);
+            }
             let mut args = json!({"threadId":self.thread, "model":model_json});
             if let Some(revision) = revision {
                 args["ifRevision"] = json!(revision);
             }
             self.write("routed.threads.setModel", args, id, None).await
+        }
+        .await
+        .err()
+    }
+    pub async fn set_access(&self, mode: String, revision: u64) -> Option<MobileActionFailure> {
+        async {
+            let id = rpc::request_id()?;
+            self.write(
+                "routed.threads.setPermissionMode",
+                json!({"threadId":self.thread, "mode":mode, "ifRevision":revision}),
+                id,
+                None,
+            )
+            .await
         }
         .await
         .err()

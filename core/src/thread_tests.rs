@@ -175,3 +175,50 @@ fn a_live_request_is_cleared_and_cannot_move_between_threads() {
         .unwrap();
     assert!(state.requests.is_empty());
 }
+
+#[test]
+fn thread_settings_follow_snapshot_and_metadata() {
+    let mut projection = Projection::default();
+    let mut initial = snapshot(json!([]));
+    initial["thread"]["modelOverride"] = json!({
+        "model": "example",
+        "llmProvider": "provider",
+        "instanceId": "account-one",
+        "effort": "low"
+    });
+    initial["thread"]["permissionMode"] = json!("ask");
+    initial["thread"]["settingsRevision"] = json!(8);
+    projection.install(&initial, "thread-1").unwrap();
+    let (send, view) = watch::channel(MobileConversation::default());
+    projection.publish(&send);
+    assert_eq!(
+        view.borrow().model.as_ref().unwrap().effort.as_deref(),
+        Some("low")
+    );
+    assert_eq!(view.borrow().access.as_deref(), Some("ask"));
+
+    let mut metadata = initial["thread"].clone();
+    metadata["modelOverride"]["instanceId"] = json!("account-two");
+    metadata["modelOverride"]["effort"] = json!("high");
+    metadata["permissionMode"] = json!("accept_edits");
+    metadata["settingsRevision"] = json!(9);
+    projection
+        .event(
+            &event("thread.metadata", json!({"thread": metadata})),
+            "thread-1",
+            false,
+        )
+        .unwrap();
+    projection.publish(&send);
+    let updated = view.borrow();
+    assert_eq!(updated.settings_revision, Some(9));
+    assert_eq!(
+        updated.model.as_ref().unwrap().instance.as_deref(),
+        Some("account-two")
+    );
+    assert_eq!(
+        updated.model.as_ref().unwrap().effort.as_deref(),
+        Some("high")
+    );
+    assert_eq!(updated.access.as_deref(), Some("accept_edits"));
+}

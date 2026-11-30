@@ -10,7 +10,10 @@ struct ThreadComposer: View {
     var enabled = true
     var photoLimit = 16
     var onFocusChange: (Bool) -> Void = { _ in }
+    var settings: MobileConversation?
+    var computer = ""
     @FocusState private var messageFocused: Bool
+    @State private var savingSettings = false
     @State private var text = ""
     @State private var photos: [MobilePhoto] = []
     @State private var picking = false
@@ -21,6 +24,9 @@ struct ThreadComposer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if let controls, let settings {
+                ComposerSettings(controls: controls, state: settings, computer: computer, enabled: !sending && !pending, saving: $savingSettings)
+            }
             if let notice { Text(notice).font(.caption) }
             ForEach(photos, id: \.path) { photo in
                 Button {
@@ -66,7 +72,7 @@ struct ThreadComposer: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(sending || (!pending && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && photos.isEmpty))
+                .disabled(savingSettings || sending || (!pending && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && photos.isEmpty))
             }
             if working, let controls, let runId, !pending, photos.isEmpty {
                 Button("Steer") {
@@ -83,7 +89,7 @@ struct ThreadComposer: View {
                         }
                     }
                 }
-                .disabled(sending || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(savingSettings || sending || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         .onChange(of: messageFocused, perform: onFocusChange)
