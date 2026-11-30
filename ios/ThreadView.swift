@@ -179,6 +179,8 @@ struct ThreadView: View {
         .navigationTitle(thread.title)
         .navigationBarTitleDisplayMode(.inline)
         .mousseDetailBar()
+        // A thread link in it opens that thread over it; Back comes back (ThreadLinks.swift).
+        .opensThreadLinks(sessions: sessions, computer: computer)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 1) {

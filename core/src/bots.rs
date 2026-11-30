@@ -75,6 +75,8 @@ pub struct MobileBotView {
     pub messages: Vec<MobileBotMessage>,
     pub reply: Option<String>,
     pub activity: Option<String>,
+    /// One bot's chat: what the bot does now, for its panel (`bot_panel.rs`). Absent in the bots list.
+    pub live: Option<super::MobileBotLive>,
     pub failure: Option<CallFailureKind>,
     pub reason: Option<String>,
 }
@@ -412,6 +414,7 @@ impl Projection {
             }
             next.view.bots.push(row(&value["bot"])?);
             next.view.activity = optional_text(&value["bot"]["activity"]["text"], 192);
+            next.view.live = Some(super::bot_panel::live(&value["bot"]));
             next.activation = value["bot"]["chat"]["activationId"]
                 .as_str()
                 .map(str::to_owned);
@@ -544,6 +547,7 @@ impl Projection {
                 }
                 self.view.bots = vec![row(&data["bot"])?];
                 self.view.activity = optional_text(&data["bot"]["activity"]["text"], 192);
+                self.view.live = Some(super::bot_panel::live(&data["bot"]));
                 self.activation = data["bot"]["chat"]["activationId"]
                     .as_str()
                     .map(|id| limited(id, 128));
@@ -551,6 +555,9 @@ impl Projection {
             (Some("bots.activity"), true) => {
                 self.view.activity = optional_text(&data["chip"]["text"], 192)
                     .or_else(|| optional_text(&data["status"], 192));
+                if let Some(live) = self.view.live.as_mut() {
+                    live.browsing = super::bot_panel::browsing(&data["chip"]);
+                }
             }
             (Some("bots.reply"), true) => return Ok(self.reply(data)),
             _ => return Ok(false),

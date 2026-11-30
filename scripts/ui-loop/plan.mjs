@@ -65,4 +65,25 @@ export const plan = [
       },
     }],
   },
+  // The bot panel (docs/phone-bot-panel.md): each section, a nested child-thread tree, the browser's small window,
+  // a thread link opening over the chat, and the swipe that brings the panel in.
+  { name: "bot-panel-now", route: "studio/bot/b-plusie/now" },
+  {
+    name: "bot-panel-tree", route: "studio/bot/b-plusie/now",
+    steps: [
+      { tap: "^Show what Fix flaky pairing test started$", settle: 800 },
+      { tap: "^Show what Read the pairing logs started$", settle: 800 },
+      { tap: "^Show what Compare with last week.s run started$", settle: 800 },
+    ],
+  },
+  { name: "bot-panel-browser", route: "studio/bot/b-plusie/browser" },
+  { name: "bot-panel-limits", route: "studio/bot/b-plusie/limits" },
+  { name: "bot-panel-settings", route: "studio/bot/b-plusie/settings" },
+  { name: "bot-panel-about", route: "studio/bot/b-plusie/about" },
+  { name: "bot-mini-player", route: "studio/bot/b-plusie/mini" },
+  { name: "bot-thread-link", route: "studio/bot/b-plusie", steps: [{ tap: "^the pairing fix$", settle: 1200 }] },
+  {
+    name: "bot-panel-swipe", route: "studio/bot/b-plusie", themes: ["dark"],
+    steps: [{ record: { name: "swipe", seconds: 4, steps: [{ swipe: "left" }, { wait: 1200 }, { back: true }] } }],
+  },
 ];

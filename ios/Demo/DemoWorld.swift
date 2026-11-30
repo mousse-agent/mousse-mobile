@@ -70,6 +70,7 @@ final class DemoWorld: @unchecked Sendable {
     private let lock = NSLock()
     lazy var sessions: MobileSessions = DemoSessions(world: self)
     lazy var core: CoreObjects = DemoCore(world: self)
+    lazy var panels = DemoPanels(data: data.object("botPanels") ?? [:], folder: folder)
 
     init?(empty: Bool) {
         guard let folder = Bundle.main.resourceURL?.appendingPathComponent("demo"),
@@ -127,7 +128,7 @@ final class DemoWorld: @unchecked Sendable {
                          appearance: $0.text("appearance") ?? "", faceLayers: $0.strings("faceLayers"),
                          description: $0.text("description"), status: $0.text("status"), state: $0.text("state"),
                          lastOutcome: $0.text("lastOutcome"), faceDrawn: $0.flag("faceDrawn"))
-        }
+        }.map { panels.row($0) }
         let chat = bot.flatMap { data.object("botChats")?.object($0) } ?? [:]
         return MobileBotView(
             revision: 1, loaded: value.flag("loaded", true), canSend: value.flag("canSend"), canAttach: value.flag("canAttach"),
@@ -135,8 +136,8 @@ final class DemoWorld: @unchecked Sendable {
             messages: chat.objects("messages").map {
                 MobileBotMessage(id: $0.text("id") ?? "", owner: $0.flag("owner"), text: $0.text("text") ?? "",
                                  placeholder: $0.text("placeholder"), sendKeys: [], card: Self.card($0.object("card")))
-            },
-            reply: nil, activity: chat.text("activity"), failure: nil, reason: nil)
+            } + panels.messages(bot),
+            reply: nil, activity: chat.text("activity"), live: bot.flatMap { panels.live($0) }, failure: nil, reason: nil)
     }
 
     func chat(_ computer: String, bot: String?) -> DemoState<MobileBotView> {
@@ -301,6 +302,12 @@ private final class DemoCore: CoreObjects, @unchecked Sendable {
     override func workspace(_ sessions: MobileSessions, computer: String, thread: String) -> MobileWorkspace { DemoWorkspace(world: world) }
     override func bots(_ sessions: MobileSessions, computer: String, bot: String?) throws -> MobileBots { DemoBots(world.chat(computer, bot: bot)) }
     override func threadStart(_ sessions: MobileSessions, computer: String) -> MobileThreadStart { DemoStart(world: world) }
+    override func botPanel(_ sessions: MobileSessions, computer: String, bot: String) -> MobileBotPanel {
+        world.panels.panel(bot: bot, chat: world.chat(computer, bot: bot))
+    }
+    override func botBrowser(_ sessions: MobileSessions, computer: String, bot: String, width: UInt32, fps: UInt32) throws -> MobileBotBrowser {
+        world.panels.browser(bot: bot, fps: fps)
+    }
 }
 
 private final class DemoSessions: MobileSessions, @unchecked Sendable {

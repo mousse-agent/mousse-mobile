@@ -20,6 +20,14 @@ struct BotsView: View {
     /// Replies parsed off the main thread grow their rows; until this time each one keeps the end in view.
     @State private var settleUntil = Date.distantPast
     @State private var repliesParsed = 0
+    /// The bot's panel (docs/phone-bot-panel.md): pushed from the top bar, the info button or a left swipe on the chat.
+    @State private var showingPanel = false
+    @State private var section: BotPanelSection = .now
+    /// The bot's browser in a small window over the chat.
+    @State private var watching = false
+    @State private var mini: BrowserShown?
+    @State private var started = false
+    @Environment(\.botPanelStart) private var panelStart
 
     private var confirmed: [String] { state?.messages.flatMap(\.sendKeys) ?? [] }
     private var outgoing: [MobileOutgoing] {
@@ -53,9 +61,21 @@ struct BotsView: View {
         } else {
             BotReply(profile: chatProfile, picture: chatFace, text: message.text, placeholder: message.placeholder) {
                 card(message)
+                ThreadLinkRows(links: threadLinks(text: message.text), describe: describe)
                 if !message.text.isEmpty { CopyButton(text: message.text).padding(.leading, -12) }
             }
         }
+    }
+
+    /// What the bot calls a thread it started, and how it stands, for a link to it.
+    private func describe(_ link: MobileThreadLink) -> LinkedThread? {
+        guard link.node == nil, let thread = state?.live?.threads.first(where: { $0.id == link.thread }) else { return nil }
+        return LinkedThread(title: thread.title, status: thread.label, tone: thread.tone.tone)
+    }
+
+    private func openPanel() {
+        guard chatProfile != nil else { return }
+        showingPanel = true
     }
 
     /// A bot's ask, question or held action under its message, answered through the bots watch.
@@ -192,6 +212,7 @@ struct BotsView: View {
             .listStyle(.plain)
             .environment(\.defaultMinListRowHeight, 1)
             .mousseList()
+            .detailPanelSwipe(.opens) { openPanel() }
             .onChange(of: outgoing.last?.id) { id in
                 if id != nil { scroll.scrollTo("latest-bot-message", anchor: .bottom) }
             }
@@ -254,18 +275,68 @@ struct BotsView: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 if let profile = chatProfile {
-                    HStack(spacing: 10) {
-                        BotFace(row: profile, picture: chatFace, size: MousseTokens.faceHeader, happy: happy[profile.id] != nil)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(profile.name).font(MousseType.headline).foregroundStyle(MousseColor.text).lineLimit(1)
-                            if profile.state != nil, let line = BotLine(bot: profile) {
-                                Text(line.text).font(MousseType.caption).foregroundStyle(line.tone.color).lineLimit(1)
+                    // The face, name and status line are one big target, as WhatsApp's chat header.
+                    Button(action: openPanel) {
+                        HStack(spacing: 10) {
+                            BotFace(row: profile, picture: chatFace, size: MousseTokens.faceHeader, happy: happy[profile.id] != nil)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(profile.name).font(MousseType.headline).foregroundStyle(MousseColor.text).lineLimit(1)
+                                if profile.state != nil, let line = BotLine(bot: profile) {
+                                    Text(line.text).font(MousseType.caption).foregroundStyle(line.tone.color).lineLimit(1)
+                                }
                             }
                         }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                     .accessibilityElement(children: .combine)
-                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityAddTraits([.isHeader, .isButton])
+                    .accessibilityHint("Opens \(profile.name)’s panel")
                 }
+            }
+            ToolbarItem(placement: .navigationBarTrailing) {
+                if let profile = chatProfile {
+                    IconButton(icon: MousseIcons.info, label: "About \(profile.name)", color: MousseColor.text, action: openPanel)
+                }
+            }
+        }
+        .background {
+            NavigationLink(isActive: $showingPanel) {
+                if let profile = chatProfile {
+                    BotPanelView(sessions: sessions, computer: computer, bot: profile, picture: chatFace, section: $section) {
+                        watching = true
+                        showingPanel = false
+                    }
+                }
+            } label: { EmptyView() }
+        }
+        .overlay {
+            if watching, let profile = chatProfile {
+                BrowserMiniPlayer(shown: mini, botName: profile.name) {
+                    section = .browser
+                    showingPanel = true
+                } close: {
+                    watching = false
+                }
+            }
+        }
+        // One watch at a time: while the panel is open it watches the browser itself, at the full rate.
+        .task(id: watching && !showingPanel) {
+            guard watching, !showingPanel, let bot else { mini = nil; return }
+            await watchBotBrowser(core, sessions, computer: computer, bot: bot.id, watch: .mini) { mini = $0 }
+        }
+        .opensThreadLinks(sessions: sessions, computer: computer) { link in
+            link.node == nil ? state?.live?.threads.first { $0.id == link.thread }?.title : nil
+        }
+        .onAppear {
+            guard !started else { return }
+            started = true
+            if panelStart == "mini" {
+                watching = true
+            } else if let start = BotPanelSection(name: panelStart) {
+                section = start
+                showingPanel = true
             }
         }
         .task(id: chatProfile.map { BotFace.key(owner: computer, row: $0) + ($0.faceDrawn ? "/drawn" : "") }) {

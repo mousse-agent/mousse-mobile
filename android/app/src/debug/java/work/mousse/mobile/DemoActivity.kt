@@ -78,7 +78,9 @@ class DemoActivity : ComponentActivity() {
                 if (parts.firstOrNull() == "components") {
                     Gallery(parts.getOrNull(1))
                 } else {
-                    CompositionLocalProvider(LocalCoreObjects provides world.core) {
+                    // studio/bot/b-plusie/<section> opens the bot's panel there; …/mini shows the browser's small window.
+                    val panel = parts.getOrNull(3)?.takeIf { parts.getOrNull(1) == "bot" }
+                    CompositionLocalProvider(LocalCoreObjects provides world.core, LocalBotPanelStart provides panel) {
                         MousseApp(screen, world.sessions, showingPairing, { showingPairing = it }, start = start)
                     }
                 }

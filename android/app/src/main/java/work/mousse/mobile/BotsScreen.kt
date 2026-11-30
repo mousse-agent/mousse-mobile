@@ -26,7 +26,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,11 +40,14 @@ import androidx.compose.ui.unit.dp
 import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import uniffi.mousse_mobile_core.MobileBotRow
 import uniffi.mousse_mobile_core.MobileBotView
 import uniffi.mousse_mobile_core.MobileBots
 import uniffi.mousse_mobile_core.MobileComposer
 import uniffi.mousse_mobile_core.MobileSessions
+import uniffi.mousse_mobile_core.MobileThreadLink
+import uniffi.mousse_mobile_core.threadLinks
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -126,6 +132,44 @@ internal fun BotsScreen(
     }
     val c = Mousse.colors
     val name = profile?.name ?: botName
+    val start = LocalBotPanelStart.current
+    val panelState = rememberDetailPanelState(open = start != null && start != "mini")
+    val scope = rememberCoroutineScope()
+    val animated = !Mousse.reduceMotion
+    var section by rememberSaveable(computer, botId) {
+        mutableStateOf(BotPanelSection.entries.firstOrNull { it.name.equals(start, ignoreCase = true) } ?: BotPanelSection.Now)
+    }
+    var watching by rememberSaveable(computer, botId) { mutableStateOf(start == "mini") }
+    val panel = remember(sessions, computer, botId) { core.botPanel(sessions, computer, botId) }
+    val openPanel: () -> Unit = { scope.launch { panelState.open(animated) } }
+    val launched = view?.live?.threads.orEmpty()
+    val describe: (MobileThreadLink) -> LinkedThread? = { link ->
+        launched.firstOrNull { it.id == link.thread && link.node == null }?.let { LinkedThread(it.title, it.label, it.tone.tone) }
+    }
+    ThreadLinkHost(sessions, computer, titleOf = { link -> describe(link)?.title }) {
+    // One watch at a time: the panel's Browser at full rate, else the small window, and neither under an opened thread.
+    val threadOver = LocalThreadOver.current
+    val browserWatch = when {
+        panelState.open && section == BotPanelSection.Browser && !threadOver -> BrowserWatch.Full
+        watching && !panelState.visible && !threadOver -> BrowserWatch.Mini
+        else -> null
+    }
+    val browser = rememberBotBrowser(sessions, computer, botId, browserWatch)
+    DetailPanelHost(
+        panelState,
+        panel = {
+            if (profile != null) {
+                BotPanel(
+                    computer, profile, chatFace, profile.id in happy, view?.live, view?.activity, panel, section, { section = it },
+                    browser, close = { scope.launch { panelState.close(animated) } },
+                    keepWatching = {
+                        watching = true
+                        scope.launch { panelState.close(animated) }
+                    },
+                )
+            }
+        },
+    ) {
     Screen {
         DetailBar(
             name, back,
@@ -133,8 +177,11 @@ internal fun BotsScreen(
             subtitle = profile?.takeIf { it.state != null }?.let(::botLine)?.let { line ->
                 { Text(line.text, style = Mousse.type.caption, color = line.tone.color(), maxLines = 1, overflow = TextOverflow.Ellipsis) }
             },
+            actions = { if (profile != null) IconButton(MousseIcons.info, "About ${profile.name}", openPanel) },
+            onTitleClick = profile?.let { { openPanel() } },
+            titleClickLabel = "Open ${name}’s panel",
         )
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        Box(Modifier.weight(1f).fillMaxWidth().detailPanelSwipe(panelState, scope, opens = true, animated = animated, enabled = profile != null)) {
             when {
                 fault -> StateView(MousseIcons.alert, "Couldn’t load bots.", tone = Tone.Danger)
                 view?.failure != null -> {
@@ -170,6 +217,8 @@ internal fun BotsScreen(
                         } else {
                             BotReply(profile, chatFace, message.text, message.placeholder) {
                                 card()
+                                val links = remember(message.text) { threadLinks(message.text) }
+                                ThreadLinkRows(links, describe)
                                 if (message.text.isNotEmpty()) CopyButton { message.text }
                             }
                         }
@@ -187,7 +236,20 @@ internal fun BotsScreen(
         ThreadComposer(composer, working = false, enabled = view?.canSend == true && !fault,
             photoLimit = if (view?.canAttach == true) 10 else 0)
     }
+    if (watching && profile != null) {
+        BrowserMiniPlayer(browser, profile.name,
+            expand = {
+                section = BotPanelSection.Browser
+                openPanel()
+            },
+            close = { watching = false })
+    }
+    }
+    }
 }
+
+/** Debug demo mode only: where a bot chat's panel starts (a section's name, or `mini` for the browser's small window). */
+internal val LocalBotPanelStart = staticCompositionLocalOf<String?> { null }
 
 @Composable
 private fun BotDetail(bot: MobileBotRow) {

@@ -27,6 +27,12 @@ class CoreObjects: @unchecked Sendable {
     func threadStart(_ sessions: MobileSessions, computer: String) -> MobileThreadStart {
         MobileThreadStart(sessions: sessions, computer: computer)
     }
+    func botPanel(_ sessions: MobileSessions, computer: String, bot: String) -> MobileBotPanel {
+        MobileBotPanel(sessions: sessions, computer: computer, bot: bot)
+    }
+    func botBrowser(_ sessions: MobileSessions, computer: String, bot: String, width: UInt32, fps: UInt32) throws -> MobileBotBrowser {
+        try MobileBotBrowser(sessions: sessions, computer: computer, bot: bot, width: width, fps: fps)
+    }
 }
 
 private struct CoreObjectsKey: EnvironmentKey {

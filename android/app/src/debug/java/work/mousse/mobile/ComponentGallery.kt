@@ -1,5 +1,9 @@
 package work.mousse.mobile
 
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,7 +45,8 @@ import java.util.TimeZone
 private val gallerySections = listOf(
     "buttons" to "Buttons", "icons" to "Icon buttons and icons", "fields" to "Text and search fields",
     "status" to "Status chips and marks", "lists" to "Lists", "states" to "States and loading",
-    "progress" to "Progress", "surfaces" to "Lit surfaces", "sheet" to "Sheet", "faces" to "Bot faces", "type" to "Type",
+    "progress" to "Progress", "surfaces" to "Lit surfaces", "sheet" to "Sheet", "panel" to "Detail panel",
+    "faces" to "Bot faces", "type" to "Type",
 )
 
 private val faceStates = listOf("idle", "working", "needs_you", "stuck", "paused", "happy")
@@ -73,6 +78,7 @@ internal fun ComponentGallery(section: String?) {
                     "sheet" -> item(key = id) {
                         Padded { MousseButton("Show sheet", { sheetOpen = true }, icon = MousseIcons.more) }
                     }
+                    "panel" -> item(key = id) { DetailPanels() }
                     "faces" -> item(key = id) { Faces() }
                     "type" -> item(key = id) { TypeScale() }
                 }
@@ -261,6 +267,62 @@ private fun Surfaces() = Padded {
         Modifier.fillMaxWidth().heightIn(min = MousseTokens.touch).selectedBand(MousseShapes.control)
             .padding(horizontal = MousseTokens.space3, vertical = 12.dp),
     ) { Text("Selected band", style = Mousse.type.body, color = c.text) }
+}
+
+/** The detail panel's parts: the sliding page (swipe left on the box), section tabs, share bars, a tree, pictures. */
+@Composable
+private fun DetailPanels() {
+    val c = Mousse.colors
+    val context = LocalContext.current
+    val picture = remember { context.assets.open("demo/browser/browser-1.jpg").use { BitmapFactory.decodeStream(it) } }
+    val panel = rememberDetailPanelState()
+    val scope = rememberCoroutineScope()
+    var tab by remember { mutableStateOf(0) }
+    var open by remember { mutableStateOf(setOf("one")) }
+    val animated = !Mousse.reduceMotion
+    Column(verticalArrangement = Arrangement.spacedBy(MousseTokens.space2)) {
+        Padded { Caption("DetailPanelHost: swipe left on the box, or tap Open; swipe right or Back closes it") }
+        DetailPanelHost(
+            panel, Modifier.padding(horizontal = MousseTokens.space4).height(180.dp).clip(MousseShapes.card),
+            panel = {
+                Column {
+                    SectionTabs(listOf("Now", "Browser", "Limits", "Settings", "About"), tab, { tab = it })
+                    Text("Panel: ${listOf("Now", "Browser", "Limits", "Settings", "About")[tab]}", style = Mousse.type.body,
+                        color = c.text, modifier = Modifier.padding(MousseTokens.space4))
+                }
+            },
+        ) {
+            Box(Modifier.fillMaxSize().background(c.elevated).detailPanelSwipe(panel, scope, opens = true, animated = animated), contentAlignment = Alignment.Center) {
+                MousseButton("Open", { scope.launch { panel.open(animated) } })
+            }
+        }
+        Padded { Caption("UsageBar: left, low, nearly out, and a share used") }
+        UsageBar("5-hour", 62, detail = "Resets in 2 h")
+        UsageBar("Weekly", 24, detail = "Resets Monday")
+        UsageBar("Opus weekly", 6)
+        UsageBar("Context", 45, leftLabel = "used", rising = true, detail = "90,000 of 200,000")
+        Padded { Caption("TreeRow: nested four deep, then the indent stops") }
+        for ((id, depth, title) in listOf(Triple("one", 0, "Write the release notes"), Triple("two", 1, "Check the changelog"),
+            Triple("three", 2, "Read the diff"), Triple("four", 3, "Count the commits"), Triple("five", 4, "List the authors"),
+            Triple("six", 5, "Sort them"))) {
+            TreeRow(
+                title, depth, detail = { Text("Working · 4 min", style = Mousse.type.footnote, color = c.textSecondary) },
+                dot = if (depth % 2 == 0) c.running else c.success,
+                expanded = open.contains(id), onExpand = { open = if (id in open) open - id else open + id }, onClick = {},
+            )
+        }
+        Padded {
+            Caption("ZoomableFrame: pinch or double-tap")
+            ZoomableFrame(picture, "A browser picture")
+            Caption("PictureWindow: drag it to a corner")
+        }
+        Box(Modifier.fillMaxWidth().height(260.dp).padding(horizontal = MousseTokens.space4).clip(MousseShapes.card).background(c.sunken)) {
+            PictureWindow(
+                "Release notes · GitHub", picture, live = true, description = "A browser, live", openLabel = "Open",
+                closeLabel = "Close", open = {}, close = {}, modifier = Modifier.padding(12.dp),
+            )
+        }
+    }
 }
 
 @Composable
