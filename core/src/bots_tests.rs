@@ -1,0 +1,133 @@
+use super::*;
+use crate::app_session::Frame;
+
+fn feed(grant: &str, rows: Value) -> Value {
+    json!({"kind":"mousse.bots","version":1,"grant":grant,"bots":rows})
+}
+
+fn row_value(id: &str) -> Value {
+    json!({"id":id,"name":id,"look":{"colour":"purple"}})
+}
+
+#[test]
+fn feed_replaces_lost_bots_and_never_projects_off_grant() {
+    let mut state = Projection::default();
+    state
+        .snapshot(
+            &feed("use", json!([row_value("shared"), row_value("revoked")])),
+            None,
+        )
+        .unwrap();
+    assert_eq!(state.view.bots.len(), 2);
+    state
+        .snapshot(&feed("use", json!([row_value("shared")])), None)
+        .unwrap();
+    assert_eq!(
+        state
+            .view
+            .bots
+            .iter()
+            .map(|bot| bot.id.as_str())
+            .collect::<Vec<_>>(),
+        ["shared"]
+    );
+    let denied = state
+        .snapshot(&feed("off", json!([row_value("revoked")])), None)
+        .unwrap_err();
+    assert_eq!(denied.kind(), CallFailureKind::AccessDenied);
+    assert_eq!(
+        denied.reason(),
+        Some("This computer doesn't let this device reach its bots.")
+    );
+    state
+        .snapshot(
+            &json!({"kind":"mousse.bots","version":1,"bots":[],"emptyReason":"no_bots_shared"}),
+            None,
+        )
+        .unwrap();
+    assert!(state.view.bots.is_empty());
+    assert_eq!(
+        state.view.reason.as_deref(),
+        Some("No bots shared with this phone.")
+    );
+}
+
+#[test]
+fn bot_record_requires_the_opened_stream_owner_and_subject() {
+    let stream = format!("str_{}", "a".repeat(26));
+    let owner = format!("nod_{}", "b".repeat(26));
+    let subject = "mousse:bot:shared";
+    let binding = Binding::for_subject(
+        &json!({
+            "kind":"bot","subject":subject,
+            "descriptor":{"kind":"node.thread","id":stream,"authority":owner},
+        }),
+        "bot",
+        subject,
+    )
+    .unwrap();
+    for (stream_id, author, record_subject, allowed) in [
+        (stream.as_str(), owner.as_str(), subject, true),
+        ("foreign", owner.as_str(), subject, false),
+        (stream.as_str(), "foreign", subject, false),
+        (stream.as_str(), owner.as_str(), "mousse:bot:denied", false),
+    ] {
+        let frame = Frame {
+            header: json!({"t":"records","records":[{"epoch":1,"seq":1}]}),
+            parts: vec![
+                serde_json::to_vec(&json!({
+                    "v":1,"minor":0,"stream":stream_id,"author":{"node":author},
+                    "body":{"threadId":record_subject}
+                }))
+                .unwrap(),
+                vec![0; 64],
+            ],
+        };
+        assert_eq!(binding.records(frame).is_ok(), allowed);
+    }
+}
+
+#[test]
+fn bot_chat_projects_its_transcript_and_updates_live() {
+    let mut state = Projection::default();
+    let bot = Some("shared");
+    let subject = "mousse:bot:shared";
+    let snapshot = json!({"kind":"mousse.bot","version":1,"bot":row_value("shared"),
+        "page":{"messages":[{"seq":1,"id":"first","author":"bot","text":"😀 Hello\n\n_Applet: Demo._",
+            "plainFrom":8,"applets":[{"reference":{"title":"Demo"}}]}]}});
+    assert!(state.snapshot(&snapshot, Some("denied")).is_err());
+    state.snapshot(&snapshot, bot).unwrap();
+    assert_eq!(state.messages[&1].text, "😀 Hello");
+    assert_eq!(
+        state.messages[&1].placeholder.as_deref(),
+        Some("Applet · Open on your computer")
+    );
+    let reply = json!({"threadId":subject,"type":"bots.reply","data":{"botId":"shared","role":"assistant","messageId":"live","text":"Growing reply"}});
+    assert!(state.event(&reply, subject, bot, true).unwrap());
+    assert_eq!(
+        state.live.as_ref().map(|row| row.text.as_str()),
+        Some("Growing reply")
+    );
+    let mut message = json!({"threadId":subject,"type":"bots.message","data":{"botId":"denied",
+        "message":{"seq":2,"id":"second","author":"bot","text":"Settled reply","at":"2026-11-30T11:00:01.000Z"}}});
+    assert!(state.event(&message, subject, bot, false).is_err());
+    message["data"]["botId"] = json!("shared");
+    assert!(state.event(&message, subject, bot, false).unwrap());
+    assert_eq!(state.messages[&2].text, "Settled reply");
+    assert!(state.live.is_none());
+    assert!(!state.event(&reply, subject, bot, true).unwrap());
+    let mut late = reply.clone();
+    late["data"]["messageId"] = json!("arrived-late");
+    late["data"]["timestamp"] = json!("2026-11-30T11:00:00.000Z");
+    assert!(!state.event(&late, subject, bot, true).unwrap());
+    assert!(state.live.is_none());
+}
+
+#[test]
+fn streamed_applet_source_stays_out_of_the_transcript() {
+    assert_eq!(
+        live_text("Hello\n```mousse-applet\n{privateSource}"),
+        "Hello\n"
+    );
+    assert!(live_text("~~~mousse-applet\n{privateSource}").is_empty());
+}

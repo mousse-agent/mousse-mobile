@@ -1,0 +1,563 @@
+use super::{
+    lists::has_stream,
+    records::{Assembler, Binding, Cursor},
+    rpc::{self, RpcError},
+    thread::limited,
+    Channel,
+};
+use crate::{pairing::runtime, CallFailureKind, MobileSessions, PairingError};
+use serde_json::{json, Value};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    sync::Arc,
+    time::Duration,
+};
+use tokio::{sync::watch, time};
+
+const MAX_BOTS: usize = 256;
+const MAX_MESSAGES: usize = 200;
+const TEXT_BYTES: usize = 24 * 1024;
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct MobileBotRow {
+    pub id: String,
+    pub name: String,
+    pub colour: u32,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct MobileBotMessage {
+    pub id: String,
+    pub owner: bool,
+    pub text: String,
+    pub placeholder: Option<String>,
+}
+
+#[derive(Clone, Default, Debug, uniffi::Record)]
+pub struct MobileBotView {
+    pub revision: u64,
+    pub loaded: bool,
+    pub bots: Vec<MobileBotRow>,
+    pub messages: Vec<MobileBotMessage>,
+    pub reply: Option<String>,
+    pub failure: Option<CallFailureKind>,
+    pub reason: Option<String>,
+}
+
+#[derive(uniffi::Object)]
+pub struct MobileBots {
+    updates: watch::Receiver<MobileBotView>,
+    stop: watch::Sender<bool>,
+}
+
+#[uniffi::export]
+impl MobileBots {
+    #[uniffi::constructor]
+    pub fn new(
+        sessions: Arc<MobileSessions>,
+        computer: String,
+        bot: Option<String>,
+    ) -> Result<Arc<Self>, PairingError> {
+        let (send, updates) = watch::channel(MobileBotView::default());
+        let (stop, cancelled) = watch::channel(false);
+        runtime()?.spawn(run(sessions, computer, bot, send, cancelled));
+        Ok(Arc::new(Self { updates, stop }))
+    }
+
+    pub fn current(&self) -> MobileBotView {
+        self.updates.borrow().clone()
+    }
+
+    pub async fn next(&self, after: u64) -> MobileBotView {
+        let mut updates = self.updates.clone();
+        let _ = updates.wait_for(|state| state.revision > after).await;
+        let state = updates.borrow().clone();
+        state
+    }
+
+    pub fn stop(&self) {
+        self.stop.send_replace(true);
+    }
+}
+
+impl Drop for MobileBots {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn publish(send: &watch::Sender<MobileBotView>, mut view: MobileBotView) {
+    view.revision = send.borrow().revision + 1;
+    send.send_replace(view);
+}
+
+fn text(value: &Value, max: usize) -> Result<String, RpcError> {
+    value
+        .as_str()
+        .map(|s| limited(s, max))
+        .ok_or_else(RpcError::protocol)
+}
+
+fn row(value: &Value) -> Result<MobileBotRow, RpcError> {
+    let colour = match value["look"]["colour"].as_str() {
+        Some("orange") => 0xff7414,
+        Some("yellow") => 0xffc414,
+        Some("green") => 0x22d36f,
+        Some("teal") => 0x00b8a3,
+        Some("blue") => 0x2b74ff,
+        Some("purple") => 0x9150ff,
+        Some("pink") => 0xff3d9e,
+        _ => 0xff5245,
+    };
+    Ok(MobileBotRow {
+        id: text(&value["id"], 128)?,
+        name: text(&value["name"], 256)?,
+        colour,
+    })
+}
+
+fn has_rows(value: &Value) -> bool {
+    value.as_array().is_some_and(|rows| !rows.is_empty())
+}
+
+#[derive(Default)]
+struct Projection {
+    view: MobileBotView,
+    messages: BTreeMap<u64, MobileBotMessage>,
+    latest_bot_at: Option<String>,
+    activation: Option<String>,
+    live: Option<LiveReply>,
+    finished: VecDeque<String>,
+}
+
+struct LiveReply {
+    id: String,
+    activation: Option<String>,
+    text: String,
+}
+
+fn live_text(raw: &str) -> String {
+    let mut words = String::new();
+    for line in raw.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        let fence = trimmed.trim_start_matches('`');
+        let tilde = trimmed.trim_start_matches('~');
+        if [
+            (fence, trimmed.len() - fence.len()),
+            (tilde, trimmed.len() - tilde.len()),
+        ]
+        .into_iter()
+        .any(|(rest, width)| width >= 3 && rest.trim_start().starts_with("mousse-applet"))
+        {
+            break;
+        }
+        words.push_str(line);
+    }
+    let trimmed = words.trim();
+    if trimmed.is_empty() || "[SILENT]".starts_with(&trimmed.to_ascii_uppercase()) {
+        return String::new();
+    }
+    limited(words.trim_start(), TEXT_BYTES)
+}
+
+impl Projection {
+    fn snapshot(&mut self, value: &Value, bot: Option<&str>) -> Result<(), RpcError> {
+        let kind = if bot.is_some() {
+            "mousse.bot"
+        } else {
+            "mousse.bots"
+        };
+        if value["kind"] != kind || value["version"] != 1 {
+            return Err(RpcError::protocol());
+        }
+        let mut next = Self::default();
+        next.view.loaded = true;
+        if let Some(bot) = bot {
+            if value["bot"]["id"] != bot {
+                return Err(rpc::refusal(
+                    &json!({"code":"forbidden","reason":"bot_unavailable"}),
+                ));
+            }
+            next.activation = value["bot"]["chat"]["activationId"]
+                .as_str()
+                .map(str::to_owned);
+            for message in value["page"]["messages"]
+                .as_array()
+                .ok_or_else(RpcError::protocol)?
+            {
+                next.message(message)?;
+            }
+        } else if value["grant"] == "off" {
+            return Err(rpc::refusal(
+                &json!({"code":"forbidden","reason":"bots_off"}),
+            ));
+        } else {
+            next.view.bots = value["bots"]
+                .as_array()
+                .ok_or_else(RpcError::protocol)?
+                .iter()
+                .take(MAX_BOTS)
+                .map(row)
+                .collect::<Result<_, _>>()?;
+            if value["emptyReason"] == "no_bots_shared" && next.view.bots.is_empty() {
+                next.view.reason = Some("No bots shared with this phone.".into());
+            }
+        }
+        *self = next;
+        Ok(())
+    }
+
+    fn message(&mut self, value: &Value) -> Result<(), RpcError> {
+        let seq = value["seq"].as_u64().ok_or_else(RpcError::protocol)?;
+        let mut unavailable = Vec::new();
+        if has_rows(&value["applets"]) {
+            unavailable.push("Applet");
+        }
+        if has_rows(&value["cards"])
+            || ["action", "ask", "question"]
+                .iter()
+                .any(|key| value.get(key).is_some_and(|v| !v.is_null()))
+        {
+            unavailable.push("Card");
+        }
+        if has_rows(&value["attachments"]) {
+            unavailable.push("Attachment");
+        }
+        let placeholder = (!unavailable.is_empty())
+            .then(|| format!("{} · Open on your computer", unavailable.join(", ")));
+        let raw = value["text"].as_str().ok_or_else(RpcError::protocol)?;
+        // The host appends a Markdown fallback after this UTF-16 offset. The native
+        // transcript already renders its own placeholder for the referenced applet.
+        let words = if placeholder.is_some() {
+            value["plainFrom"]
+                .as_u64()
+                .and_then(|offset| {
+                    let mut units = 0;
+                    raw.char_indices().find_map(|(index, ch)| {
+                        let matches = units == offset;
+                        units += ch.len_utf16() as u64;
+                        matches.then_some(&raw[..index])
+                    })
+                })
+                .unwrap_or(raw)
+        } else {
+            raw
+        };
+        if value["author"] == "bot" && value["kind"] != "error" {
+            if let Some(at) = value["at"].as_str().filter(|at| {
+                self.latest_bot_at
+                    .as_deref()
+                    .is_none_or(|prior| *at > prior)
+            }) {
+                self.latest_bot_at = Some(limited(at, 64));
+            }
+            if self.live.as_ref().is_some_and(|live| {
+                live.activation
+                    .as_deref()
+                    .is_none_or(|id| value["activationId"].as_str() == Some(id))
+            }) {
+                self.finish_reply();
+            }
+        }
+        self.messages.insert(
+            seq,
+            MobileBotMessage {
+                id: text(&value["id"], 128)?,
+                owner: value["author"] == "owner",
+                text: limited(words, TEXT_BYTES),
+                placeholder,
+            },
+        );
+        while self.messages.len() > MAX_MESSAGES {
+            self.messages.pop_first();
+        }
+        Ok(())
+    }
+
+    fn event(
+        &mut self,
+        body: &Value,
+        subject: &str,
+        bot: Option<&str>,
+        volatile: bool,
+    ) -> Result<bool, RpcError> {
+        let Some(bot) = bot else { return Ok(false) };
+        let data = &body["data"];
+        if body["threadId"] != subject || data["botId"] != bot || !self.view.loaded {
+            return Err(RpcError::protocol());
+        }
+        match (body["type"].as_str(), volatile) {
+            (Some("bots.message"), false) => self.message(&data["message"])?,
+            (Some("bots.changed"), false) => {
+                if data["bot"]["id"] != bot {
+                    return Err(RpcError::protocol());
+                }
+                self.activation = data["bot"]["chat"]["activationId"]
+                    .as_str()
+                    .map(|id| limited(id, 128));
+            }
+            (Some("bots.reply"), true) => return Ok(self.reply(data)),
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    fn reply(&mut self, data: &Value) -> bool {
+        let plain = data["role"] == "assistant"
+            && data["kind"].as_str().is_none_or(|kind| kind == "message");
+        if !plain {
+            if data["added"] == true {
+                return self.live.take().is_some();
+            }
+            return false;
+        }
+        let Some(id) = data["messageId"].as_str().filter(|id| id.len() <= 128) else {
+            return false;
+        };
+        let current = self.live.as_ref().is_some_and(|reply| reply.id == id);
+        // A late delta for the home thread can arrive after the corresponding
+        // bot-chat row, including when the first delta comes after that row.
+        if self.finished.iter().any(|finished| finished == id)
+            || (!current
+                && data["timestamp"]
+                    .as_str()
+                    .zip(self.latest_bot_at.as_deref())
+                    .is_some_and(|(started, posted)| started < posted))
+        {
+            return false;
+        }
+        let Some(raw) = data["text"].as_str() else {
+            return false;
+        };
+        let text = live_text(raw);
+        if text.is_empty() {
+            return current && self.live.take().is_some();
+        }
+        let activation = self
+            .live
+            .as_ref()
+            .filter(|reply| reply.id == id)
+            .and_then(|reply| reply.activation.clone())
+            .or_else(|| self.activation.clone());
+        self.live = Some(LiveReply {
+            id: id.into(),
+            activation,
+            text,
+        });
+        true
+    }
+
+    fn finish_reply(&mut self) {
+        if let Some(reply) = self.live.take() {
+            self.finished.push_back(reply.id);
+            if self.finished.len() > 8 {
+                self.finished.pop_front();
+            }
+        }
+    }
+
+    fn publish(&self, send: &watch::Sender<MobileBotView>) {
+        let mut view = self.view.clone();
+        view.messages = self.messages.values().cloned().collect();
+        view.reply = self.live.as_ref().map(|reply| reply.text.clone());
+        publish(send, view);
+    }
+}
+
+async fn run(
+    sessions: Arc<MobileSessions>,
+    computer: String,
+    bot: Option<String>,
+    send: watch::Sender<MobileBotView>,
+    mut stop: watch::Receiver<bool>,
+) {
+    let mut statuses = sessions.status_receiver();
+    let (kind, subject, method, params) = match &bot {
+        Some(id) => (
+            "bot",
+            format!("mousse:bot:{id}"),
+            "bridge.bot.open",
+            json!({"botId":id}),
+        ),
+        None => ("bots", "mousse:bots".into(), "bridge.bots.open", json!({})),
+    };
+    loop {
+        statuses.borrow_and_update();
+        let result = tokio::select! {
+            _ = stop.changed() => return,
+            result = sessions.call_app(&computer, false, |app| {
+                let subject = subject.clone();
+                let params = params.clone();
+                async move {
+                    Ok(async {
+                        if !has_stream(app.info().await?) {
+                            return Err(rpc::call_failure(CallFailureKind::UpdateNeeded));
+                        }
+                        let opened = rpc::bot(&app.transport, method, params).await?;
+                        let binding = Binding::for_subject(&opened, kind, &subject)?;
+                        let head = Cursor::parse(&opened["head"])?;
+                        let channel = Channel::open(&app.transport, "mousse.botsub").await?;
+                        Ok((binding, head, channel))
+                    }.await)
+                }
+            }) => result.map_err(|error| rpc::call_failure(error.kind)).and_then(|result| result),
+        };
+        let error = match result {
+            Ok((binding, head, channel)) => tokio::select! {
+                _ = stop.changed() => return,
+                result = follow(channel, binding, head, &subject, bot.as_deref(), &send) => result.unwrap_err(),
+            },
+            Err(error) => error,
+        };
+        let error = match error {
+            RpcError::Refused { code, reason: None }
+                if code == "stream_unknown" && bot.is_some() =>
+            {
+                rpc::refusal(&json!({"code":"stream_unknown","reason":"bot_unavailable"}))
+            }
+            other => other,
+        };
+        publish(
+            &send,
+            MobileBotView {
+                failure: Some(error.kind()),
+                reason: error.reason().map(str::to_owned),
+                ..MobileBotView::default()
+            },
+        );
+        tokio::select! {
+            _ = stop.changed() => return,
+            _ = statuses.changed() => {},
+            _ = time::sleep(Duration::from_secs(2)) => {},
+        }
+    }
+}
+
+async fn follow(
+    mut channel: Channel,
+    binding: Binding,
+    head: Cursor,
+    subject: &str,
+    bot: Option<&str>,
+    send: &watch::Sender<MobileBotView>,
+) -> Result<std::convert::Infallible, RpcError> {
+    if head.epoch == 0 {
+        return Err(RpcError::protocol());
+    }
+    let mut state = Projection::default();
+    let mut cursor = Cursor {
+        epoch: head.epoch,
+        seq: 0,
+    };
+    channel.send(binding.subscribe(cursor)).await?;
+    let mut assembler = Assembler::default();
+    let mut target = None;
+    let mut pending = None;
+    let mut recovering = false;
+    let mut caught = false;
+    let mut installed = false;
+    let mut dirty = false;
+    let mut tick = time::interval(Duration::from_millis(120));
+    tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
+    let deadline = time::sleep(Duration::from_secs(20));
+    tokio::pin!(deadline);
+    loop {
+        let frame = tokio::select! {
+            _ = &mut deadline, if !caught => return Err(rpc::call_failure(CallFailureKind::DidNotAnswer)),
+            _ = tick.tick(), if dirty && caught => { state.publish(send); dirty = false; continue; }
+            frame = channel.read() => frame?,
+        };
+        let tag = frame.header["t"].as_str().ok_or_else(RpcError::protocol)?;
+        if tag != "snapshot" && tag != "records" && !frame.parts.is_empty() {
+            return Err(RpcError::protocol());
+        }
+        match tag {
+            "subscribed" if !recovering => {
+                Cursor::parse(&frame.header["head"])?;
+            }
+            "caughtUp" if !recovering && installed => {
+                caught = true;
+                state.publish(send);
+                dirty = false;
+            }
+            "snapshotRequired" if !recovering => {
+                Cursor::parse(&frame.header["head"])?;
+                recovering = true;
+                caught = false;
+                installed = false;
+                cursor = Cursor::default();
+                assembler = Assembler::default();
+                deadline
+                    .as_mut()
+                    .reset(time::Instant::now() + Duration::from_secs(20));
+                channel.send(json!({"t":"snapshot.get"})).await?;
+            }
+            "snapshot" | "records" if recovering == (tag == "snapshot") => {
+                let done = if recovering {
+                    let next = Cursor::parse(&frame.header["target"])?;
+                    if *target.get_or_insert(next) != next {
+                        return Err(RpcError::protocol());
+                    }
+                    frame.header["done"]
+                        .as_bool()
+                        .ok_or_else(RpcError::protocol)?
+                } else {
+                    false
+                };
+                for (position, envelope) in binding.records(frame)? {
+                    if recovering && cursor == Cursor::default() {
+                        cursor = Cursor {
+                            epoch: position.epoch,
+                            seq: position.seq.saturating_sub(1),
+                        };
+                    }
+                    if position.epoch != cursor.epoch || position.seq != cursor.seq + 1 {
+                        return Err(rpc::refusal(&json!({"code":"snapshot_required"})));
+                    }
+                    cursor = position;
+                    if envelope["type"] == "thread.event" {
+                        let projection = if recovering {
+                            pending.as_mut().ok_or_else(RpcError::protocol)?
+                        } else {
+                            &mut state
+                        };
+                        if !recovering && !installed {
+                            return Err(RpcError::protocol());
+                        }
+                        dirty |= projection.event(&envelope["body"], subject, bot, false)?
+                            && !recovering;
+                    } else if let Some(snapshot) = assembler.apply(envelope)? {
+                        if recovering {
+                            let mut projection = Projection::default();
+                            projection.snapshot(&snapshot, bot)?;
+                            pending = Some(projection);
+                        } else {
+                            state.snapshot(&snapshot, bot)?;
+                            installed = true;
+                            dirty = true;
+                        }
+                    }
+                }
+                if done {
+                    if target.take() != Some(cursor) {
+                        return Err(RpcError::protocol());
+                    }
+                    state = pending.take().ok_or_else(RpcError::protocol)?;
+                    installed = true;
+                    dirty = true;
+                    recovering = false;
+                    channel.send(binding.subscribe(cursor)).await?;
+                }
+            }
+            "delta" if caught => {
+                dirty |= state.event(&frame.header["data"], subject, bot, true)?;
+            }
+            "error" | "end" => return Err(rpc::refusal(&frame.header["error"])),
+            _ => return Err(RpcError::protocol()),
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "bots_tests.rs"]
+mod tests;

@@ -1,0 +1,110 @@
+package work.mousse.mobile
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import uniffi.mousse_mobile_core.MobileBotRow
+import uniffi.mousse_mobile_core.MobileBotView
+import uniffi.mousse_mobile_core.MobileBots
+import uniffi.mousse_mobile_core.MobileSessions
+
+@Composable
+internal fun BotsScreen(
+    sessions: MobileSessions,
+    computer: String,
+    botId: String?,
+    botName: String,
+    open: (MobileBotRow) -> Unit,
+) {
+    var state by remember(computer, botId) { mutableStateOf<MobileBotView?>(null) }
+    var fault by remember(computer, botId) { mutableStateOf(false) }
+    LaunchedEffect(sessions, computer, botId) {
+        try {
+            val watcher = MobileBots(sessions, computer, botId)
+            try {
+                var next = watcher.current()
+                while (true) {
+                    state = next
+                    next = watcher.next(next.revision)
+                }
+            } finally {
+                watcher.stop()
+                watcher.destroy()
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            fault = true
+        }
+    }
+    val view = state
+    val failure = view?.failure
+    LazyColumn {
+        when {
+            fault -> item { BotText("Couldn’t load bots.") }
+            failure != null -> item { BotText(view.reason ?: failure.label) }
+            view?.loaded != true -> item { BotText(if (botId == null) "Loading bots…" else "Loading chat…") }
+            botId != null -> {
+                items(view.messages, key = { it.id }) { message ->
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        Text(if (message.owner) "You" else botName, style = MaterialTheme.typography.labelSmall)
+                        if (message.text.isNotEmpty()) Text(message.text)
+                        message.placeholder?.let {
+                            Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                view.reply?.let { item { BotText(it) } }
+            }
+            view.bots.isEmpty() -> item { BotText(view.reason ?: "No bots") }
+            else -> items(view.bots, key = { it.id }) { bot ->
+                Row(
+                    Modifier.fillMaxWidth().clickable { open(bot) }.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BotFace(bot.colour)
+                    Text(bot.name, Modifier.padding(start = 12.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BotText(value: String) {
+    Text(value, Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+}
+
+@Composable
+private fun BotFace(colour: UInt) {
+    val tint = Color(0xff000000.toInt() or colour.toInt())
+    Canvas(Modifier.size(28.dp)) {
+        val unit = size.width / 28f
+        drawCircle(tint, 4 * unit, Offset(5 * unit, 7 * unit))
+        drawCircle(tint, 4 * unit, Offset(23 * unit, 7 * unit))
+        drawOval(tint, Offset(2.5f * unit, 6 * unit), Size(23 * unit, 18 * unit))
+        drawOval(Color.Black, Offset(9 * unit, 12 * unit), Size(2.5f * unit, 4 * unit))
+        drawOval(Color.Black, Offset(16.5f * unit, 12 * unit), Size(2.5f * unit, 4 * unit))
+    }
+}
