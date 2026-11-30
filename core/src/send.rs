@@ -18,6 +18,7 @@ use std::{
 
 const METHOD: &str = "orchestrator.send";
 const WIRE: &str = "routed.orchestrator.send";
+const BOT_WIRE: &str = "bots.chat.send";
 const CHUNK: usize = 24 * 1024;
 const IMAGE_BUDGET: usize = 8 * 1024 * 1024;
 const STAGE_LIMIT: usize = 25 * 1024 * 1024;
@@ -66,11 +67,19 @@ struct ManifestItem {
 }
 
 #[derive(Serialize, Deserialize)]
+struct BotPhoto {
+    name: String,
+    item: ManifestItem,
+}
+
+#[derive(Serialize, Deserialize)]
 struct Pending {
     id: String,
     text: String,
     image: Option<ManifestItem>,
     content: Option<ManifestItem>,
+    #[serde(default)]
+    bot_photos: Vec<BotPhoto>,
 }
 
 #[derive(uniffi::Object)]
@@ -78,6 +87,7 @@ pub struct MobileComposer {
     sessions: Arc<MobileSessions>,
     computer: String,
     thread: String,
+    bot: bool,
     path: PathBuf,
     busy: Arc<tokio::sync::Mutex<()>>,
 }
@@ -102,15 +112,12 @@ fn outbox_lock(path: &Path) -> Arc<tokio::sync::Mutex<()>> {
 impl MobileComposer {
     #[uniffi::constructor]
     pub fn new(sessions: Arc<MobileSessions>, computer: String, thread: String) -> Arc<Self> {
-        let key = Sha256::digest(serde_json::to_vec(&(&computer, &thread)).unwrap());
-        let path = sessions.identity.sandbox.join("outbox").join(hex(&key));
-        Arc::new(Self {
-            sessions,
-            computer,
-            thread,
-            busy: outbox_lock(&path),
-            path,
-        })
+        Self::for_target(sessions, computer, thread, false)
+    }
+
+    #[uniffi::constructor]
+    pub fn for_bot(sessions: Arc<MobileSessions>, computer: String, bot: String) -> Arc<Self> {
+        Self::for_target(sessions, computer, bot, true)
     }
 
     pub fn has_pending(&self) -> bool {
@@ -134,6 +141,37 @@ impl MobileComposer {
 }
 
 impl MobileComposer {
+    fn for_target(
+        sessions: Arc<MobileSessions>,
+        computer: String,
+        thread: String,
+        bot: bool,
+    ) -> Arc<Self> {
+        let target = if bot {
+            serde_json::to_vec(&(&computer, "bot", &thread))
+        } else {
+            serde_json::to_vec(&(&computer, &thread))
+        };
+        let key = Sha256::digest(target.unwrap());
+        let path = sessions.identity.sandbox.join("outbox").join(hex(&key));
+        Arc::new(Self {
+            sessions,
+            computer,
+            thread,
+            bot,
+            busy: outbox_lock(&path),
+            path,
+        })
+    }
+
+    async fn exchange(&self, app: &super::AppConnection, header: Value) -> Result<Value, RpcError> {
+        if self.bot {
+            rpc::exchange_on("mousse.botrpc", &app.transport, header).await
+        } else {
+            rpc::unwrap_routed(rpc::exchange(&app.transport, header).await?)
+        }
+    }
+
     async fn attempt(
         self: Arc<Self>,
         draft: Option<(String, Vec<MobilePhoto>)>,
@@ -163,7 +201,7 @@ impl MobileComposer {
                     "Retry the previous message first.",
                 ));
             }
-            prepare(&self.path, text, photos)?
+            prepare(&self.path, text, photos, self.bot)?
         } else {
             read_pending(&self.path)?
         };
@@ -193,13 +231,28 @@ impl MobileComposer {
         if marker.is_file() {
             return self.receipt(&pending.id).await;
         }
-        let mut args =
-            json!({"threadId":self.thread,"content":pending.text,"clientRequestId":pending.id});
-        let items = [("content", &pending.content), ("images", &pending.image)];
-        let staged: Vec<_> = items
+        let (wire, mut args) = if self.bot {
+            (
+                BOT_WIRE,
+                json!({"botId":self.thread,"text":pending.text,"clientRequestId":pending.id}),
+            )
+        } else {
+            (
+                WIRE,
+                json!({"threadId":self.thread,"content":pending.text,"clientRequestId":pending.id}),
+            )
+        };
+        let mut staged: Vec<_> = [("content", &pending.content), ("images", &pending.image)]
             .into_iter()
-            .filter_map(|(key, item)| item.as_ref().map(|item| (key, item)))
+            .filter_map(|(key, item)| item.as_ref().map(|item| (key.to_owned(), item)))
             .collect();
+        staged.extend(
+            pending
+                .bot_photos
+                .iter()
+                .enumerate()
+                .map(|(index, photo)| (format!("photo-{index}"), &photo.item)),
+        );
         if !staged.is_empty() {
             let mut status = self.sessions.status_receiver();
             let open = loop {
@@ -227,15 +280,26 @@ impl MobileComposer {
                 return self.receipt(&pending.id).await;
             }
             let stages = open["items"].as_array().ok_or_else(unreadable)?;
-            if staged.iter().any(|(key, _)| *key == "content") {
-                args.as_object_mut().unwrap().remove("content");
+            if self.bot {
+                args["sent"] = Value::Array(
+                    pending
+                        .bot_photos
+                        .iter()
+                        .zip(stages)
+                        .map(|(photo, stage)| json!({"name":photo.name,"stage":stage["stage"]}))
+                        .collect(),
+                );
+            } else {
+                if pending.content.is_some() {
+                    args.as_object_mut().unwrap().remove("content");
+                }
+                args["stagedValues"] = staged
+                    .iter()
+                    .zip(stages)
+                    .map(|((key, _), item)| (key.clone(), item["stage"].clone()))
+                    .collect::<serde_json::Map<_, _>>()
+                    .into();
             }
-            args["stagedValues"] = staged
-                .iter()
-                .zip(stages)
-                .map(|((key, _), item)| ((*key).into(), item["stage"].clone()))
-                .collect::<serde_json::Map<_, _>>()
-                .into();
         }
         let id = &pending.id;
         let claim = &marker;
@@ -243,14 +307,27 @@ impl MobileComposer {
             .sessions
             .call_app(&self.computer, true, |app| async move {
                 Ok(async {
-                    // Persist before attempting the write. A crash between these two
-                    // operations leaves an uncertain send that may only be looked up.
-                    claim_dispatch(claim).map_err(disk)?;
-                    let mut header = rpc::call_header(id, WIRE, args, 12_000);
-                    header["idem"] = format!("{METHOD}:{id}").into();
-                    match rpc::exchange(&app.transport, header)
+                    let access = async {
+                        if self.bot {
+                            rpc::bot(
+                                &app.transport,
+                                "bridge.bot.open",
+                                json!({"botId":self.thread}),
+                            )
+                            .await?;
+                        }
+                        Ok(())
+                    };
+                    let mut header = rpc::call_header(id, wire, args, 12_000);
+                    let method = if self.bot { BOT_WIRE } else { METHOD };
+                    header["idem"] = format!("{method}:{id}").into();
+                    if self.bot && super::Frame::encode_json(&header).is_err() {
+                        self.clear()?;
+                        return Err(too_large());
+                    }
+                    match dispatch(claim, access, || self.exchange(&app, header))
                         .await
-                        .and_then(rpc::unwrap_routed)
+                        .map_err(disk)?
                     {
                         Ok(_) => Ok(()),
                         Err(error) if definitive_refusal(&error) => {
@@ -282,16 +359,42 @@ impl MobileComposer {
 
     async fn receipt(&self, id: &str) -> Result<(), Failure> {
         let result = gated(&self.sessions, &self.computer, |app| async move {
-            let value = rpc::exchange(
-                &app.transport,
-                json!({"t":"result.get","id":id,"deadline":5000}),
-            )
-            .await?;
-            rpc::unwrap_routed(value)
+            self.exchange(&app, json!({"t":"result.get","id":id,"deadline":5000}))
+                .await
         })
         .await;
         if result.is_ok() {
             return Ok(());
+        }
+        if let Err(error) = result {
+            if error.kind() == CallFailureKind::AccessDenied {
+                return Err(rpc_failure(error));
+            }
+        }
+        if self.bot {
+            let page = gated(&self.sessions, &self.computer, |app| async move {
+                rpc::bot(
+                    &app.transport,
+                    "bots.chat.list",
+                    json!({"botId":self.thread}),
+                )
+                .await
+            })
+            .await;
+            return match page {
+                Ok(page)
+                    if page["messages"].as_array().is_some_and(|rows| {
+                        rows.iter()
+                            .any(|row| row["author"] == "owner" && row["clientRequestId"] == id)
+                    }) =>
+                {
+                    Ok(())
+                }
+                Err(error) if error.kind() == CallFailureKind::AccessDenied => {
+                    Err(rpc_failure(error))
+                }
+                _ => Err((CallFailureKind::MayHaveHappened, None)),
+            };
         }
         let accepted = super::thread::read(
             &self.sessions,
@@ -309,23 +412,34 @@ impl MobileComposer {
     async fn upload(
         &self,
         pending: &Pending,
-        items: &[(&str, &ManifestItem)],
+        items: &[(String, &ManifestItem)],
     ) -> Result<Value, Failure> {
-        let manifest = json!({"send":send_id(&pending.id),"method":METHOD,"items":items.iter().map(|(_, value)| value).collect::<Vec<_>>()});
+        let wire_items: Vec<_> = items.iter().map(|(_, value)| value).collect();
+        let (method, manifest) = if self.bot {
+            (
+                "bots.send.open",
+                json!({"send":send_id(BOT_WIRE, &pending.id),"botId":self.thread,"items":wire_items}),
+            )
+        } else {
+            (
+                "routed.send.open",
+                json!({"send":send_id(METHOD, &pending.id),"method":METHOD,"items":wire_items}),
+            )
+        };
         let open = gated(&self.sessions, &self.computer, |app| async move {
-            if app.info().await?["routed"]["send.open"]
-                .as_u64()
-                .unwrap_or(0)
-                < 1
-            {
+            let info = app.info().await?;
+            let supported = if self.bot {
+                bot_upload_supported(info)
+            } else {
+                info["routed"]["send.open"].as_u64().unwrap_or(0) >= 1
+            };
+            if !supported {
                 return Err(rpc::call_failure(CallFailureKind::UpdateNeeded));
             }
-            // Opening the same manifest reads the owner's current offsets.
-            // The call is a mutation, so each lookup needs its own ledger key.
             let id = rpc::request_id()?;
-            let mut header = rpc::call_header(&id, "routed.send.open", manifest, 5000);
+            let mut header = rpc::call_header(&id, method, manifest, 5000);
             header["idem"] = format!("send.open:{id}").into();
-            rpc::unwrap_routed(rpc::exchange(&app.transport, header).await?)
+            self.exchange(&app, header).await
         })
         .await
         .map_err(rpc_failure)?;
@@ -387,8 +501,8 @@ fn hex(bytes: &[u8]) -> String {
     })
 }
 
-fn send_id(id: &str) -> String {
-    let digest = hex(&Sha256::digest(format!("{METHOD}\n{id}").as_bytes()));
+fn send_id(method: &str, id: &str) -> String {
+    let digest = hex(&Sha256::digest(format!("{method}\n{id}").as_bytes()));
     format!("snd_{}", &digest[..32])
 }
 
@@ -451,6 +565,25 @@ fn definitive_refusal(error: &RpcError) -> bool {
         if !matches!(code.as_str(), "outcome_uncertain" | "computer_outcome_uncertain" | "deadline_exceeded" | "peer_offline" | "internal"))
 }
 
+pub(super) fn bot_upload_supported(info: &Value) -> bool {
+    info["bots"]["bots.send.open"].as_u64().unwrap_or(0) >= 1
+        && info["bots"][BOT_WIRE].as_u64().unwrap_or(0) >= 2
+}
+
+async fn dispatch<A, F, R>(marker: &Path, access: A, send: F) -> io::Result<Result<Value, RpcError>>
+where
+    A: std::future::Future<Output = Result<(), RpcError>>,
+    F: FnOnce() -> R,
+    R: std::future::Future<Output = Result<Value, RpcError>>,
+{
+    if let Err(error) = access.await {
+        return Ok(Err(error));
+    }
+    // A restart after claiming may only look up this write.
+    claim_dispatch(marker)?;
+    Ok(send().await)
+}
+
 fn claim_dispatch(marker: &Path) -> io::Result<()> {
     OpenOptions::new()
         .write(true)
@@ -465,20 +598,33 @@ fn read_pending(path: &Path) -> Result<Pending, Failure> {
     serde_json::from_reader(file.take(192 * 1024)).map_err(|_| unreadable())
 }
 
-fn prepare(path: &Path, text: String, photos: Vec<MobilePhoto>) -> Result<Pending, Failure> {
-    if text.len() > STAGE_LIMIT / 6 || photos.len() > 16 {
+fn prepare(
+    path: &Path,
+    text: String,
+    photos: Vec<MobilePhoto>,
+    bot: bool,
+) -> Result<Pending, Failure> {
+    if (bot && (text.len() > 32 * 1024 || photos.len() > 10))
+        || text.len() > STAGE_LIMIT / 6
+        || photos.len() > 16
+    {
         return Err(too_large());
     }
     if path.join("dispatched").exists() {
         fs::remove_file(path.join("dispatched")).map_err(disk)?;
     }
     fs::create_dir_all(path).map_err(disk)?;
+    let (bot_photos, photos) = if bot {
+        (save_bot_photos(path, photos)?, Vec::new())
+    } else {
+        (Vec::new(), photos)
+    };
     let image = if photos.is_empty() {
         None
     } else {
         Some(encode_images(path, photos)?)
     };
-    let (text, content) = if text.len() > CHUNK {
+    let (text, content) = if !bot && text.len() > CHUNK {
         let bytes = serde_json::to_vec(&text).map_err(|_| unreadable())?;
         (String::new(), Some(save_value(path, "content", &bytes)?))
     } else {
@@ -489,6 +635,7 @@ fn prepare(path: &Path, text: String, photos: Vec<MobilePhoto>) -> Result<Pendin
         text,
         image,
         content,
+        bot_photos,
     };
     let tmp = path.join("pending.tmp");
     let mut file = File::create(&tmp).map_err(disk)?;
@@ -512,6 +659,55 @@ fn save_value(path: &Path, key: &str, bytes: &[u8]) -> Result<ManifestItem, Fail
     })
 }
 
+fn save_bot_photos(path: &Path, photos: Vec<MobilePhoto>) -> Result<Vec<BotPhoto>, Failure> {
+    let mut remaining = IMAGE_BUDGET;
+    photos
+        .into_iter()
+        .enumerate()
+        .map(|(index, photo)| {
+            let file = File::open(&photo.path).map_err(disk)?;
+            let mut bytes = Vec::new();
+            file.take(remaining as u64 + 1)
+                .read_to_end(&mut bytes)
+                .map_err(disk)?;
+            if bytes.len() > remaining {
+                return Err(too_large());
+            }
+            remaining -= bytes.len();
+            if !matches!(sniff_photo(&bytes), Some(_)) {
+                return Err(failure(
+                    CallFailureKind::DidNotAnswer,
+                    "That photo couldn’t be opened.",
+                ));
+            }
+            let name: String = photo.name.trim().chars().take(120).collect();
+            let name = if name.is_empty() {
+                "Photo".into()
+            } else {
+                name
+            };
+            Ok(BotPhoto {
+                name,
+                item: save_value(path, &format!("photo-{index}"), &bytes)?,
+            })
+        })
+        .collect()
+}
+
+fn sniff_photo(head: &[u8]) -> Option<&'static str> {
+    if head.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if head.starts_with(b"\xff\xd8\xff") {
+        Some("image/jpeg")
+    } else if head.starts_with(b"GIF87a") || head.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WEBP") {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
 fn encode_images(path: &Path, photos: Vec<MobilePhoto>) -> Result<ManifestItem, Failure> {
     let mut output = File::create(path.join("images")).map_err(disk)?;
     let mut hash = Sha256::new();
@@ -530,17 +726,8 @@ fn encode_images(path: &Path, photos: Vec<MobilePhoto>) -> Result<ManifestItem, 
         input
             .read_exact(&mut head)
             .map_err(|_| failure(CallFailureKind::DidNotAnswer, FILE_REFUSAL))?;
-        let mime = if head.starts_with(b"\x89PNG\r\n\x1a\n") {
-            "image/png"
-        } else if head.starts_with(b"\xff\xd8\xff") {
-            "image/jpeg"
-        } else if head.starts_with(b"GIF87a") || head.starts_with(b"GIF89a") {
-            "image/gif"
-        } else if head.starts_with(b"RIFF") && &head[8..] == b"WEBP" {
-            "image/webp"
-        } else {
-            return Err(failure(CallFailureKind::DidNotAnswer, FILE_REFUSAL));
-        };
+        let mime = sniff_photo(&head)
+            .ok_or_else(|| failure(CallFailureKind::DidNotAnswer, FILE_REFUSAL))?;
         input.rewind().map_err(disk)?;
         if index > 0 {
             write(b",")?;
@@ -592,7 +779,7 @@ mod tests {
     #[test]
     fn a_lost_reply_after_dispatch_keeps_the_original_request_after_reopen() {
         let dir = std::env::temp_dir().join(rpc::request_id().unwrap());
-        let pending = prepare(&dir, "One message".into(), Vec::new()).unwrap();
+        let pending = prepare(&dir, "One message".into(), Vec::new(), false).unwrap();
         let marker = dir.join("dispatched");
         let mut host_messages = Vec::new();
         claim_dispatch(&marker).unwrap();

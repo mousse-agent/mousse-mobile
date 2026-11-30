@@ -7,58 +7,85 @@ struct BotsView: View {
     @State private var state: MobileBotView?
     @State private var watcher: MobileBots?
     @State private var fault = false
+    @State private var composer: MobileComposer?
 
     var body: some View {
-        List {
-            if fault {
-                Text("Couldn’t load bots.").foregroundStyle(.secondary)
-            } else if let state {
-                if let failure = state.failure {
-                    Text(state.reason ?? failure.label).foregroundStyle(.secondary)
-                } else if state.loaded {
-                    if bot != nil {
-                        ForEach(state.messages, id: \.id) { message in
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(message.owner ? "You" : bot?.name ?? "Bot")
-                                    .font(.caption).foregroundStyle(.secondary)
-                                if !message.text.isEmpty { Text(message.text) }
-                                if let placeholder = message.placeholder {
-                                    Text(placeholder).font(.subheadline).foregroundStyle(.secondary)
+        ScrollViewReader { scroll in
+            List {
+                if fault {
+                    Text("Couldn’t load bots.").foregroundStyle(.secondary)
+                } else if let state {
+                    if let failure = state.failure {
+                        Text(state.reason ?? failure.label).foregroundStyle(.secondary)
+                    } else if state.loaded {
+                        if bot != nil {
+                            ForEach(state.messages, id: \.id) { message in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(message.owner ? "You" : bot?.name ?? "Bot")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                    if !message.text.isEmpty { Text(message.text) }
+                                    if let placeholder = message.placeholder {
+                                        Text(placeholder).font(.subheadline).foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                            if let reply = state.reply { Text(reply) }
+                            Color.clear.frame(height: 1).id("latest-bot-message").accessibilityHidden(true)
+                        } else {
+                            if state.bots.isEmpty {
+                                Text(state.reason ?? "No bots").foregroundStyle(.secondary)
+                            }
+                            ForEach(state.bots, id: \.id) { row in
+                                NavigationLink(destination: BotsView(sessions: sessions, computer: computer, bot: row)) {
+                                    Label {
+                                        Text(row.name)
+                                    } icon: {
+                                        BotFace(owner: computer, row: row, watcher: watcher)
+                                    }
                                 }
                             }
                         }
-                        if let reply = state.reply { Text(reply) }
                     } else {
-                        if state.bots.isEmpty {
-                            Text(state.reason ?? "No bots").foregroundStyle(.secondary)
-                        }
-                        ForEach(state.bots, id: \.id) { row in
-                            NavigationLink(destination: BotsView(sessions: sessions, computer: computer, bot: row)) {
-                                Label {
-                                    Text(row.name)
-                                } icon: {
-                                    BotFace(colour: row.colour)
-                                }
-                            }
-                        }
+                        ProgressView(bot == nil ? "Loading bots…" : "Loading chat…")
                     }
                 } else {
-                    ProgressView(bot == nil ? "Loading bots…" : "Loading chat…")
+                    ProgressView()
                 }
-            } else {
-                ProgressView()
+            }
+            .onChange(of: state?.messages.last?.id) { _ in
+                if bot != nil { scroll.scrollTo("latest-bot-message", anchor: .bottom) }
+            }
+            .onChange(of: state?.reply != nil) { shown in
+                if shown { scroll.scrollTo("latest-bot-message", anchor: .bottom) }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if let composer {
+                ThreadComposer(composer: composer, working: false,
+                               enabled: state?.canSend == true && !fault,
+                               photoLimit: state?.canAttach == true ? 10 : 0)
+                if state?.loaded == true && state?.canSend != true {
+                    Text("Update needed").font(.caption).foregroundStyle(.secondary)
+                }
             }
         }
         .navigationTitle(bot?.name ?? "Bots")
         .task {
+            if let bot {
+                composer = MobileComposer.forBot(sessions: sessions, computer: computer, bot: bot.id)
+            }
             do {
                 let watcher = try MobileBots(sessions: sessions, computer: computer, bot: bot?.id)
                 self.watcher = watcher
                 defer { watcher.stop() }
-                var next = watcher.current()
-                while !Task.isCancelled {
-                    state = next
-                    next = await watcher.next(after: next.revision)
+                await withTaskCancellationHandler {
+                    var next = watcher.current()
+                    while !Task.isCancelled {
+                        state = next
+                        next = await watcher.next(after: next.revision)
+                    }
+                } onCancel: {
+                    watcher.stop()
                 }
             } catch {
                 fault = true
@@ -73,7 +100,16 @@ struct BotsView: View {
 
 /// A small native face derived from the desktop's display-safe look.
 private struct BotFace: View {
-    let colour: UInt32
+    let owner: String
+    let row: MobileBotRow
+    let watcher: MobileBots?
+    @State private var picture: UIImage?
+
+    private var colour: UInt32 { row.colour }
+
+    private var key: String {
+        ["botFace", owner, row.id, row.appearance].map { "\($0.utf8.count):\($0)" }.joined()
+    }
 
     private var tint: Color {
         Color(red: Double((colour >> 16) & 255) / 255,
@@ -82,6 +118,23 @@ private struct BotFace: View {
     }
 
     var body: some View {
+        Group {
+            if let picture {
+                Image(uiImage: picture).resizable().scaledToFit()
+            } else {
+                fallback
+            }
+        }
+        .frame(width: 28, height: 28)
+        .accessibilityHidden(true)
+        .task(id: key) {
+            picture = threadPictures.object(forKey: key as NSString)
+            guard picture == nil, let bytes = await watcher?.face(bot: row.id), !Task.isCancelled else { return }
+            picture = cachePicture(bytes, key: key)
+        }
+    }
+
+    private var fallback: some View {
         ZStack {
             HStack(spacing: 10) {
                 Circle().frame(width: 8, height: 8)
@@ -96,7 +149,5 @@ private struct BotFace: View {
             }
             .foregroundStyle(.black)
         }
-        .frame(width: 28, height: 28)
-        .accessibilityHidden(true)
     }
 }

@@ -44,8 +44,10 @@ private const val remoteFilesRefusal = "Files can't be attached to threads on an
 internal fun ThreadComposer(
     composer: MobileComposer,
     working: Boolean,
-    controls: MobileThreadActions?,
-    runId: String?,
+    controls: MobileThreadActions? = null,
+    runId: String? = null,
+    enabled: Boolean = true,
+    photoLimit: Int = 16,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -56,9 +58,10 @@ internal fun ThreadComposer(
     var notice by remember(composer) { mutableStateOf<String?>(null) }
     var discarding by remember(composer) { mutableStateOf(false) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { items ->
+        if (!enabled || photoLimit == 0) return@rememberLauncherForActivityResult
         scope.launch {
             val results = withContext(Dispatchers.IO) {
-                items.take(16 - photos.size).map { copyPhoto(context, it) }
+                items.take((photoLimit - photos.size).coerceAtLeast(0)).map { copyPhoto(context, it) }
             }
             photos = photos + results.mapNotNull { it.first }
             notice = results.firstNotNullOfOrNull { it.second }
@@ -86,11 +89,11 @@ internal fun ThreadComposer(
     }
     Column(Modifier.fillMaxWidth().padding(8.dp)) {
         notice?.let { Text(it) }
-        if (pending && !sending) {
+        if (enabled && pending && !sending) {
             TextButton(onClick = { discarding = true }) { Text("Discard pending message") }
         }
         for (photo in photos) {
-            TextButton(enabled = !pending && !sending, onClick = {
+            TextButton(enabled = enabled && !pending && !sending, onClick = {
                 File(photo.path).delete()
                 photos = photos.filterNot { it.path == photo.path }
             }) { Text("Remove ${photo.name}") }
@@ -99,15 +102,15 @@ internal fun ThreadComposer(
             value = text,
             onValueChange = { text = it },
             label = { Text("Message") },
-            enabled = !pending && !sending,
+            enabled = enabled && !pending && !sending,
             modifier = Modifier.fillMaxWidth(),
             maxLines = 4,
         )
         Row {
-            TextButton(enabled = !pending && !sending && photos.size < 16, onClick = { pick.launch("image/*") }) {
+            if (photoLimit > 0) TextButton(enabled = enabled && !pending && !sending && photos.size < photoLimit, onClick = { pick.launch("image/*") }) {
                 Text("Attach photos")
             }
-            Button(enabled = !sending && (pending || text.isNotBlank() || photos.isNotEmpty()), onClick = {
+            Button(enabled = enabled && !sending && (pending || text.isNotBlank() || photos.isNotEmpty()), onClick = {
                 sending = true
                 notice = null
                 scope.launch {
@@ -179,7 +182,7 @@ private fun copyPhoto(context: Context, uri: Uri): Pair<MobilePhoto?, String?> {
     }
 }
 
-private val pictureCache = object : android.util.LruCache<List<String>, Bitmap>(24 * 1024 * 1024) {
+internal val pictureCache = object : android.util.LruCache<List<String>, Bitmap>(24 * 1024 * 1024) {
     override fun sizeOf(key: List<String>, value: Bitmap): Int = value.allocationByteCount
 }
 
@@ -204,12 +207,7 @@ internal fun ThreadPicture(media: MobileThreadMedia, owner: String, thread: Stri
         if (decoded == null) {
             reason = "Can’t be read"
         } else {
-            synchronized(pictureCache) {
-                while (pictureCache.snapshot().size >= 16) {
-                    pictureCache.remove(pictureCache.snapshot().keys.first())
-                }
-                pictureCache.put(key, decoded)
-            }
+            cachePicture(key, decoded)
             bitmap = decoded
         }
     }
@@ -222,7 +220,16 @@ internal fun ThreadPicture(media: MobileThreadMedia, owner: String, thread: Stri
     }
 }
 
-private fun thumbnail(bytes: ByteArray): Bitmap? {
+internal fun cachePicture(key: List<String>, decoded: Bitmap) {
+    synchronized(pictureCache) {
+        while (pictureCache.snapshot().size >= 16) {
+            pictureCache.remove(pictureCache.snapshot().keys.first())
+        }
+        pictureCache.put(key, decoded)
+    }
+}
+
+internal fun thumbnail(bytes: ByteArray): Bitmap? {
     val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
     if (options.outWidth <= 0 || options.outHeight <= 0) return null

@@ -206,7 +206,7 @@ impl Desktop {
                         writer.write(answer).await.unwrap();
                         if let Some(rpc) = rpc {
                             while let Some(stream) = conn.accept_stream().await {
-                                if stream.label() == "mousse.rpc" {
+                                if matches!(stream.label(), "mousse.rpc" | "mousse.botrpc") {
                                     rpc.handle(stream).await;
                                 }
                             }
@@ -262,14 +262,17 @@ struct LostReply {
     messages: Mutex<Vec<Value>>,
     receipts_visible: AtomicBool,
     tamper_page: AtomicBool,
+    bots_off: AtomicBool,
 }
 
 impl LostReply {
     async fn handle(&self, stream: mousse_net_io::MuxStream) {
-        assert_eq!(stream.label(), "mousse.rpc");
+        let bot = stream.label() == "mousse.botrpc";
         let (mut reader, writer) = stream.split();
         let request = read_rpc(&mut reader).await;
-        if request["method"] == "routed.orchestrator.send" {
+        if request["method"] == "bots.chat.send" || request["method"] == "routed.orchestrator.send"
+        {
+            assert_eq!(request["method"] == "bots.chat.send", bot);
             assert_eq!(request["id"], request["params"]["clientRequestId"]);
             assert!(request["idem"]
                 .as_str()
@@ -287,10 +290,24 @@ impl LostReply {
             .any(|message| message["id"] == request["id"]);
         let reply = if request["t"] == "result.get" {
             if self.receipts_visible.load(Ordering::Relaxed) && saved {
-                json!({"t":"result","result":{"ok":true,"result":{"admitted":true}}})
+                if bot {
+                    json!({"t":"result","result":{"message":{"id":"kept"}}})
+                } else {
+                    json!({"t":"result","result":{"ok":true,"result":{"admitted":true}}})
+                }
             } else {
                 json!({"t":"error","error":{"code":"outcome_uncertain"}})
             }
+        } else if request["method"] == "bridge.bot.open" {
+            assert!(bot);
+            if self.bots_off.load(Ordering::Relaxed) {
+                json!({"t":"error","error":{"code":"forbidden","reason":"bots_off"}})
+            } else {
+                json!({"t":"result","result":{"kind":"bot"}})
+            }
+        } else if request["method"] == "bots.chat.list" {
+            assert!(bot);
+            json!({"t":"result","result":{"messages":[]}})
         } else if request["method"] == "routed.orchestrator.sendAccepted" {
             json!({"t":"result","result":{"ok":true,"result":{"accepted":false}}})
         } else if request["method"] == "routed.thread.messageImage" {
@@ -319,6 +336,15 @@ fn test_image_reply(bytes: &[u8]) -> Vec<u8> {
 
 #[tokio::test]
 async fn lost_send_reply_is_recovered_after_cold_open_without_a_second_host_write() {
+    check_lost_send_reply(false).await;
+}
+
+#[tokio::test]
+async fn bot_send_requires_use_and_recovers_a_lost_reply_without_another_write() {
+    check_lost_send_reply(true).await;
+}
+
+async fn check_lost_send_reply(bot: bool) {
     let phone = Phone::new();
     let identity = phone.identity();
     let sessions = MobileSessions::new(identity.clone(), "Phone".into()).unwrap();
@@ -354,7 +380,24 @@ async fn lost_send_reply_is_recovered_after_cold_open_without_a_second_host_writ
     .await;
     let pin = hex(desktop.host.identity().as_bytes());
     wait_online(&sessions, &pin).await;
-    let composer = MobileComposer::new(sessions.clone(), pin.clone(), "thread".into());
+    let composer = if bot {
+        let composer = MobileComposer::for_bot(sessions.clone(), pin.clone(), "bot-shared".into());
+        rpc.bots_off.store(true, Ordering::Relaxed);
+        let denied = timeout(WAIT, composer.clone().send("Denied message".into(), vec![]))
+            .await
+            .unwrap();
+        assert_eq!(denied.failure, Some(CallFailureKind::AccessDenied));
+        assert_eq!(
+            denied.reason.as_deref(),
+            Some("This computer doesn't let this device reach its bots.")
+        );
+        assert!(rpc.messages.lock().unwrap().is_empty());
+        assert!(!composer.has_pending());
+        rpc.bots_off.store(false, Ordering::Relaxed);
+        composer
+    } else {
+        MobileComposer::new(sessions.clone(), pin.clone(), "thread".into())
+    };
     let reply = timeout(WAIT, composer.clone().send("One message".into(), vec![]))
         .await
         .unwrap();
@@ -368,7 +411,11 @@ async fn lost_send_reply_is_recovered_after_cold_open_without_a_second_host_writ
     reopened.set_foreground(true).unwrap();
     wait_online(&reopened, &pin).await;
     rpc.receipts_visible.store(true, Ordering::Relaxed);
-    let composer = MobileComposer::new(reopened.clone(), pin.clone(), "thread".into());
+    let composer = if bot {
+        MobileComposer::for_bot(reopened.clone(), pin.clone(), "bot-shared".into())
+    } else {
+        MobileComposer::new(reopened.clone(), pin.clone(), "thread".into())
+    };
     assert!(composer.has_pending());
     let reply = timeout(WAIT, composer.clone().retry()).await.unwrap();
     {
@@ -378,11 +425,17 @@ async fn lost_send_reply_is_recovered_after_cold_open_without_a_second_host_writ
             1,
             "retry must never dispatch another host write"
         );
-        assert_eq!(messages[0]["params"]["content"], "One message");
+        assert_eq!(
+            messages[0]["params"][if bot { "text" } else { "content" }],
+            "One message"
+        );
     }
     assert_eq!(reply.failure, None);
     assert!(!composer.has_pending());
 
+    if bot {
+        return;
+    }
     let media = mousse_mobile_core::MobileThreadMedia::new(reopened, pin, "thread".into());
     let item = mousse_mobile_core::MobileMedia {
         name: "picture".into(),
