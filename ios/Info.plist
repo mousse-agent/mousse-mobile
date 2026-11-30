@@ -13,5 +13,17 @@
     <key>MinimumOSVersion</key><string>15.0</string>
     <key>UIDeviceFamily</key><array><integer>1</integer></array>
     <key>UILaunchScreen</key><dict/>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key><string>work.mousse.mobile.pairing</string>
+            <key>CFBundleURLSchemes</key><array><string>mousse</string></array>
+        </dict>
+    </array>
+    <key>NSCameraUsageDescription</key>
+    <string>Scan a pairing QR code from Mousse on another computer.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Find and connect to Mousse on your local network.</string>
+    <key>NSBonjourServices</key><array><string>_mousse._tcp</string></array>
 </dict>
 </plist>
