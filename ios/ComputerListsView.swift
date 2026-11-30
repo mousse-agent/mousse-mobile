@@ -63,10 +63,14 @@ private struct ComputerThreadsView: View {
     @State private var state: MobileThreadList?
     @State private var fault: String?
     @State private var watcher: MobileLists?
+    @State private var creatingThread = false
+    @State private var newThread: MobileThreadRow?
+    @State private var showCreatedThread = false
 
     var body: some View {
         List {
             Section {
+                Button("New thread") { newThread = nil; creatingThread = true }
                 NavigationLink("Bots", destination: BotsView(sessions: sessions, computer: computer.identity))
             }
             if let fault { Text(fault).foregroundStyle(.secondary) }
@@ -80,7 +84,7 @@ private struct ComputerThreadsView: View {
                     Text("No threads").foregroundStyle(.secondary)
                 }
                 ForEach(state.threads, id: \.id) { thread in
-                    NavigationLink(destination: ThreadView(sessions: sessions, computer: computer.identity, thread: thread)) {
+                    NavigationLink(destination: ThreadView(sessions: sessions, computer: computer.identity, thread: thread, computerName: computer.name)) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(thread.title).font(.headline)
                             Text(thread.project ?? "No project")
@@ -96,6 +100,20 @@ private struct ComputerThreadsView: View {
         }
         .mousseList()
         .navigationTitle(computer.name)
+        .sheet(isPresented: $creatingThread, onDismiss: openCreatedThread) {
+            NewThreadSheet(start: MobileThreadStart(sessions: sessions, computer: computer.identity),
+                           computerName: computer.name) { thread in
+                newThread = thread
+                creatingThread = false
+            }
+        }
+        .background {
+            NavigationLink(isActive: $showCreatedThread) {
+                if let newThread {
+                    ThreadView(sessions: sessions, computer: computer.identity, thread: newThread, computerName: computer.name)
+                }
+            } label: { EmptyView() }
+        }
         .task(id: computer.identity) {
             do {
                 let lists = try MobileLists(sessions: sessions, computer: computer.identity)
@@ -114,6 +132,9 @@ private struct ComputerThreadsView: View {
             watcher?.stop()
             watcher = nil
         }
+    }
+    private func openCreatedThread() {
+        if newThread != nil { showCreatedThread = true }
     }
 }
 

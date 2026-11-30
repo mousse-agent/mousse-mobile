@@ -1,3 +1,4 @@
+use super::thread_actions::MobileModelSelection;
 use super::{
     lists::has_stream,
     records::{Assembler, Binding, Cursor},
@@ -38,7 +39,8 @@ pub struct MobileConversation {
     pub run_id: Option<String>,
     pub requests: Vec<MobileRequest>,
     pub settings_revision: Option<u64>,
-    pub model_id: Option<String>,
+    pub model: Option<MobileModelSelection>,
+    pub access: Option<String>,
     pub has_earlier: bool,
     pub viewing_history: bool,
     pub failure: Option<CallFailureKind>,
@@ -233,7 +235,8 @@ struct Projection {
     run_id: Option<String>,
     requests: Vec<MobileRequest>,
     settings_revision: Option<u64>,
-    model_id: Option<String>,
+    model: Option<MobileModelSelection>,
+    access: Option<String>,
     failure: Option<CallFailureKind>,
     reason: Option<String>,
 }
@@ -257,7 +260,8 @@ impl Projection {
 
     fn metadata(&mut self, row: &Value) {
         self.settings_revision = Some(row["settingsRevision"].as_u64().unwrap_or(0));
-        self.model_id = row["modelOverride"]["model"].as_str().map(str::to_owned);
+        self.model = MobileModelSelection::parse(&row["modelOverride"]);
+        self.access = row["permissionMode"].as_str().map(str::to_owned);
     }
 
     fn event(&mut self, value: &Value, thread: &str, volatile: bool) -> Result<(), RpcError> {
@@ -379,7 +383,8 @@ impl Projection {
                 run_id: self.run_id.clone(),
                 requests: self.requests.clone(),
                 settings_revision: self.settings_revision,
-                model_id: self.model_id.clone(),
+                model: self.model.clone(),
+                access: self.access.clone(),
                 messages: rows[start..]
                     .iter()
                     .copied()

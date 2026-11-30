@@ -37,6 +37,7 @@ internal fun ComputerListsScreen(sessions: MobileSessions, pair: () -> Unit) {
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var threadId by rememberSaveable { mutableStateOf<String?>(null) }
     var threadTitle by rememberSaveable { mutableStateOf("") }
+    var creatingThread by rememberSaveable { mutableStateOf(false) }
     var showingBots by rememberSaveable { mutableStateOf(false) }
     var botId by rememberSaveable { mutableStateOf<String?>(null) }
     var botName by rememberSaveable { mutableStateOf("") }
@@ -53,6 +54,13 @@ internal fun ComputerListsScreen(sessions: MobileSessions, pair: () -> Unit) {
         }
     }
     BackHandler(selected != null, onBack = back)
+    if (creatingThread && computer != null) {
+        NewThreadSheet(sessions, computer.identity, computer.name, { creatingThread = false }) { thread ->
+            threadId = thread.id
+            threadTitle = thread.title
+            creatingThread = false
+        }
+    }
 
     Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) {
         if (selected != null) {
@@ -74,9 +82,9 @@ internal fun ComputerListsScreen(sessions: MobileSessions, pair: () -> Unit) {
                     botName = it.name
                 }
             } else if (identity != null && thread != null) {
-                ThreadScreen(sessions, identity, thread)
+                ThreadScreen(sessions, identity, thread, computer?.name.orEmpty())
             } else computer?.let {
-                Threads(sessions, it.identity, openBots = { showingBots = true }) { id, title ->
+                Threads(sessions, it.identity, openBots = { showingBots = true }, newThread = { creatingThread = true }) { id, title ->
                     threadTitle = title
                     threadId = id
                 }
@@ -103,7 +111,7 @@ internal fun ComputerListsScreen(sessions: MobileSessions, pair: () -> Unit) {
 }
 
 @Composable
-private fun Threads(sessions: MobileSessions, identity: String, openBots: () -> Unit, open: (String, String) -> Unit) {
+private fun Threads(sessions: MobileSessions, identity: String, openBots: () -> Unit, newThread: () -> Unit, open: (String, String) -> Unit) {
     var state by remember(identity) { mutableStateOf<MobileThreadList?>(null) }
     var fault by remember(identity) { mutableStateOf<String?>(null) }
     LaunchedEffect(sessions, identity) {
@@ -127,6 +135,7 @@ private fun Threads(sessions: MobileSessions, identity: String, openBots: () -> 
     }
     val current = state
     LazyColumn {
+        item { ListRow("New thread", modifier = Modifier.clickable(onClick = newThread)) }
         item { ListRow("Bots", modifier = Modifier.clickable(onClick = openBots)) }
         when {
             fault != null -> item { ListRow(fault.orEmpty()) }

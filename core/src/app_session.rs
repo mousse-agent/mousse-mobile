@@ -28,6 +28,9 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 pub use thread::*;
 pub use thread_actions::*;
+#[path = "thread_start.rs"]
+mod thread_start;
+pub use thread_start::*;
 use tokio::sync::OnceCell;
 
 pub(crate) struct AppConnection {

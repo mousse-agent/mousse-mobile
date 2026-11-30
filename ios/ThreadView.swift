@@ -4,6 +4,7 @@ struct ThreadView: View {
     let sessions: MobileSessions
     let computer: String
     let thread: MobileThreadRow
+    var computerName = ""
     @State private var state: MobileConversation?
     @State private var watcher: MobileThread?
     @State private var failed = false
@@ -37,6 +38,7 @@ struct ThreadView: View {
     var body: some View {
         ScrollViewReader { scroll in
             List {
+                if !computerName.isEmpty { Text(computerName).font(.caption).foregroundStyle(.secondary) }
                 if let state {
                     if let failure = state.failure {
                         Text(state.reason ?? failure.label).foregroundStyle(.secondary)
@@ -106,7 +108,9 @@ struct ThreadView: View {
                     working: state?.working == true,
                     controls: watcher?.controls(),
                     runId: state?.runId,
-                    onFocusChange: { composing = $0 }
+                    onFocusChange: { composing = $0 },
+                    settings: state,
+                    computer: computer
                 )
             }
         }
