@@ -3,8 +3,9 @@
 #![cfg(debug_assertions)]
 
 use mousse_mobile_core::{
-    IdentityError, InvitationArrival, MobileIdentity, MobilePairing, PairingAttempt, PairingError,
-    PairingStep, PlatformIdentitySigner,
+    CallFailureKind, ComputerStatusKind, IdentityError, InvitationArrival, MobileIdentity,
+    MobilePairing, MobileSessions, PairingAttempt, PairingError, PairingStep,
+    PlatformIdentitySigner,
 };
 use mousse_net_core::{
     grants::{OwnerRef, Role},
@@ -227,9 +228,12 @@ fn pin_is_saved(phone: &Phone, desktop: &Desktop) {
 
 #[tokio::test]
 async fn qr_requires_app_scan_and_matching_discovery_then_waits_for_allow() {
-    let mut desktop = Desktop::new().await;
     let phone = Phone::new();
-    let engine = phone.engine();
+    let identity = phone.identity();
+    let sessions = MobileSessions::new(identity.clone(), "Phone".into()).unwrap();
+    sessions.set_foreground(true).unwrap();
+    let engine = MobilePairing::new(identity).unwrap();
+    let mut desktop = Desktop::new().await;
     let qr = desktop.ticket(InvitationKind::InPerson, vec!["mdns:pair-instance".into()]);
     assert!(matches!(
         engine
@@ -295,6 +299,72 @@ async fn qr_requires_app_scan_and_matching_discovery_then_waits_for_allow() {
     })
     .await;
     pin_is_saved(&phone, &desktop);
+
+    // A saved pin is picked up without reopening the app. The host sees
+    // a fresh app hello when the actual network-change entry point runs.
+    let pin = hex(desktop.host.identity().as_bytes());
+    wait_online(&sessions, &pin).await;
+    desktop.check_hello().await;
+    assert!(timeout(Duration::from_millis(100), desktop.hellos.recv())
+        .await
+        .is_err());
+    sessions.network_changed();
+    timeout(Duration::from_secs(5), desktop.check_hello())
+        .await
+        .unwrap();
+    wait_online(&sessions, &pin).await;
+
+    use mousse_net_core::ErrorCode;
+    use mousse_net_io::NetError;
+    assert_eq!(
+        sessions
+            .call::<(), _, _>(&pin, true, |_| async {
+                Err(NetError::StreamReset(ErrorCode::RefusedStream))
+            })
+            .await
+            .unwrap_err()
+            .kind,
+        CallFailureKind::Busy
+    );
+    assert_eq!(
+        sessions
+            .call::<(), _, _>(&pin, true, |_| async {
+                Err(NetError::Timeout("write reply"))
+            })
+            .await
+            .unwrap_err()
+            .kind,
+        CallFailureKind::MayHaveHappened
+    );
+
+    for _ in 0..50 {
+        sessions.set_foreground(false).unwrap();
+        assert_eq!(
+            sessions.statuses().computers[0].kind,
+            ComputerStatusKind::Offline
+        );
+        assert_eq!(
+            sessions
+                .call::<(), _, _>(&pin, false, |_| async { panic!("offline call ran") })
+                .await
+                .unwrap_err()
+                .kind,
+            CallFailureKind::Offline
+        );
+        sessions.set_foreground(true).unwrap();
+        wait_online(&sessions, &pin).await;
+        desktop.check_hello().await;
+    }
+    desktop.host.deny(phone.key.public_key()).unwrap();
+    wait_for_kind(&sessions, &pin, ComputerStatusKind::AccessDenied).await;
+    assert_eq!(
+        sessions
+            .call::<(), _, _>(&pin, false, |_| async { panic!("denied call ran") })
+            .await
+            .unwrap_err()
+            .kind,
+        CallFailureKind::AccessDenied
+    );
 }
 
 #[tokio::test]
@@ -486,7 +556,7 @@ async fn advertised_tcp_routes_skip_a_wrong_pin_and_pair_with_the_right_host() {
 }
 
 #[tokio::test]
-async fn app_hello_failure_keeps_the_authenticated_pairing() {
+async fn app_version_mismatch_keeps_the_pin_and_reports_update_needed() {
     let mut desktop = Desktop::with_hello(br#"{"t":"hello","proto":2}"#).await;
     let phone = Phone::new();
     let route = route_uri(&route_from_addr(desktop.address));
@@ -507,11 +577,46 @@ async fn app_hello_failure_keeps_the_authenticated_pairing() {
         matches!(
             step,
             PairingStep::Paired {
-                session_error: Some(PairingError::AppProtocol),
+                session_error: Some(PairingError::NeedsUpdate),
                 ..
             }
         )
     })
     .await;
     pin_is_saved(&phone, &desktop);
+    let sessions = MobileSessions::new(phone.identity(), "Phone".into()).unwrap();
+    sessions.set_foreground(true).unwrap();
+    let pin = hex(desktop.host.identity().as_bytes());
+    wait_for_kind(&sessions, &pin, ComputerStatusKind::UpdateNeeded).await;
+    assert_eq!(
+        sessions
+            .call::<(), _, _>(&pin, false, |_| async { panic!("incompatible call ran") })
+            .await
+            .unwrap_err()
+            .kind,
+        CallFailureKind::UpdateNeeded
+    );
+}
+
+async fn wait_online(sessions: &MobileSessions, pin: &str) {
+    wait_for_kind(sessions, pin, ComputerStatusKind::Online).await;
+}
+
+async fn wait_for_kind(sessions: &MobileSessions, pin: &str, kind: ComputerStatusKind) {
+    timeout(Duration::from_secs(5), async {
+        let mut status = sessions.statuses();
+        loop {
+            if status
+                .computers
+                .iter()
+                .any(|computer| computer.identity == pin && computer.kind == kind)
+            {
+                assert_eq!(status.computers.len(), 1);
+                return;
+            }
+            status = sessions.next_statuses(status.revision).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("paired computer did not reach {kind:?}"));
 }

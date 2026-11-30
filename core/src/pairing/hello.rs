@@ -8,7 +8,7 @@ const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 const HEADER_BYTES: usize = 4;
 
 /// Mirrors the desktop's netEngine/session/frame.ts and session/client.ts.
-pub(super) async fn exchange(connection: &Connection, name: &str) -> Result<(), PairingError> {
+pub(crate) async fn exchange(connection: &Connection, name: &str) -> Result<(), PairingError> {
     tokio::time::timeout(Duration::from_secs(15), async {
         let stream = connection
             .open_stream(PriorityClass::Interactive, "mousse.hello")
@@ -43,12 +43,15 @@ pub(super) async fn exchange(connection: &Connection, name: &str) -> Result<(), 
                 serde_json::from_slice(&received[HEADER_BYTES..HEADER_BYTES + header])
                     .map_err(|_| PairingError::AppProtocol)?;
             if response["t"] != "hello"
-                || response["proto"] != 1
+                || response["proto"].as_u64().is_none()
                 || response
                     .get("parts")
                     .is_some_and(|parts| parts.as_array().is_none_or(|a| !a.is_empty()))
             {
                 return Err(PairingError::AppProtocol);
+            }
+            if response["proto"] != 1 {
+                return Err(PairingError::NeedsUpdate);
             }
             writer.finish();
             return Ok(());
