@@ -23,61 +23,57 @@ struct PairingView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 16) {
                 Text("Use another computer")
-                    .font(.largeTitle.weight(.semibold))
+                    .font(MousseType.largeTitle)
+                    .foregroundStyle(MousseColor.text)
                     .accessibilityAddTraits(.isHeader)
 
                 if let step {
                     progress(step)
                 } else if pending {
                     if !discoveryDenied {
-                        ProgressView("Connecting…")
+                        Working(text: "Connecting…")
                     }
                     if let continueWithoutDiscovery, discoveryDenied {
                         Button("Continue", action: continueWithoutDiscovery)
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(MousseButtonStyle(kind: .primary, full: true))
                     }
-                    Button("Cancel", action: reset)
+                    Button("Cancel", action: reset).buttonStyle(MousseButtonStyle(kind: .quiet, full: true))
                 } else {
                     entryForm
                 }
-                if let message { Text(message).foregroundStyle(.secondary) }
+                if let message { Text(message).font(MousseType.callout).foregroundStyle(MousseColor.danger) }
                 if discoveryDenied {
                     Text("Allow Local Network access to find Mousse on the same Wi-Fi.")
-                        .foregroundStyle(.secondary)
+                        .font(MousseType.callout).foregroundStyle(MousseColor.textSecondary)
                     Button("Open Settings") {
                         if let settings = URL(string: UIApplication.openSettingsURLString) {
                             UIApplication.shared.open(settings)
                         }
                     }
+                    .buttonStyle(MousseButtonStyle(full: true))
                 }
                 Text("engine protocol \(engineProtocol())")
-                    .font(.footnote.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .font(MousseType.caption.monospacedDigit())
+                    .foregroundStyle(MousseColor.textMuted)
                     .accessibilityIdentifier("engine-protocol")
             }
             .frame(maxWidth: 440, alignment: .leading)
-            .padding(24)
+            .padding(.horizontal, 24).padding(.bottom, 24)
             .frame(maxWidth: .infinity)
         }
-        .mousseList()
-        .sheet(isPresented: $scanner) {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    Text("Scan QR code").font(.headline)
-                    Spacer()
-                    Button("Cancel") { scanner = false }
-                }
-                PairingScanner { value in
-                    scanner = false
-                    startInvitation(value, arrival: .inAppScan)
-                } onUnavailable: {
-                    scanner = false
-                    message = "Couldn’t open the camera. Check camera access in Settings."
-                }
+        .background(MousseColor.canvas.ignoresSafeArea())
+        .fullScreenCover(isPresented: $scanner) {
+            ScannerScreen {
+                scanner = false
+            } found: { value in
+                scanner = false
+                startInvitation(value, arrival: .inAppScan)
+            } unavailable: {
+                scanner = false
+                message = "Couldn’t open the camera. Check camera access in Settings."
             }
-            .padding()
         }
         .task(id: invitationURL) {
             guard let url = invitationURL, attempt == nil, !pending else { return }
@@ -92,46 +88,68 @@ struct PairingView: View {
     @ViewBuilder private var entryForm: some View {
         switch entry {
         case .choices:
-            Text("On the other computer, choose Let a device in.")
-                .foregroundStyle(.secondary)
-            Button("Scan QR code") {
+            VStack(alignment: .leading, spacing: 12) {
+                IconTile(icon: MousseIcons.scan, size: 44)
+                Text("On the other computer, choose Let a device in.")
+                    .font(MousseType.callout).foregroundStyle(MousseColor.textSecondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .mousseCard(padding: 20)
+            Button {
                 message = nil
                 scanner = true
+            } label: {
+                HStack(spacing: 8) {
+                    IconView(icon: MousseIcons.scan, size: 18, color: MousseColor.accentText)
+                    Text("Scan QR code")
+                }
             }
-            .buttonStyle(.borderedProminent)
-            Button("Paste link") { changeEntry(.link) }
-            Button("Pair with IP") { changeEntry(.ip) }
+            .buttonStyle(MousseButtonStyle(kind: .primary, full: true))
+            HStack(spacing: 8) {
+                Button { changeEntry(.link) } label: {
+                    HStack(spacing: 8) { IconView(icon: MousseIcons.link, size: 18, color: MousseColor.text); Text("Paste link") }
+                }
+                .buttonStyle(MousseButtonStyle(full: true))
+                Button { changeEntry(.ip) } label: {
+                    HStack(spacing: 8) { IconView(icon: MousseIcons.computer, size: 18, color: MousseColor.text); Text("Pair with IP") }
+                }
+                .buttonStyle(MousseButtonStyle(full: true))
+            }
         case .link:
-            TextField("Paste the link", text: $link)
-                .accessibilityIdentifier("invitation-link")
-                .textContentType(.URL)
-                .keyboardType(.URL)
-                .textInputAutocapitalization(.never)
-                .disableAutocorrection(true)
-                .textFieldStyle(.roundedBorder)
+            MousseField(label: "Paste the link") {
+                TextField("", text: $link, prompt: Text("mousse://pair…").foregroundColor(MousseColor.placeholder))
+                    .accessibilityIdentifier("invitation-link")
+                    .textContentType(.URL)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .disableAutocorrection(true)
+            }
             Button("Continue") { startInvitation(link, arrival: .linkOrPaste) }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(MousseButtonStyle(kind: .primary, full: true))
                 .disabled(link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            Button("Back", action: reset)
+            Button("Back", action: reset).buttonStyle(MousseButtonStyle(kind: .quiet, full: true))
         case .ip:
-            TextField("Address", text: $address, prompt: Text("192.168.1.20:47100"))
-                .accessibilityIdentifier("pairing-address")
-                .textInputAutocapitalization(.never)
-                .disableAutocorrection(true)
-                .textFieldStyle(.roundedBorder)
-            SecureField("Code", text: $code, prompt: Text("XXXX-XXXX-XXXX"))
-                .accessibilityIdentifier("pairing-code")
-                .textInputAutocapitalization(.characters)
-                .disableAutocorrection(true)
-                .textFieldStyle(.roundedBorder)
+            MousseField(label: "Address") {
+                TextField("", text: $address, prompt: Text("192.168.1.20:47100").foregroundColor(MousseColor.placeholder))
+                    .accessibilityIdentifier("pairing-address")
+                    .textInputAutocapitalization(.never)
+                    .disableAutocorrection(true)
+            }
+            MousseField(label: "Code") {
+                SecureField("", text: $code, prompt: Text("XXXX-XXXX-XXXX").foregroundColor(MousseColor.placeholder))
+                    .accessibilityIdentifier("pairing-code")
+                    .textInputAutocapitalization(.characters)
+                    .disableAutocorrection(true)
+                    .font(MousseType.code)
+            }
             if !engine.directAvailable() {
                 Text("Update networking to pair with an IP address.")
-                    .foregroundStyle(.secondary)
+                    .font(MousseType.callout).foregroundStyle(MousseColor.textSecondary)
             }
             Button("Connect", action: startDirect)
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(MousseButtonStyle(kind: .primary, full: true))
                 .disabled(!engine.directAvailable() || address.isEmpty || code.isEmpty)
-            Button("Back", action: reset)
+            Button("Back", action: reset).buttonStyle(MousseButtonStyle(kind: .quiet, full: true))
         }
     }
 
@@ -139,61 +157,78 @@ struct PairingView: View {
         let location = entry == .ip ? address : "the other computer"
         switch step {
         case .connecting:
-            ProgressView("Connecting to \(location)…")
+            Working(text: "Connecting to \(location)…")
             cancelButton
         case .checkingCode:
-            ProgressView("Checking the code…")
+            Working(text: "Checking the code…")
             cancelButton
         case let .needsCode(attemptsLeft, retry):
-            Text("Type the code shown on the other computer.")
+            Text("Type the code shown on the other computer.").font(MousseType.body).foregroundStyle(MousseColor.text)
             if retry {
                 Text("That code didn’t work. If you typed it exactly, the link may have been swapped. Get a new one another way.")
-                    .foregroundStyle(.secondary)
-                Text(tries(attemptsLeft)).foregroundStyle(.secondary)
+                    .font(MousseType.callout).foregroundStyle(MousseColor.danger)
+                Text(tries(attemptsLeft)).font(MousseType.footnote).foregroundStyle(MousseColor.textSecondary)
             }
-            SecureField("Code", text: $code)
-                .accessibilityIdentifier("pairing-code")
-                .keyboardType(.numberPad)
-                .textFieldStyle(.roundedBorder)
+            CodeBoxes(code: $code)
             Button("Confirm", action: submitCode)
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(MousseButtonStyle(kind: .primary, full: true))
                 .disabled(code.utf8.count != 6 || !code.utf8.allSatisfy { (48...57).contains($0) })
             cancelButton
         case let .waitingForAllow(shortId):
-            ProgressView("Waiting for Allow on \(location)")
-            Text("This device: \(shortId)").font(.system(.body, design: .monospaced))
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    Spinner(size: 18, color: MousseColor.accent)
+                    Text("Waiting for Allow on \(location)").font(MousseType.bodyStrong).foregroundStyle(MousseColor.text)
+                }
+                Text("This device: \(shortId)").font(MousseType.code).foregroundStyle(MousseColor.textSecondary)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(MousseColor.sunken, in: RoundedRectangle(cornerRadius: MousseTokens.radiusControl, style: .continuous))
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .mousseCard(padding: 20)
             cancelButton
         case .reconnecting:
-            ProgressView("Reconnecting to \(location)…")
+            Working(text: "Reconnecting to \(location)…")
             cancelButton
         case .cancelling:
-            ProgressView("Cancelling…")
+            Working(text: "Cancelling…")
         case let .paired(_, name, sessionError):
-            Text("Paired with \(name)").font(.headline)
-            if let sessionError { Text(errorText(sessionError)) }
-            Button("Done", action: reset)
-        case let .failed(error, attemptsLeft):
-            Text(errorText(error, attemptsLeft: attemptsLeft))
-            if hasTailnetRoute && (error == .NoRoute || error == .Unreachable) {
-                Text("If you’re using Tailscale, turn it on on this phone and try again.")
-                    .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 12) {
+                IconTile(icon: MousseIcons.check, color: MousseColor.success, size: 44)
+                Text("Paired with \(name)").font(MousseType.headline).foregroundStyle(MousseColor.text)
+                if let sessionError { Text(errorText(sessionError)).font(MousseType.callout).foregroundStyle(MousseColor.textSecondary) }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .mousseCard(padding: 20)
+            Button("Done", action: reset).buttonStyle(MousseButtonStyle(kind: .primary, full: true))
+        case let .failed(error, attemptsLeft):
+            VStack(alignment: .leading, spacing: 12) {
+                IconTile(icon: MousseIcons.alert, color: MousseColor.danger, size: 44)
+                Text(errorText(error, attemptsLeft: attemptsLeft)).font(MousseType.bodyStrong).foregroundStyle(MousseColor.text)
+                if hasTailnetRoute && (error == .NoRoute || error == .Unreachable) {
+                    Text("If you’re using Tailscale, turn it on on this phone and try again.")
+                        .font(MousseType.callout).foregroundStyle(MousseColor.textSecondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .mousseCard(padding: 20)
             if hasDiscoveryRoute && (error == .NoRoute || error == .Unreachable) {
                 Button("Scan QR code") {
                     reset()
                     scanner = true
                 }
-                Button("Paste link") { changeEntry(.link) }
+                .buttonStyle(MousseButtonStyle(kind: .primary, full: true))
+                Button("Paste link") { changeEntry(.link) }.buttonStyle(MousseButtonStyle(full: true))
             }
-            Button("Back") { changeEntry(entry) }
+            Button("Back") { changeEntry(entry) }.buttonStyle(MousseButtonStyle(kind: .quiet, full: true))
         case .cancelled:
-            Text("Cancelled.")
-            Button("Back") { changeEntry(entry) }
+            Text("Cancelled.").font(MousseType.body).foregroundStyle(MousseColor.textSecondary)
+            Button("Back") { changeEntry(entry) }.buttonStyle(MousseButtonStyle(kind: .quiet, full: true))
         }
     }
 
     private var cancelButton: some View {
-        Button("Cancel") { attempt?.cancel() }
+        Button("Cancel") { attempt?.cancel() }.buttonStyle(MousseButtonStyle(kind: .quiet, full: true))
     }
 
     private func startInvitation(_ input: String, arrival: InvitationArrival) {
@@ -344,5 +379,109 @@ struct PairingView: View {
         case .CancelUnconfirmed: return "Check on the other computer whether pairing was cancelled."
         default: return "Couldn’t pair. Try again."
         }
+    }
+}
+
+private struct Working: View {
+    let text: String
+    var body: some View {
+        HStack(spacing: 12) {
+            Spinner(size: 18, color: MousseColor.accent)
+            Text(text).font(MousseType.body).foregroundStyle(MousseColor.text)
+        }
+        .padding(.vertical, 8)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Six digit boxes over one hidden field, so paste and one-time-code autofill still work.
+private struct CodeBoxes: View {
+    @Binding var code: String
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        ZStack {
+            SecureField("Code", text: Binding(get: { code }, set: { code = String($0.filter(\.isNumber).prefix(6)) }))
+                .accessibilityIdentifier("pairing-code")
+                .keyboardType(.numberPad)
+                .textContentType(.oneTimeCode)
+                .focused($focused)
+                .opacity(0.02)
+            HStack(spacing: 8) {
+                ForEach(0..<6, id: \.self) { index in
+                    let chars = Array(code)
+                    let active = focused && index == chars.count
+                    Text(index < chars.count ? String(chars[index]) : "")
+                        .font(MousseType.title)
+                        .foregroundStyle(MousseColor.text)
+                        .frame(maxWidth: .infinity, minHeight: 56)
+                        .background(MousseColor.raised, in: RoundedRectangle(cornerRadius: MousseTokens.radiusControl, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: MousseTokens.radiusControl, style: .continuous)
+                            .stroke(active ? MousseColor.accent : MousseColor.lineStrong, lineWidth: active ? 1.5 : 1))
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { focused = true }
+        .onAppear { focused = true }
+    }
+}
+
+/// The in-app QR scanner: the camera behind a lit square frame, with the desktop wording under it.
+private struct ScannerScreen: View {
+    let close: () -> Void
+    let found: (String) -> Void
+    let unavailable: () -> Void
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            Color.black.ignoresSafeArea()
+            PairingScanner(onScan: found, onUnavailable: unavailable).ignoresSafeArea()
+            GeometryReader { proxy in
+                let side = min(proxy.size.width, proxy.size.height) * 0.68
+                let frame = CGRect(x: (proxy.size.width - side) / 2, y: (proxy.size.height - side) / 2.4, width: side, height: side)
+                ZStack {
+                    Path { path in
+                        path.addRect(CGRect(origin: .zero, size: proxy.size))
+                        path.addRoundedRect(in: frame, cornerSize: CGSize(width: 28, height: 28), style: .continuous)
+                    }
+                    .fill(Color.black.opacity(0.55), style: FillStyle(eoFill: true))
+                    ScanCorners(frame: frame).stroke(Color(red: 0.757, green: 0.651, blue: 0.859), style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                }
+            }
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+            HStack {
+                IconButton(icon: MousseIcons.close, label: "Close", color: .white, action: close)
+                Spacer()
+            }
+            .padding(.horizontal, 4)
+            VStack {
+                Spacer()
+                Text("Scan the QR code shown on the other computer.")
+                    .font(MousseType.callout).foregroundStyle(.white).multilineTextAlignment(.center)
+                    .padding(.horizontal, 32).padding(.bottom, 40)
+            }
+        }
+    }
+}
+
+private struct ScanCorners: Shape {
+    let frame: CGRect
+    func path(in rect: CGRect) -> Path {
+        let arm = frame.width * 0.16, r: CGFloat = 28
+        var path = Path()
+        let (l, t, rr, b) = (frame.minX, frame.minY, frame.maxX, frame.maxY)
+        path.move(to: CGPoint(x: l, y: t + arm)); path.addLine(to: CGPoint(x: l, y: t + r))
+        path.addQuadCurve(to: CGPoint(x: l + r, y: t), control: CGPoint(x: l, y: t)); path.addLine(to: CGPoint(x: l + arm, y: t))
+        path.move(to: CGPoint(x: rr - arm, y: t)); path.addLine(to: CGPoint(x: rr - r, y: t))
+        path.addQuadCurve(to: CGPoint(x: rr, y: t + r), control: CGPoint(x: rr, y: t)); path.addLine(to: CGPoint(x: rr, y: t + arm))
+        path.move(to: CGPoint(x: rr, y: b - arm)); path.addLine(to: CGPoint(x: rr, y: b - r))
+        path.addQuadCurve(to: CGPoint(x: rr - r, y: b), control: CGPoint(x: rr, y: b)); path.addLine(to: CGPoint(x: rr - arm, y: b))
+        path.move(to: CGPoint(x: l + arm, y: b)); path.addLine(to: CGPoint(x: l + r, y: b))
+        path.addQuadCurve(to: CGPoint(x: l, y: b - r), control: CGPoint(x: l, y: b)); path.addLine(to: CGPoint(x: l, y: b - arm))
+        return path
     }
 }

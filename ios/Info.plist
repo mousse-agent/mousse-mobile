@@ -12,6 +12,13 @@
     <key>CFBundleSupportedPlatforms</key><array><string>iPhoneSimulator</string></array>
     <key>MinimumOSVersion</key><string>15.0</string>
     <key>UIDeviceFamily</key><array><integer>1</integer></array>
+    <key>UIAppFonts</key>
+    <array>
+        <string>fonts/Geist-Regular.ttf</string>
+        <string>fonts/Geist-Medium.ttf</string>
+        <string>fonts/Geist-SemiBold.ttf</string>
+        <string>fonts/GeistMono-Regular.ttf</string>
+    </array>
     <key>UILaunchScreen</key>
     <dict>
         <key>UIColorName</key><string>LaunchBackground</string>

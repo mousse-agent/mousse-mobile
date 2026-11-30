@@ -28,6 +28,13 @@ pub struct MobileBotRow {
     pub face_layers: Vec<String>,
     pub description: Option<String>,
     pub status: Option<String>,
+    /// Desktop's state word for the bot (`working`, `needs_you`, `stuck`, `paused`, `idle`); `status` is its line.
+    pub state: Option<String>,
+    /// How its last run ended (`ok`, `failed`, `stopped`): the phone plays desktop's happy moment after a good one.
+    pub last_outcome: Option<String>,
+    /// Its `face.png` is the desktop's own drawing of its look (`facePicture.key` is set), which the phone draws live
+    /// from the look instead; any other picture is shown as it is.
+    pub face_drawn: bool,
 }
 
 #[derive(Clone, Debug, uniffi::Record)]
@@ -224,6 +231,9 @@ fn row(value: &Value) -> Result<MobileBotRow, RpcError> {
         face_layers: face_layers(value),
         description: optional_text(&value["description"], 512),
         status: optional_text(&value["stateText"], 192),
+        state: optional_text(&value["state"], 32),
+        last_outcome: optional_text(&value["lastOutcome"], 16),
+        face_drawn: value["facePicture"]["key"].is_string(),
     })
 }
 

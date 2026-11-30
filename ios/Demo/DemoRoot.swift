@@ -21,10 +21,10 @@ struct DemoRoot: View {
 
     var body: some View {
         ZStack {
-            MousseTokens.canvas.ignoresSafeArea()
+            MousseColor.canvas.ignoresSafeArea()
             screen
         }
-        .tint(MousseTokens.accent)
+        .tint(MousseColor.accentText)
         .environment(\.coreObjects, world.core)
         .preferredColorScheme(theme == "dark" ? .dark : theme == "light" ? .light : nil)
         .dynamicTypeSize((font ?? 1) >= 1.5 ? .accessibility2 : (font ?? 1) > 1.1 ? .xxLarge : .large)
@@ -47,7 +47,7 @@ struct DemoRoot: View {
                 switch route.count > 1 ? route[1] : "" {
                 case "thread":
                     ThreadView(sessions: world.sessions, computer: computer.identity,
-                               thread: world.threadRow(id ?? ""), computerName: computer.name)
+                               computerName: computer.name, thread: world.threadRow(id ?? ""))
                 case "bots":
                     BotsView(sessions: world.sessions, computer: computer.identity)
                 case "bot":

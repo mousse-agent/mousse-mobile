@@ -1,15 +1,18 @@
 package work.mousse.mobile
 
 import android.content.Context
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import uniffi.mousse_mobile_core.ComputerStatus
 import uniffi.mousse_mobile_core.MobileSessions
@@ -23,18 +26,24 @@ internal fun ForgetComputerButton(sessions: MobileSessions, computer: ComputerSt
     val context = LocalContext.current
     var asking by remember(computer.identity) { mutableStateOf(false) }
     var failure by remember(computer.identity) { mutableStateOf<String?>(null) }
-    TextButton(onClick = { asking = true }) {
-        Text("Forget computer", color = MaterialTheme.colorScheme.error)
+    Column(Modifier.fillMaxWidth().padding(horizontal = MousseTokens.space4)) {
+        GroupCard {
+            ListRow("Forget computer", leading = { IconTile(MousseIcons.close, Mousse.colors.danger) }, onClick = { asking = true },
+                titleColor = Mousse.colors.danger)
+        }
+        failure?.let { SheetNote(it, tone = Tone.Danger) }
     }
-    failure?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-    if (asking) AlertDialog(
-        onDismissRequest = { asking = false },
-        title = { Text("Forget ${computer.name}?") },
-        text = {
-            Text("This phone deletes its pairing with ${computer.name} and what it keeps for it, including unsent messages. To use it again, pair again.")
-        },
-        confirmButton = {
-            TextButton(onClick = {
+    if (asking) MousseSheet(
+        "Forget ${computer.name}?",
+        onDismiss = { asking = false },
+        subtitle = "This phone deletes its pairing with ${computer.name} and what it keeps for it, including unsent messages. To use it again, pair again.",
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = MousseTokens.space5, vertical = MousseTokens.space2),
+            horizontalArrangement = Arrangement.spacedBy(MousseTokens.space2),
+        ) {
+            MousseButton("Cancel", { asking = false }, Modifier.weight(1f))
+            MousseButton("Forget", {
                 asking = false
                 try {
                     sessions.forget(computer.identity)
@@ -47,8 +56,7 @@ internal fun ForgetComputerButton(sessions: MobileSessions, computer: ComputerSt
                 } catch (_: Exception) {
                     failure = "Couldn’t forget this computer."
                 }
-            }) { Text("Forget", color = MaterialTheme.colorScheme.error) }
-        },
-        dismissButton = { TextButton(onClick = { asking = false }) { Text("Cancel") } },
-    )
+            }, Modifier.weight(1f), kind = ButtonKind.Danger)
+        }
+    }
 }

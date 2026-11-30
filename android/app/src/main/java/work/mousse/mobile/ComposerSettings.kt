@@ -1,6 +1,7 @@
 package work.mousse.mobile
 
 import android.content.Context
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -8,20 +9,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -31,7 +31,10 @@ import uniffi.mousse_mobile_core.*
 
 private enum class SettingsPicker { Model, Effort, Access }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * The thread's model, effort and access under the composer's field, as desktop's quiet footer buttons. Each opens a
+ * sheet with the computer's choices; a choice saves at once.
+ */
 @Composable
 internal fun ComposerSettings(
     controls: MobileThreadActions,
@@ -41,6 +44,7 @@ internal fun ComposerSettings(
     saving: Boolean,
     setSaving: (Boolean) -> Unit,
 ) {
+    val c = Mousse.colors
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     val context = LocalContext.current
@@ -108,49 +112,54 @@ internal fun ComposerSettings(
         error
     }
 
-    Column(Modifier.fillMaxWidth()) {
-        Row(horizontalArrangement = Arrangement.spacedBy(MousseSpacing.small)) {
-            listOf(
-                SettingsPicker.Model to (model?.label ?: selection?.id),
-                SettingsPicker.Effort to selection?.effort?.replaceFirstChar { it.uppercase() },
-                SettingsPicker.Access to access?.let(::accessLabel),
-            ).forEach { (choice, value) ->
-                AssistChip(
-                    enabled = available,
-                    onClick = { query = ""; picker = choice },
-                    modifier = (if (choice == SettingsPicker.Model) Modifier.weight(1f) else Modifier)
-                        .semantics { contentDescription = value?.let { "${choice.name}, $it" } ?: choice.name },
-                    label = {
-                        val label = if (choice == SettingsPicker.Access) when (access) {
-                            "accept_edits" -> "Edits"
-                            "full" -> "Full"
-                            else -> value
-                        } else value
-                        Text(label ?: choice.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    },
-                )
+    fun open(choice: SettingsPicker) {
+        query = ""
+        picker = choice
+    }
+
+    // Effort is left out only when the model is known to have no effort choices and none is saved.
+    val effort = selection?.effort?.replaceFirstChar { it.uppercase() }
+    val showEffort = effort != null || model == null || model.efforts.isNotEmpty()
+    Column(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, bottom = 2.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            val modelName = model?.label ?: selection?.id
+            SettingButton(
+                modelName ?: "Model", modelName?.let { "Model, $it" } ?: "Model", available, { open(SettingsPicker.Model) },
+                Modifier.weight(1f, fill = false), icon = MousseIcons.sparkle, iconTint = c.accentText,
+            )
+            if (showEffort) {
+                SettingButton(effort ?: "Effort", effort?.let { "Effort, $it" } ?: "Effort", available, { open(SettingsPicker.Effort) })
             }
+            val accessName = access?.let(::accessLabel)
+            SettingButton(
+                when (access) {
+                    "accept_edits" -> "Edits"
+                    "full" -> "Full"
+                    else -> accessName ?: "Access"
+                },
+                accessName?.let { "Access, $it" } ?: "Access", available, { open(SettingsPicker.Access) },
+                icon = MousseIcons.shield, iconTint = if (access == "full") c.warning else c.textSecondary,
+            )
         }
         if (failure != null) {
-            Text(failure.orEmpty(), style = MaterialTheme.typography.bodySmall)
+            Text(failure.orEmpty(), style = Mousse.type.footnote, color = c.danger, modifier = Modifier.padding(start = 10.dp, bottom = 6.dp))
         } else if (catalog != null && catalog?.failure == null && selection != null && model == null) {
-            Text("The saved model is unavailable. Choose another model.", style = MaterialTheme.typography.bodySmall)
+            Text("The saved model is unavailable. Choose another model.", style = Mousse.type.footnote, color = c.warning,
+                modifier = Modifier.padding(start = 10.dp, bottom = 6.dp))
         }
     }
 
-    val open = picker
-    if (open != null) ModalBottomSheet(onDismissRequest = { picker = null }) {
-        Text(open.name, Modifier.padding(horizontal = MousseSpacing.inset), style = MaterialTheme.typography.titleLarge)
+    val shown = picker ?: return
+    MousseSheet(shown.name, { picker = null }) {
         val current = catalog
         val error = current?.failure
-        if (current == null || error != null) {
-            Text(error?.reason ?: "Loading settings…", Modifier.padding(20.dp))
-        } else if (open != SettingsPicker.Access && !current.canSetModel) {
-            GroupLabel("Update Mousse on this computer to change ${open.name.lowercase()}.")
-        } else when (open) {
-            SettingsPicker.Model -> {
-                OutlinedTextField(query, { query = it }, singleLine = true, label = { Text("Search models") },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp))
+        when {
+            current == null -> Column(Modifier.semantics { contentDescription = "Loading settings…" }) { SkeletonRows(4, leading = false) }
+            error != null -> SheetNote(error.reason, tone = Tone.Danger)
+            shown != SettingsPicker.Access && !current.canSetModel ->
+                SheetNote("Update Mousse on this computer to change ${shown.name.lowercase()}.")
+            shown == SettingsPicker.Model -> {
+                SearchField(query, { query = it }, "Search models", Modifier.padding(horizontal = MousseTokens.space4))
                 val visible = current.choices.filter {
                     query.isBlank() || "${it.providerLabel} ${it.label} ${it.id}".contains(query.trim(), ignoreCase = true)
                 }
@@ -158,73 +167,87 @@ internal fun ComposerSettings(
                 val recents = if (query.isBlank()) recent.getString(computer, null).orEmpty().split('\n')
                     .mapNotNull(byKey::get) else emptyList()
                 val groups = visible.groupBy { it.providerLabel }.toSortedMap()
-                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 480.dp).padding(horizontal = 12.dp)) {
+                val selectedKey = model?.let(::modelKey)
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 480.dp).padding(top = MousseTokens.space2)) {
                     if (recents.isNotEmpty()) {
-                        item { GroupLabel("Recent") }
+                        item { SectionLabel("Recent") }
                         items(recents) { item ->
-                            val selected = model?.let(::modelKey) == modelKey(item)
-                            ModelRow(item, selected, item.providerLabel) {
-                                saveModel(item, selection?.effort?.takeIf { selected })
-                            }
+                            val selected = selectedKey == modelKey(item)
+                            ModelRow(item, selected, item.providerLabel) { saveModel(item, selection?.effort?.takeIf { selected }) }
                         }
                     }
                     for ((provider, models) in groups) {
-                        item { GroupLabel(provider) }
+                        item { SectionLabel(provider) }
                         val duplicateLabels = models.groupingBy { it.label }.eachCount()
                         items(models) { item ->
-                            val selected = model?.let(::modelKey) == modelKey(item)
+                            val selected = selectedKey == modelKey(item)
                             val account = item.instance.takeIf { (duplicateLabels[item.label] ?: 0) > 1 }
-                            ModelRow(item, selected, account) {
-                                saveModel(item, selection?.effort?.takeIf { selected })
-                            }
+                            ModelRow(item, selected, account) { saveModel(item, selection?.effort?.takeIf { selected }) }
                         }
                     }
                     if (visible.isEmpty()) item {
-                        GroupLabel(if (query.isBlank()) "No models available" else "No matching models")
+                        SheetNote(if (query.isBlank()) "No models available" else "No matching models")
                     }
                 }
             }
-            SettingsPicker.Effort -> {
-                if (model == null || model.efforts.isEmpty()) GroupLabel("This model has no effort choices.")
+            shown == SettingsPicker.Effort -> {
+                if (model == null || model.efforts.isEmpty()) SheetNote("This model has no effort choices.")
                 else {
-                    TextButton(onClick = { saveModel(model, null) }) { Text("Default") }
-                    model.efforts.forEach { effort ->
-                        TextButton(onClick = { saveModel(model, effort) }) { Text(effort.replaceFirstChar { it.uppercase() }) }
+                    ChoiceRow("Default", { saveModel(model, null) }, selected = selection?.effort == null)
+                    model.efforts.forEach { option ->
+                        ChoiceRow(option.replaceFirstChar { it.uppercase() }, { saveModel(model, option) },
+                            selected = selection?.effort == option)
                     }
                 }
             }
-            SettingsPicker.Access -> {
-                if (choices.isEmpty()) GroupLabel("Access settings are unavailable on this computer.")
+            else -> {
+                if (choices.isEmpty()) SheetNote("Access settings are unavailable on this computer.")
                 choices.forEach { mode ->
-                    TextButton(onClick = { save { controls.setAccess(mode, it) } }) {
-                        Column(Modifier.fillMaxWidth()) {
-                            Text(accessLabel(mode))
-                            Text(accessDescription(mode), style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
+                    ChoiceRow(accessLabel(mode), { save { controls.setAccess(mode, it) } },
+                        detail = accessDescription(mode), selected = mode == access)
                 }
             }
         }
     }
 }
 
+/** A footer button: an optional icon, the current value, and a small chevron, with a 48dp touch target. */
 @Composable
-private fun GroupLabel(label: String) {
-    Text(label, Modifier.padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.labelLarge)
+private fun SettingButton(
+    text: String,
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: MousseIcon? = null,
+    iconTint: androidx.compose.ui.graphics.Color = Mousse.colors.textSecondary,
+) {
+    val c = Mousse.colors
+    Row(
+        modifier.heightIn(min = MousseTokens.touch)
+            .clip(MousseShapes.pill)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label }
+            .alpha(if (enabled) 1f else 0.5f)
+            .padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.Start,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) {
+            Icon(icon, iconTint, size = 15.dp)
+            Spacer(Modifier.width(5.dp))
+        }
+        Text(text, style = Mousse.type.footnote, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false))
+        Spacer(Modifier.width(2.dp))
+        Icon(MousseIcons.chevronDown, c.textMuted, size = 13.dp)
+    }
 }
 
 @Composable
 private fun ModelRow(model: MobileModel, selected: Boolean, detail: String?, select: () -> Unit) {
-    TextButton(onClick = select, modifier = Modifier.semantics { contentDescription = model.label + ", " + model.providerLabel }) {
-        Row(Modifier.fillMaxWidth()) {
-            Column {
-                Text(model.label)
-                detail?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-            }
-            Spacer(Modifier.weight(1f))
-            if (selected) Text("✓")
-        }
-    }
+    ChoiceRow(model.label, select, Modifier.semantics { contentDescription = model.label + ", " + model.providerLabel },
+        detail = detail, selected = selected)
 }
 
 private fun modelKey(model: MobileModel) = listOf(model.provider, model.instance.orEmpty(), model.id).joinToString("\u001f")

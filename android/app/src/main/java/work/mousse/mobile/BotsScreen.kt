@@ -1,28 +1,26 @@
 package work.mousse.mobile
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.util.LruCache
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -31,26 +29,29 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
 import uniffi.mousse_mobile_core.MobileBotRow
 import uniffi.mousse_mobile_core.MobileBotView
 import uniffi.mousse_mobile_core.MobileBots
+import uniffi.mousse_mobile_core.MobileComposer
 import uniffi.mousse_mobile_core.MobileSessions
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BotsScreen(
     sessions: MobileSessions,
     computer: String,
+    computerName: String,
     botId: String?,
     botName: String,
+    back: () -> Unit,
     open: (MobileBotRow) -> Unit,
 ) {
     val core = LocalCoreObjects.current
@@ -79,158 +80,217 @@ internal fun BotsScreen(
         }
     }
     val view = state
-    val failure = view?.failure
-    val profile = view?.bots?.firstOrNull { it.id == botId }
-    val chatFace = profile?.let { loadBotFace(computer, it, reader) }
-    val composer = remember(sessions, computer, botId) {
-        botId?.let { core.botComposer(sessions, computer, it) }
+    val happy = rememberHappyBots(view?.bots)
+    if (botId == null) {
+        val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+        Screen(Modifier.nestedScroll(scroll.nestedScrollConnection)) {
+            LargeTitleBar("Bots", scroll, onBack = back)
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = listPadding()) {
+                when {
+                    fault -> item { StateView(MousseIcons.alert, "Couldn’t load bots.", tone = Tone.Danger) }
+                    view?.failure != null -> item {
+                        val failure = view.failure!!
+                        StateView(failure.icon, failure.label, view.reason?.takeIf { it != failure.label }, tone = failure.tone)
+                    }
+                    view?.loaded != true -> item { SkeletonRows(4) }
+                    view.bots.isEmpty() -> item {
+                        StateView(MousseIcons.mouse, "No bots", view.reason ?: "Bots you share with this phone on $computerName show up here.")
+                    }
+                    else -> cardItems(view.bots, key = { it.id }) { bot ->
+                        val picture = rememberBotPicture(computer, bot, reader)
+                        ListRow(
+                            bot.name,
+                            onClick = { open(bot) },
+                            leading = { BotFace(bot, picture, MousseTokens.faceList, happy = bot.id in happy) },
+                            detail = { BotDetail(bot) },
+                            trailing = { Chevron() },
+                        )
+                    }
+                }
+            }
+        }
+        return
     }
+
+    val profile = view?.bots?.firstOrNull { it.id == botId }
+    val chatFace = profile?.let { rememberBotPicture(computer, it, reader) }
+    val composer = remember(sessions, computer, botId) { core.botComposer(sessions, computer, botId) }
     val confirmed = remember(view?.messages) { view?.messages.orEmpty().flatMap { it.sendKeys } }
     val outgoing = rememberOutgoing(composer, confirmed)
     val transcript = rememberLazyListState()
-    LaunchedEffect(botId, view?.messages?.lastOrNull()?.id, view?.reply != null, outgoing.lastOrNull()?.id) {
-        if (botId != null && view?.loaded == true) transcript.scrollToItem(0)
+    LaunchedEffect(view?.messages) {
+        MarkdownCache.warm(view?.messages.orEmpty().asReversed().filter { !it.owner }.take(60).map { it.text })
     }
-    Column(Modifier.fillMaxWidth()) {
-        if (profile != null) BotIdentity(profile, chatFace)
-        LazyColumn(Modifier.weight(1f), state = transcript, reverseLayout = botId != null && view?.loaded == true) {
-            if (botId != null) {
-                items(outgoing.asReversed(), key = { it.id }) { OutgoingMessage(it) }
-            }
+    LaunchedEffect(botId, view?.messages?.lastOrNull()?.id, view?.reply != null, outgoing.lastOrNull()?.id) {
+        if (view?.loaded == true) transcript.scrollToItem(0)
+    }
+    val c = Mousse.colors
+    val name = profile?.name ?: botName
+    Screen {
+        DetailBar(
+            name, back,
+            leading = profile?.let { { BotFace(it, chatFace, MousseTokens.faceHeader, happy = it.id in happy) } },
+            subtitle = profile?.takeIf { it.state != null }?.let(::botLine)?.let { line ->
+                { Text(line.text, style = Mousse.type.caption, color = line.tone.color(), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            },
+        )
+        Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
-                fault -> item { BotText("Couldn’t load bots.") }
-                failure != null -> item { BotText(view.reason ?: failure.label) }
-                view?.loaded != true -> item { BotText(if (botId == null) "Loading bots…" else "Loading chat…") }
-                botId != null -> {
-                    view.activity?.let { status -> item { BotActivity(status) } }
-                    view.reply?.let { item { BotText(it) } }
+                fault -> StateView(MousseIcons.alert, "Couldn’t load bots.", tone = Tone.Danger)
+                view?.failure != null -> {
+                    val failure = view.failure!!
+                    StateView(failure.icon, failure.label, view.reason?.takeIf { it != failure.label }, tone = failure.tone)
+                }
+                view?.loaded != true -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Spinner(22.dp, c.accent) }
+                view.messages.isEmpty() && outgoing.isEmpty() && view.reply == null && view.activity == null && profile != null ->
+                    BotHello(profile, chatFace)
+            }
+            if (view?.loaded == true && view.failure == null) {
+                LazyColumn(Modifier.fillMaxSize(), state = transcript, reverseLayout = true, contentPadding = PaddingValues(vertical = 10.dp)) {
+                    items(outgoing.asReversed(), key = { "out-" + it.id }) { OutgoingMessage(it, ownerTint = true) }
+                    view.activity?.let { status -> item(key = "activity") { BotActivity(status) } }
+                    view.reply?.let { reply -> item(key = "reply") { BotReply(profile, chatFace, reply, null, streaming = true) } }
                     items(view.messages.asReversed(), key = { it.id }) { message ->
                         LaunchedEffect(message.id) {
                             if (message.sendKeys.isNotEmpty()) sendTrace("host row composed")
                         }
-                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (!message.owner && profile != null) BotFace(profile, chatFace)
-                                Text(if (message.owner) "You" else profile?.name ?: botName,
-                                    Modifier.padding(start = if (message.owner) 0.dp else MousseSpacing.small),
-                                    style = MaterialTheme.typography.labelMedium)
+                        val card: @Composable () -> Unit = {
+                            message.card?.let { card -> reader?.let { answers -> BotCard(card) { choice -> answers.answer(card.id, choice) } } }
+                        }
+                        if (message.owner) {
+                            Column(Modifier.fillMaxWidth().padding(horizontal = MousseTokens.space4, vertical = 6.dp), horizontalAlignment = Alignment.End) {
+                                if (message.text.isNotEmpty()) SelectionContainer(Modifier.widthIn(max = 520.dp).fillMaxWidth(0.86f).wrapEnd()) {
+                                    Text(message.text, style = Mousse.type.body, color = c.text,
+                                        modifier = Modifier.clip(OwnerBubbleShape).background(c.ownerBubble).padding(horizontal = 14.dp, vertical = 10.dp))
+                                }
+                                message.placeholder?.let { Placeholder(it) }
+                                if (message.text.isNotEmpty()) CopyButton { message.text }
+                                card()
                             }
-                            if (message.text.isNotEmpty()) Text(message.text,
-                                Modifier.background(
-                                    if (message.owner) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                                    MousseSpacing.bubble,
-                                ).padding(MousseSpacing.small))
-                            if (message.text.isNotEmpty()) CopyButton { message.text }
-                            message.card?.let { card ->
-                                reader?.let { answers -> BotCard(card) { choice -> answers.answer(card.id, choice) } }
-                            }
-                            message.placeholder?.let {
-                                Text(it, Modifier.background(MaterialTheme.colorScheme.surfaceContainer, MousseSpacing.card)
-                                    .padding(MousseSpacing.small), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else {
+                            BotReply(profile, chatFace, message.text, message.placeholder) {
+                                card()
+                                if (message.text.isNotEmpty()) CopyButton { message.text }
                             }
                         }
                     }
                 }
-                view.bots.isEmpty() -> item { BotText(view.reason ?: "No bots") }
-                else -> items(view.bots, key = { it.id }) { bot ->
-                    BotIdentity(bot, loadBotFace(computer, bot, reader), Modifier.clickable { open(bot) })
-                }
             }
         }
-        if (composer != null) {
-            if (view?.loaded == true && !view.canSend) BotText("Update needed")
-            ThreadComposer(composer, working = false, enabled = view?.canSend == true && !fault,
-                photoLimit = if (view?.canAttach == true) 10 else 0)
+        if (view?.loaded == true && !view.canSend) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(MousseIcons.refresh, c.warning, size = 16.dp)
+                Spacer(Modifier.width(8.dp))
+                Text("Update needed", style = Mousse.type.footnote, color = c.textSecondary)
+            }
         }
+        ThreadComposer(composer, working = false, enabled = view?.canSend == true && !fault,
+            photoLimit = if (view?.canAttach == true) 10 else 0)
     }
-
 }
 
 @Composable
-private fun BotIdentity(bot: MobileBotRow, picture: Bitmap?, modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth().padding(horizontal = MousseSpacing.inset, vertical = MousseSpacing.small),
-        verticalAlignment = Alignment.CenterVertically) {
-        BotFace(bot, picture)
-        Column(Modifier.padding(start = MousseSpacing.inset)) {
-            Text(bot.name, style = MaterialTheme.typography.titleMedium)
-            bot.description?.let { Text(it, maxLines = 2, style = MaterialTheme.typography.bodySmall) }
-            bot.status?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.labelMedium) }
+private fun BotDetail(bot: MobileBotRow) {
+    Column {
+        bot.description?.let {
+            Text(it, style = Mousse.type.footnote, color = Mousse.colors.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        botLine(bot)?.let { line ->
+            Spacer(Modifier.height(2.dp))
+            Text(line.text, style = Mousse.type.caption, color = line.tone.color(), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
+}
+
+private class BotLine(val text: String, val tone: Tone)
+
+/**
+ * Desktop's line under a bot's name: what waits on the owner in amber, what it works on in the accent, otherwise Paused or
+ * Idle. An older computer sends only the line, which is shown as it is.
+ */
+private fun botLine(bot: MobileBotRow): BotLine? = when (bot.state) {
+    null -> bot.status?.let { BotLine(it, Tone.Neutral) }
+    "paused" -> BotLine("Paused", Tone.Neutral)
+    "needs_you", "stuck" -> BotLine(bot.status ?: "Needs you", Tone.Warning)
+    "working" -> BotLine(bot.status ?: "Working…", Tone.Accent)
+    else -> BotLine("Idle", Tone.Neutral)
+}
+
+/**
+ * A bot's reply: its face in a 28dp gutter and the text without a bubble, as the phone client drew it. Faces beside
+ * messages only blink; the header's face carries the bot's state.
+ */
+@Composable
+private fun BotReply(
+    profile: MobileBotRow?,
+    picture: android.graphics.Bitmap?,
+    text: String,
+    placeholder: String?,
+    streaming: Boolean = false,
+    extra: @Composable () -> Unit = {},
+) {
+    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = MousseTokens.space4, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.Top) {
+        Box(Modifier.width(MousseTokens.faceMessage)) {
+            if (profile != null) BotFace(profile, picture, MousseTokens.faceMessage, motion = FaceMotion.Blink)
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f).padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (text.isNotEmpty()) SelectionContainer { Markdown(text, streaming = streaming) }
+            placeholder?.let { Placeholder(it) }
+            extra()
+        }
+    }
+}
+
+/**
+ * Desktop's "done" moment: a bot that was working and is now idle after a good run looks happy for 2.5 s
+ * (botsStore.ts celebrate, BOT_HAPPY_MS).
+ */
+@Composable
+private fun rememberHappyBots(bots: List<MobileBotRow>?): Set<String> {
+    var happy by remember { mutableStateOf(emptyMap<String, Long>()) }
+    val before = remember { mutableMapOf<String, String?>() }
+    LaunchedEffect(bots) {
+        val now = bots ?: return@LaunchedEffect
+        val cheered = now.filter { before[it.id] == "working" && it.state == "idle" && it.lastOutcome == "ok" }
+        now.forEach { before[it.id] = it.state }
+        if (cheered.isNotEmpty()) happy = happy + cheered.associate { it.id to SystemClock.uptimeMillis() + 2500 }
+    }
+    LaunchedEffect(happy) {
+        if (happy.isEmpty()) return@LaunchedEffect
+        delay((happy.values.min() - SystemClock.uptimeMillis()).coerceAtLeast(0))
+        happy = happy.filterValues { it > SystemClock.uptimeMillis() }
+    }
+    return happy.keys
+}
+
+@Composable
+private fun Placeholder(text: String) {
+    Text(text, style = Mousse.type.footnote, color = Mousse.colors.textSecondary,
+        modifier = Modifier.clip(MousseShapes.control).background(Mousse.colors.sunken).padding(horizontal = 12.dp, vertical = 8.dp))
 }
 
 @Composable
 private fun BotActivity(status: String) {
-    val motion = rememberInfiniteTransition(label = "Bot activity")
-    val opacity by motion.animateFloat(
-        initialValue = 0.4f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
-        label = "Typing dots",
-    )
-    Row(Modifier.padding(horizontal = MousseSpacing.inset, vertical = MousseSpacing.small),
+    Row(Modifier.padding(start = 12.dp + MousseTokens.faceMessage + 10.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Text("•••", Modifier.padding(end = MousseSpacing.small),
-            color = MaterialTheme.colorScheme.primary.copy(alpha = opacity))
-        Text(status, style = MaterialTheme.typography.labelMedium)
+        WorkingDots(Mousse.colors.accentText)
+        Spacer(Modifier.width(8.dp))
+        ShimmerText(status, Mousse.type.footnote, Mousse.colors.textSecondary)
     }
 }
 
+/** An empty chat: the bot's whole face, its name and what it is for. */
 @Composable
-private fun BotText(value: String) {
-    Text(value, Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
-}
-
-@Composable
-private fun loadBotFace(owner: String, row: MobileBotRow, watcher: MobileBots?): Bitmap? {
-    val key = listOf("botFace", owner, row.id, row.appearance)
-    var bitmap by remember(key) { mutableStateOf<Bitmap?>(pictureCache.get(key)) }
-    LaunchedEffect(key, watcher) {
-        if (bitmap != null) return@LaunchedEffect
-        val bytes = watcher?.face(row.id) ?: return@LaunchedEffect
-        val decoded = withContext(Dispatchers.Default) { thumbnail(bytes) } ?: return@LaunchedEffect
-        cachePicture(key, decoded)
-        bitmap = decoded
-    }
-    return bitmap
-}
-
-@Composable
-private fun BotFace(row: MobileBotRow, picture: Bitmap?) {
-    if (picture != null) {
-        Image(picture.asImageBitmap(), contentDescription = null, modifier = Modifier.size(28.dp))
-    } else {
-        val assets = LocalContext.current.assets
-        val layers = remember(assets, row.faceLayers) {
-            row.faceLayers.mapNotNull { layer ->
-                botLayers.get(layer) ?: runCatching {
-                    assets.open("bot-faces/$layer").use { BitmapFactory.decodeStream(it) }
-                }.getOrNull()?.also { botLayers.put(layer, it) }
-            }
+private fun BotHello(bot: MobileBotRow, picture: android.graphics.Bitmap?) {
+    Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center) {
+        BotFace(bot, picture, MousseTokens.faceHero, label = bot.name)
+        Spacer(Modifier.height(16.dp))
+        Text(bot.name, style = Mousse.type.title, color = Mousse.colors.text, textAlign = TextAlign.Center)
+        bot.description?.let {
+            Spacer(Modifier.height(6.dp))
+            Text(it, style = Mousse.type.callout, color = Mousse.colors.textSecondary, textAlign = TextAlign.Center)
         }
-        if (layers.size == row.faceLayers.size && layers.isNotEmpty()) {
-            Box(Modifier.size(28.dp)) {
-                layers.forEach { Image(it.asImageBitmap(), contentDescription = null, modifier = Modifier.matchParentSize()) }
-            }
-        } else {
-            DefaultBotFace(row.colour)
-        }
-    }
-}
-
-private val botLayers = object : LruCache<String, Bitmap>(8 * 1024 * 1024) {
-    override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
-}
-
-@Composable
-private fun DefaultBotFace(colour: UInt) {
-    val tint = Color(0xff000000.toInt() or colour.toInt())
-    Canvas(Modifier.size(28.dp)) {
-        val unit = size.width / 28f
-        drawCircle(tint, 4 * unit, Offset(5 * unit, 7 * unit))
-        drawCircle(tint, 4 * unit, Offset(23 * unit, 7 * unit))
-        drawOval(tint, Offset(2.5f * unit, 6 * unit), Size(23 * unit, 18 * unit))
-        drawOval(Color.Black, Offset(9 * unit, 12 * unit), Size(2.5f * unit, 4 * unit))
-        drawOval(Color.Black, Offset(16.5f * unit, 12 * unit), Size(2.5f * unit, 4 * unit))
     }
 }

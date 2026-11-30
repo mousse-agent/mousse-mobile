@@ -37,6 +37,9 @@ jobs:
             ~/.cargo/git
             core/target
           key: rust-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST_VERSION }}-${{ hashFiles('core/Cargo.lock') }}
+      - name: Check design tokens
+        working-directory: .
+        run: python3 scripts/generate-mobile-tokens.py --check
       - name: Check formatting
         id: fmt
         run: cargo fmt --all -- --check
@@ -106,6 +109,11 @@ jobs:
             ~/.cargo/git
             build/cargo
           key: ios-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST_VERSION }}-${{ hashFiles('core/Cargo.lock', 'scripts/build-ios.sh') }}
+      - name: Check Markdown and code colour rules
+        run: |
+          mkdir -p build
+          swiftc -parse-as-library ios/MarkdownParser.swift ios/CodeHighlight.swift scripts/check-markdown.swift -o build/check-markdown
+          build/check-markdown
       - name: Build XCFramework and simulator app
         env:
           MOUSSE_IOS_SKIP_CODESIGN: '1'

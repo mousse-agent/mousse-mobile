@@ -71,7 +71,7 @@ class DemoActivity : ComponentActivity() {
         setContent {
             DemoLooks(dark, fontScale) {
                 CompositionLocalProvider(LocalCoreObjects provides world.core) {
-                    MousseApp(screen, world.sessions, showingPairing, { showingPairing = it }, scan = {}, start = start)
+                    MousseApp(screen, world.sessions, showingPairing, { showingPairing = it }, start = start)
                 }
             }
         }
