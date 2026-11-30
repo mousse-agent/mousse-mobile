@@ -51,8 +51,10 @@ struct DemoRoot: View {
                 case "bots":
                     BotsView(sessions: world.sessions, computer: computer.identity)
                 case "bot":
+                    // studio/bot/b-plusie/<section> opens the bot's panel there; …/mini shows the browser's small window.
                     BotsView(sessions: world.sessions, computer: computer.identity,
                              bot: world.botView(computer.identity, bot: id).bots.first)
+                        .environment(\.botPanelStart, route.count > 3 ? route[3] : nil)
                 case "new":
                     ComputerThreadsView(sessions: world.sessions, computer: computer)
                         .sheet(isPresented: .constant(true)) {
