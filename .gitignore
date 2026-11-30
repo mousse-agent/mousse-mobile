@@ -10,3 +10,4 @@
 **/*signing*.properties
 **/*upload*.properties
 .DS_Store
+/android/.kotlin/
