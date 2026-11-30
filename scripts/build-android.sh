@@ -18,7 +18,12 @@ esac
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/28.2.13676358}"
 export CARGO_TARGET_DIR="$root/build/cargo"
-toolchain="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/darwin-x86_64/bin"
+case "$(uname -s)" in
+  Darwin) ndk_host=darwin-x86_64 ;;
+  Linux) ndk_host=linux-x86_64 ;;
+  *) echo "Unsupported Android NDK host: $(uname -s)" >&2; exit 1 ;;
+esac
+toolchain="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/$ndk_host/bin"
 out="$root/android/app/build/rust"
 lib=libmousse_mobile_core.so
 rust_profile=release

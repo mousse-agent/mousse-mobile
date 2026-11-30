@@ -1,0 +1,104 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  RUST_VERSION: 1.99.0
+
+jobs:
+  rust:
+    name: Rust
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt --component clippy
+          rustup override set "$RUST_VERSION"
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            core/target
+          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST_VERSION }}-${{ hashFiles('core/Cargo.lock') }}
+      - name: Check formatting
+        id: fmt
+        run: cargo fmt --all -- --check
+      - name: Run Clippy
+        id: clippy
+        if: ${{ !cancelled() && (steps.fmt.outcome == 'success' || steps.fmt.outcome == 'failure') }}
+        run: cargo clippy --locked --all-targets --all-features
+      - name: Run Rust tests
+        if: ${{ !cancelled() && (steps.clippy.outcome == 'success' || steps.clippy.outcome == 'failure') }}
+        run: cargo test --locked
+
+  android:
+    name: Android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target aarch64-linux-android --target x86_64-linux-android
+          rustup override set "$RUST_VERSION"
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            build/cargo
+          key: android-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST_VERSION }}-${{ hashFiles('core/Cargo.lock', 'scripts/build-android.sh') }}
+      - name: Install Android SDK and NDK
+        run: |
+          sdkmanager "platforms;android-36" "ndk;28.2.13676358"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - name: Build debug APK
+        run: ./scripts/build-android.sh
+      - name: Run Android unit test task
+        working-directory: android
+        run: ./gradlew :app:testDebugUnitTest
+
+  ios:
+    name: iOS
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target aarch64-apple-ios --target aarch64-apple-ios-sim
+          rustup override set "$RUST_VERSION"
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            build/cargo
+          key: ios-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST_VERSION }}-${{ hashFiles('core/Cargo.lock', 'scripts/build-ios.sh') }}
+      - name: Build XCFramework and simulator app
+        env:
+          MOUSSE_IOS_SKIP_CODESIGN: '1'
+        run: |
+          ./scripts/build-ios.sh
+          test -f build/ios/MousseMobileCore.xcframework/Info.plist
+          test -x build/ios/Mousse.app/Mousse
