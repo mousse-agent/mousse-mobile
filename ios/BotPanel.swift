@@ -72,7 +72,7 @@ struct BotPanelView: View {
                     switch section {
                     case .now: NowSection(computer: computer, bot: profile, live: live, activity: state?.activity, panel: panel)
                     case .browser: BrowserSection(bot: profile, live: live, shown: browser, keepWatching: keepWatching)
-                    case .limits: LimitsSection(live: live, details: details)
+                    case .limits: LimitsSection(bot: profile, details: details)
                     case .settings: SettingsSection(bot: profile, details: details, panel: panel) { reload += 1 }
                     case .about: AboutSection(bot: profile, picture: picture, live: live, details: details)
                     }
@@ -207,6 +207,15 @@ private let isoParse: ISO8601DateFormatter = {
 /// A time ahead or behind as people say it: "13:00", "Tue 09:00", "3 Dec".
 func whenText(_ iso: String, now: Date = Date()) -> String {
     guard let date = isoParse.date(from: iso) ?? ISO8601DateFormatter().date(from: iso) else { return iso }
+    return whenText(date, now: now)
+}
+
+/// The same for a time in Unix milliseconds.
+func whenText(_ ms: Int64, now: Date = Date()) -> String {
+    whenText(Date(timeIntervalSince1970: Double(ms) / 1000), now: now)
+}
+
+func whenText(_ date: Date, now: Date = Date()) -> String {
     let calendar = Calendar.current
     let formatter = DateFormatter()
     if calendar.isDate(date, inSameDayAs: now) {
@@ -241,7 +250,7 @@ private struct NowSection: View {
                 Text(activity ?? live?.line ?? bot.status ?? "Idle").font(MousseType.callout).foregroundStyle(MousseColor.text).lineLimit(3)
             }
             if let live {
-                if live.needsYou { Notice(text: "Waiting on you in the chat") }
+                if bot.needsOwner { Notice(text: "Waiting on you in the chat") }
                 if let held = live.held { Notice(text: "\(held). Continue or stop on your computer.") }
                 if let error = live.error { Notice(text: error) }
             }
@@ -458,11 +467,11 @@ private struct BrowserSection: View {
 // MARK: - Limits
 
 private struct LimitsSection: View {
-    let live: MobileBotLive?
+    let bot: MobileBotRow
     let details: MobileBotDetails?
 
     var body: some View {
-        let usage = live?.usage
+        let usage = bot.usage
         PanelGroup(label: usage?.provider.map { "Usage left · \(providerName($0))" } ?? "Usage left") {
             if let usage {
                 switch usage.state {
@@ -471,16 +480,17 @@ private struct LimitsSection: View {
                 case "read_failed": InfoRow(title: "Couldn't read usage", detail: "On the computer, the last read failed.")
                 case "no_model": InfoRow(title: "No model", detail: "It talks on no model offered there now.")
                 default:
-                    if usage.bars.isEmpty && usage.budgetLeft == nil {
+                    if usage.limits.isEmpty && usage.budgetLeft == nil {
                         InfoRow(title: "No usage to show")
                     } else {
-                        ForEach(Array(usage.bars.enumerated()), id: \.offset) { index, bar in
+                        ForEach(Array(usage.limits.enumerated()), id: \.offset) { index, limit in
                             if index > 0 { RowHairline() }
-                            UsageBar(label: bar.label, share: Int(bar.left), detail: bar.resetsAt.map { "Resets \(whenText($0))" })
+                            UsageBar(label: limit.label, share: Int(limit.left.rounded()),
+                                     detail: limit.resetsAt.map { "Resets \(whenText($0))" })
                         }
                         if let budget = usage.budgetLeft {
-                            if !usage.bars.isEmpty { RowHairline() }
-                            UsageBar(label: "Spend budget", share: Int(budget))
+                            if !usage.limits.isEmpty { RowHairline() }
+                            UsageBar(label: "Spend budget", share: Int(budget.rounded()))
                         }
                     }
                 }

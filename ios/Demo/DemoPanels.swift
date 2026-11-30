@@ -61,7 +61,7 @@ final class DemoPanels: @unchecked Sendable {
     func live(_ bot: String?) -> MobileBotLive? {
         guard let value = of(bot)?.object("live") else { return nil }
         return MobileBotLive(
-            line: value.text("line"), browsing: value.flag("browsing"), needsYou: value.flag("needsYou"),
+            line: value.text("line"), browsing: value.flag("browsing"),
             error: value.text("error"), held: value.text("held"),
             work: value.objects("work").map {
                 MobileBotWork(id: $0.text("id") ?? "", title: $0.text("title") ?? "", label: $0.text("label") ?? "", tone: tone($0.text("tone")),
@@ -80,14 +80,25 @@ final class DemoPanels: @unchecked Sendable {
                 MobileBotWatcher(id: $0.text("id") ?? "", title: $0.text("title") ?? "", startedAt: ago(minutes: $0.number("startedMinutes")),
                                  until: nil, lastLine: $0.text("lastLine"))
             },
-            usage: value.object("usage").map { usage in
-                MobileBotUsage(state: usage.text("state") ?? "shown", provider: usage.text("provider"),
-                               bars: usage.objects("bars").map {
-                                   MobileUsageBar(label: $0.text("label") ?? "", left: UInt8(clamping: $0.number("left")), resetsAt: ahead(hours: $0.number("resetsHours")))
-                               },
-                               budgetLeft: nil, readAt: nil)
-            },
             createdAt: value.text("createdAt"))
+    }
+
+    /// The bot's row as its chat stream has it: the usage of the provider it talks on, and whether it waits on you.
+    func row(_ row: MobileBotRow) -> MobileBotRow {
+        guard let value = of(row.id)?.object("live") else { return row }
+        var row = row
+        if let usage = value.object("usage") {
+            let now = Int64(Date().timeIntervalSince1970 * 1000)
+            row.usage = MobileTalkUsage(
+                state: usage.text("state") ?? "shown", provider: usage.text("provider"),
+                limits: usage.objects("bars").map {
+                    MobileUsageLimit(label: $0.text("label") ?? "", left: ($0["left"] as? NSNumber)?.doubleValue ?? 0,
+                                     resetsAt: now + Int64($0.number("resetsHours")) * 3_600_000)
+                },
+                budgetLeft: nil, accounts: nil, readAt: nil)
+        }
+        row.needsOwner = row.needsOwner || value.flag("needsYou")
+        return row
     }
 
     func panel(bot: String, chat: DemoState<MobileBotView>) -> MobileBotPanel { DemoBotPanel(value: of(bot), chat: chat) }

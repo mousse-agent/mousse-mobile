@@ -128,7 +128,7 @@ final class DemoWorld: @unchecked Sendable {
                          appearance: $0.text("appearance") ?? "", faceLayers: $0.strings("faceLayers"),
                          description: $0.text("description"), status: $0.text("status"), state: $0.text("state"),
                          lastOutcome: $0.text("lastOutcome"), faceDrawn: $0.flag("faceDrawn"))
-        }
+        }.map { panels.row($0) }
         let chat = bot.flatMap { data.object("botChats")?.object($0) } ?? [:]
         return MobileBotView(
             revision: 1, loaded: value.flag("loaded", true), canSend: value.flag("canSend"), canAttach: value.flag("canAttach"),
