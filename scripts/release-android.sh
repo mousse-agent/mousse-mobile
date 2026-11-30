@@ -2,7 +2,15 @@
 set -euo pipefail
 set +x
 source "$(dirname "$0")/release-common.sh"
-export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+default_sdk="$HOME/Library/Android/sdk"
+mac_sdk=/Volumes/xt1/plusy/android-sdk
+if [[ "$(uname -s)" == Darwin ]]; then
+  if [[ -d "$mac_sdk/ndk/28.2.13676358" ]]; then
+    default_sdk="$mac_sdk"
+  fi
+  export JAVA_HOME="${JAVA_HOME:-$(/usr/libexec/java_home -v 17)}"
+fi
+export ANDROID_HOME="${ANDROID_HOME:-$default_sdk}"
 export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/28.2.13676358}"
 build_tools="${MOUSSE_ANDROID_BUILD_TOOLS:-$ANDROID_HOME/build-tools/35.0.0}"
 
@@ -11,7 +19,7 @@ test -s "$root/android/app/build/outputs/mapping/release/mapping.txt"
 apk="$root/android/app/build/outputs/apk/release/app-release.apk"
 aab="$root/android/app/build/outputs/bundle/release/app-release.aab"
 "$build_tools/apksigner" verify "$apk"
-bundle_signature=$(LC_ALL=C jarsigner -verify "$aab")
+bundle_signature=$(LC_ALL=C "${JAVA_HOME:+$JAVA_HOME/bin/}jarsigner" -verify "$aab")
 [[ "$bundle_signature" == *"jar verified."* ]]
 permissions=$("$build_tools/aapt" dump permissions "$apk" |
   sed -n "s/^uses-permission: name='\\([^']*\\)'.*/\\1/p" | LC_ALL=C sort)

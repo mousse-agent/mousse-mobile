@@ -16,9 +16,9 @@ Record the app build, phone OS, desktop engine version and result for each row.
   Mode in **Settings → Privacy & Security** if prompted. Alternatively, on
   current iOS use `xcrun devicectl device install app --device <device> <Mousse.app>`.
 - From the current main checkout, run `scripts/release-android.sh` or
-  `scripts/release-ios.sh`. Set `ANDROID_HOME` to the installed Android SDK on
-  the Mac and use JDK 17 for Android. Android reads the existing upload-key
-  properties from `MOUSSE_ANDROID_SIGNING_PROPERTIES` or the Mac keys folder.
+  `scripts/release-ios.sh`. On the release Mac, Android defaults to its
+  installed SDK and JDK 17. Android reads the existing upload-key properties
+  from `MOUSSE_ANDROID_SIGNING_PROPERTIES` or the Mac keys folder.
   For iOS, set `MOUSSE_IOS_PROFILE` to a local development or ad hoc profile
   path and `MOUSSE_IOS_IDENTITY` to its certificate SHA-1 from
   `security find-identity -v -p codesigning`. Without those settings the iOS
@@ -80,13 +80,8 @@ is needed.
 - **Stop, Steer and model picker:** Pick a model and start a long reply. Send a
   steer message while it runs, then stop it. The selected model should run,
   the steer should reach the run and Stop should end it.
-- **Terminal and files:** On the desktop, turn on **Terminals** for this
-  phone. It starts off. On the phone, open a terminal and run a harmless
-  command, then open and download a workspace file. The terminal should show
-  the output and the download should match the desktop file.
-- **iOS terminal rotation:** With a terminal open, turn the iPhone to
-  landscape and back. The same session and its output should remain visible
-  and the terminal should fit the screen in both orientations.
+- **Workspace files:** Open a shared workspace, preview a file and download
+  it. The preview should open and the download should match the desktop file.
 
 ## Store uploads later
 
