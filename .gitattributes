@@ -1,1 +1,5 @@
+# Scripts keep LF even where Git converts line endings (core.autocrlf=true on Windows).
+*.sh text eol=lf
+android/gradlew text eol=lf
 android/gradlew.bat text eol=crlf
+*.ps1 text eol=crlf
