@@ -30,6 +30,7 @@ struct NewThreadSheet: View {
                 }
                 .disabled(creating || failure?.kind == .mayHaveHappened)
             }
+            .mousseList()
             .navigationTitle("New thread")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Close") { dismiss() }.disabled(creating) }

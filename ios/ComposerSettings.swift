@@ -37,7 +37,7 @@ struct ComposerSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 4) {
+            HStack(spacing: MousseTokens.gap) {
                 chip(.model, model?.label ?? selection?.id)
                 chip(.effort, selection?.effort.map { $0.capitalized })
                 chip(.access, access.map(accessLabel))
@@ -83,6 +83,7 @@ struct ComposerSettings: View {
                         ProgressView("Loading settings…")
                     }
                 }
+                .mousseList()
                 .navigationTitle(picker.rawValue)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { Button("Done") { sheet = nil } }
@@ -99,8 +100,10 @@ struct ComposerSettings: View {
             Text(value ?? picker.rawValue).lineLimit(1)
                 .font(.subheadline)
                 .frame(minHeight: 44)
-                .padding(.horizontal, 5)
+                .padding(.horizontal, MousseTokens.gap)
+                .background(MousseTokens.bubble, in: Capsule())
         }
+        .buttonStyle(.plain)
         .accessibilityLabel(value.map { picker.rawValue + ", " + $0 } ?? picker.rawValue)
         .disabled(!available)
     }

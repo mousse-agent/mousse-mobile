@@ -1,6 +1,7 @@
 package work.mousse.mobile
 
 import android.content.Context
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -107,18 +109,19 @@ internal fun ComposerSettings(
     }
 
     Column(Modifier.fillMaxWidth()) {
-        Row {
+        Row(horizontalArrangement = Arrangement.spacedBy(MousseSpacing.small)) {
             listOf(
                 SettingsPicker.Model to (model?.label ?: selection?.id),
                 SettingsPicker.Effort to selection?.effort?.replaceFirstChar { it.uppercase() },
                 SettingsPicker.Access to access?.let(::accessLabel),
             ).forEach { (choice, value) ->
-                TextButton(
+                AssistChip(
                     enabled = available,
                     onClick = { query = ""; picker = choice },
                     modifier = Modifier.weight(if (choice == SettingsPicker.Model) 1.5f else 1f)
                         .semantics { contentDescription = value?.let { "${choice.name}, $it" } ?: choice.name },
-                ) { Text(value ?: choice.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    label = { Text(value ?: choice.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                )
             }
         }
         if (failure != null) {
@@ -130,7 +133,7 @@ internal fun ComposerSettings(
 
     val open = picker
     if (open != null) ModalBottomSheet(onDismissRequest = { picker = null }) {
-        Text(open.name, Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.titleLarge)
+        Text(open.name, Modifier.padding(horizontal = MousseSpacing.inset), style = MaterialTheme.typography.titleLarge)
         val current = catalog
         val error = current?.failure
         if (current == null || error != null) {

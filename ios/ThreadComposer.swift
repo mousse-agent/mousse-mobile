@@ -25,7 +25,7 @@ struct ThreadComposer: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let controls, let settings {
-                ComposerSettings(controls: controls, state: settings, computer: computer, enabled: !sending && !pending, saving: $savingSettings)
+                ComposerSettings(controls: controls, state: settings, computer: computer, enabled: enabled && !sending && !pending, saving: $savingSettings)
             }
             if let notice { Text(notice).font(.caption) }
             ForEach(photos, id: \.path) { photo in

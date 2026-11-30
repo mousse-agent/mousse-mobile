@@ -44,8 +44,8 @@ internal fun NewThreadSheet(
     }
 
     ModalBottomSheet(onDismissRequest = { if (!creating) dismiss() }) {
-        Text("New thread", Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.titleLarge)
-        Text("Run on $computerName", Modifier.padding(horizontal = 20.dp))
+        Text("New thread", Modifier.padding(horizontal = MousseSpacing.inset), style = MaterialTheme.typography.titleLarge)
+        Text("Run on $computerName", Modifier.padding(horizontal = MousseSpacing.inset))
         val current = choices
         val issue = failure ?: current?.failure
         issue?.let { Text(it.reason, Modifier.padding(20.dp)) }
