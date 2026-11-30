@@ -830,24 +830,34 @@ async fn wait_for_kind(sessions: &MobileSessions, pin: &str, kind: ComputerStatu
 async fn thread_answers_send_once_and_refusals_keep_the_desktop_reason() {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
     let pending_approval = Arc::new(AtomicBool::new(true));
+    let show_approval = Arc::new(AtomicBool::new(true));
     let answer_writes = Arc::new(AtomicUsize::new(0));
     let mut desktop = Desktop::with_rpc(
         br#"{"t":"hello","proto":1,"name":"Desktop","features":["one-way"],"role":"owner"}"#,
         Some(RpcFixture::Actions(Arc::new({
             let pending = pending_approval.clone();
+            let shown = show_approval.clone();
             let writes = answer_writes.clone();
             move |call| {
                 let result = match call["method"].as_str().unwrap() {
                     "net.info" => json!({"routed":{}}),
-                    "routed.thread.snapshot" => {
+                    "routed.thread.snapshot" | "routed.orchestrator.pendingQuestions" => {
                         let mut requests = vec![json!({
                             "requestId":"question","questions":[{"id":"color","prompt":"Which color?",
                                 "options":[{"id":"blue","label":"Blue"}]}]
                         })];
-                        if pending.load(SeqCst) {
+                        let approval = if call["method"] == "routed.thread.snapshot" {
+                            shown.load(SeqCst)
+                        } else {
+                            pending.load(SeqCst)
+                        };
+                        if approval {
                             requests.push(json!({"requestId":"approval","approval":{"answerPath":"live"},
                                 "questions":[{"id":"permission","prompt":"Run the command?",
                                     "options":[{"id":"allow","label":"Approve","decision":"allow"}]}]}));
+                        }
+                        if call["method"] == "routed.orchestrator.pendingQuestions" {
+                            return Some(json!({"t":"result","result":{"ok":true,"result":{"pending":requests}}}));
                         }
                         json!({"ok":true,"result":{"thread":{"id":"test-thread"},
                             "pendingQuestions":requests,"messages":[],"activeTurn":{"running":true},
@@ -933,6 +943,24 @@ async fn thread_answers_send_once_and_refusals_keep_the_desktop_reason() {
     assert_eq!(answer_writes.load(SeqCst), 1);
 
     pending_approval.store(false, SeqCst);
+    // The desktop has settled the request while the phone still shows the card.
+    assert!(thread.current().requests.iter().any(|r| r.id == "approval"));
+    let approval = || {
+        [("permission".into(), vec!["allow".into()])]
+            .into_iter()
+            .collect()
+    };
+    let expired = controls
+        .answer("approval".into(), approval())
+        .await
+        .unwrap();
+    assert_eq!(
+        expired.reason,
+        "These questions were already answered or expired."
+    );
+    assert_eq!(answer_writes.load(SeqCst), 1);
+
+    show_approval.store(false, SeqCst);
     let mut view = thread.current();
     while view.requests.len() != 1 {
         view = timeout(WAIT, thread.next(view.revision)).await.unwrap();

@@ -152,6 +152,12 @@ impl MobileRequest {
     }
 }
 
+fn expired_request() -> RpcError {
+    rpc::refusal(
+        &json!({"code":"expired","message":"These questions were already answered or expired."}),
+    )
+}
+
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct MobileActionFailure {
     pub kind: CallFailureKind,
@@ -230,19 +236,46 @@ impl MobileThreadActions {
         method: &'static str,
         args: Value,
         id: String,
-        answers_request: Option<String>,
+        answers_request: Option<MobileRequest>,
     ) -> Result<(), MobileActionFailure> {
         let state = self.state.clone();
-        let result = self.sessions.call_app(&self.computer, true, |app| async move {
-            if answers_request.as_ref().is_some_and(|id| !state.borrow().requests.iter().any(|r| &r.id == id)) {
-                return Ok(Err(rpc::refusal(&json!({"code":"expired","message":"These questions were already answered or expired."}))));
-            }
-            match rpc::routed_call(&app.transport, method, args, Some(&id)).await {
-                Err(RpcError::App(super::AppError::Net(error))) => Err(error),
-                Err(RpcError::App(super::AppError::Protocol)) => Ok(Err(rpc::call_failure(CallFailureKind::MayHaveHappened))),
-                result => Ok(result),
-            }
-        }).await.map_err(|failure| rpc::call_failure(failure.kind))??;
+        let result = self
+            .sessions
+            .call_app(&self.computer, true, |app| async move {
+                if let Some(request) = answers_request {
+                    if !state.borrow().requests.contains(&request) {
+                        return Ok(Err(expired_request()));
+                    }
+                    // The stream can trail a decision on another device. Check the same
+                    // pinned host again before sending the write. The host settles races
+                    // that occur between this read and the write.
+                    let current = match rpc::routed(
+                        &app.transport,
+                        "routed.orchestrator.pendingQuestions",
+                        json!({"threadId":args["threadId"]}),
+                    )
+                    .await
+                    {
+                        Ok(value) => value,
+                        Err(error) => return Ok(Err(error)),
+                    };
+                    let Some(thread) = args["threadId"].as_str() else {
+                        return Ok(Err(RpcError::protocol()));
+                    };
+                    if !MobileRequest::list(&current["pending"], thread).contains(&request) {
+                        return Ok(Err(expired_request()));
+                    }
+                }
+                match rpc::routed_call(&app.transport, method, args, Some(&id)).await {
+                    Err(RpcError::App(super::AppError::Net(error))) => Err(error),
+                    Err(RpcError::App(super::AppError::Protocol)) => {
+                        Ok(Err(rpc::call_failure(CallFailureKind::MayHaveHappened)))
+                    }
+                    result => Ok(result),
+                }
+            })
+            .await
+            .map_err(|failure| rpc::call_failure(failure.kind))??;
         if result["ok"] == false {
             let reason = result["message"]
                 .as_str()
@@ -398,7 +431,7 @@ impl MobileThreadActions {
             "routed.orchestrator.answerQuestions",
             json!({"threadId":self.thread,"requestId":request,"answers":answers}),
             id,
-            Some(request),
+            Some(current),
         )
         .await
     }
