@@ -32,6 +32,12 @@ default device set, so that simulator is driven with `xcrun simctl`: launch, scr
 recordings work, and the screens that need a tap or typing are skipped and listed. To walk those too,
 pass `--device <udid>` of a simulator in the default set, which mobile-mcp drives.
 
+On the current Mac the device set on `/Volumes/xt1` doesn't work yet: macOS refuses
+CoreSimulatorService writes to that USB disk ("Operation not permitted" in
+`~/Library/Logs/CoreSimulator/CoreSimulator.log`), so creating the simulator fails. Either allow
+CoreSimulatorService to use removable volumes (System Settings, Privacy & Security), or use a
+simulator in the default set with `--device <udid>`.
+
 Copy the results to the Windows PC (from Windows):
 
 ```powershell
