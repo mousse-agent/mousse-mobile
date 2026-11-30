@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
@@ -36,6 +38,7 @@ import uniffi.mousse_mobile_core.MobileThreadMedia
 import uniffi.mousse_mobile_core.MobileConversation
 import uniffi.mousse_mobile_core.MobileMessage
 import uniffi.mousse_mobile_core.MobileSessions
+import uniffi.mousse_mobile_core.heldHostRows
 import uniffi.mousse_mobile_core.MobileThread
 
 @Composable
@@ -76,6 +79,15 @@ internal fun ThreadScreen(sessions: MobileSessions, computer: String, thread: St
     var fullText by remember(computer, thread) { mutableStateOf<String?>(null) }
     var textMissing by remember(computer, thread) { mutableStateOf(false) }
     val current = state
+    val confirmed = remember(current?.messages) { current?.messages.orEmpty().flatMap { it.sendKeys } }
+    val outgoing = rememberOutgoing(composer, confirmed)
+    val transcript = rememberLazyListState()
+    LaunchedEffect(outgoing.lastOrNull()?.id) {
+        if (outgoing.isNotEmpty()) {
+            if (current?.viewingHistory == true) watcher?.latest()
+            transcript.scrollToItem(0)
+        }
+    }
     val controls = remember(watcher) { watcher?.controls() }
     Column(Modifier.fillMaxWidth()) {
         TextButton(onClick = { showingFiles = true }) { Text("Files") }
@@ -92,14 +104,21 @@ internal fun ThreadScreen(sessions: MobileSessions, computer: String, thread: St
             failed -> Text("Couldn’t open this thread.", Modifier.padding(16.dp))
             current == null || (!current.loaded && current.failure == null) ->
                 Text("Loading conversation…", Modifier.padding(16.dp))
-            current.loaded && current.messages.isEmpty() && !current.hasEarlier ->
+            current.loaded && current.messages.isEmpty() && outgoing.isEmpty() && !current.hasEarlier ->
                 Text("No messages", Modifier.padding(16.dp))
         }
         if (current != null) {
-            val rows = current.messages.asReversed()
-            LazyColumn(modifier = Modifier.weight(1f), reverseLayout = true) {
+            val rows = remember(current.messages, outgoing) {
+                val held = heldHostRows(current.messages.map { it.sendKeys }, outgoing).toHashSet()
+                current.messages.filterIndexed { index, _ -> index.toUInt() !in held }.asReversed()
+            }
+            LazyColumn(modifier = Modifier.weight(1f), reverseLayout = true, state = transcript) {
+                items(outgoing.asReversed(), key = { it.id }) { OutgoingMessage(it) }
                 if (controls != null) item { ThreadControls(controls, current) }
                 itemsIndexed(rows) { index, row ->
+                    LaunchedEffect(row.id) {
+                        if (row.sendKeys.isNotEmpty()) sendTrace("host row composed")
+                    }
                     val isExpanded = expanded == row.id
                     MessageRow(row, if (isExpanded) fullText ?: row.text else row.text) {
                         if (row.shortened) {

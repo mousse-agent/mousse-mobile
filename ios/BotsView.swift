@@ -11,6 +11,16 @@ struct BotsView: View {
     @State private var composer: MobileComposer?
     @State private var composing = false
     @State private var chatFace: UIImage?
+    @State private var outbox: MobileOutbox?
+
+    private var confirmed: [String] { state?.messages.flatMap(\.sendKeys) ?? [] }
+    private var outgoing: [MobileOutgoing] {
+        visibleOutgoing(rows: outbox?.rows ?? [], confirmed: confirmed)
+    }
+
+    private func confirmOutgoing() {
+        if outgoing.count < (outbox?.rows.count ?? 0) { composer?.confirmOutgoing(confirmed: confirmed) }
+    }
 
     private var chatProfile: MobileBotRow? {
         state?.bots.first { $0.id == bot?.id }
@@ -50,12 +60,14 @@ struct BotsView: View {
                                             in: RoundedRectangle(cornerRadius: MousseTokens.bubbleRadius))
                                 .listRowBackground(MousseTokens.canvas)
                                 .listRowSeparator(.hidden)
+                                .onAppear {
+                                    if !message.sendKeys.isEmpty { sendTrace("host row appeared") }
+                                }
                             }
                             if let status = state.activity {
                                 BotActivity(status: status)
                             }
                             if let reply = state.reply { Text(reply) }
-                            Color.clear.frame(height: 1).id("latest-bot-message").accessibilityHidden(true)
                         } else {
                             if state.bots.isEmpty {
                                 Text(state.reason ?? "No bots").foregroundStyle(.secondary)
@@ -72,6 +84,13 @@ struct BotsView: View {
                 } else {
                     ProgressView()
                 }
+                if bot != nil {
+                    ForEach(outgoing, id: \.id) { OutgoingMessage(row: $0) }
+                    Color.clear.frame(height: 1).id("latest-bot-message").accessibilityHidden(true)
+                }
+            }
+            .onChange(of: outgoing.last?.id) { id in
+                if id != nil && bot != nil { scroll.scrollTo("latest-bot-message", anchor: .bottom) }
             }
             .mousseList()
             .mousseKeyboardAnchor(enabled: composing) {
@@ -82,6 +101,13 @@ struct BotsView: View {
             }
             .onChange(of: state?.reply != nil) { shown in
                 if shown { scroll.scrollTo("latest-bot-message", anchor: .bottom) }
+            }
+        }
+        .onChange(of: confirmed) { _ in confirmOutgoing() }
+        .onChange(of: outbox?.revision) { _ in confirmOutgoing() }
+        .task(id: composer.map(ObjectIdentifier.init)) {
+            if let composer {
+                await watchOutbox(composer) { outbox = $0 }
             }
         }
         .safeAreaInset(edge: .bottom) {

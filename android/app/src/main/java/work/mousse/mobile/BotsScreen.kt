@@ -85,13 +85,18 @@ internal fun BotsScreen(
     val composer = remember(sessions, computer, botId) {
         botId?.let { MobileComposer.forBot(sessions, computer, it) }
     }
+    val confirmed = remember(view?.messages) { view?.messages.orEmpty().flatMap { it.sendKeys } }
+    val outgoing = rememberOutgoing(composer, confirmed)
     val transcript = rememberLazyListState()
-    LaunchedEffect(botId, view?.messages?.lastOrNull()?.id, view?.reply != null) {
+    LaunchedEffect(botId, view?.messages?.lastOrNull()?.id, view?.reply != null, outgoing.lastOrNull()?.id) {
         if (botId != null && view?.loaded == true) transcript.scrollToItem(0)
     }
     Column(Modifier.fillMaxWidth()) {
         if (profile != null) BotIdentity(profile, chatFace)
         LazyColumn(Modifier.weight(1f), state = transcript, reverseLayout = botId != null && view?.loaded == true) {
+            if (botId != null) {
+                items(outgoing.asReversed(), key = { it.id }) { OutgoingMessage(it) }
+            }
             when {
                 fault -> item { BotText("Couldn’t load bots.") }
                 failure != null -> item { BotText(view.reason ?: failure.label) }
@@ -100,6 +105,9 @@ internal fun BotsScreen(
                     view.activity?.let { status -> item { BotActivity(status) } }
                     view.reply?.let { item { BotText(it) } }
                     items(view.messages.asReversed(), key = { it.id }) { message ->
+                        LaunchedEffect(message.id) {
+                            if (message.sendKeys.isNotEmpty()) sendTrace("host row composed")
+                        }
                         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 if (!message.owner && profile != null) BotFace(profile, chatFace)

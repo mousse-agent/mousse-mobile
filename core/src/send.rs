@@ -13,7 +13,7 @@ use std::{
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const METHOD: &str = "orchestrator.send";
@@ -34,6 +34,180 @@ pub struct MobilePhoto {
 pub struct MobileSendResult {
     pub failure: Option<CallFailureKind>,
     pub reason: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum MobileOutgoingStatus {
+    Sending,
+    Sent,
+    Failed,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct MobileOutgoing {
+    pub id: String,
+    pub text: String,
+    pub photos: u32,
+    pub status: MobileOutgoingStatus,
+    pub keys: Vec<String>,
+    // Older thread records identify the prompt by turn or queue ID. Until the
+    // send replies with that ID, new user records can be ahead of the reply.
+    pub before_dispatch: Option<Vec<String>>,
+}
+
+#[derive(Clone, Default, uniffi::Record)]
+pub struct MobileOutbox {
+    pub revision: u64,
+    pub rows: Vec<MobileOutgoing>,
+}
+
+#[uniffi::export]
+pub fn visible_outgoing(rows: Vec<MobileOutgoing>, confirmed: Vec<String>) -> Vec<MobileOutgoing> {
+    rows.into_iter()
+        .filter(|row| !row.keys.iter().any(|key| confirmed.contains(key)))
+        .collect()
+}
+
+#[uniffi::export]
+pub fn held_host_rows(rows: Vec<Vec<String>>, outgoing: Vec<MobileOutgoing>) -> Vec<u32> {
+    let Some(before) = outgoing.iter().find_map(|row| row.before_dispatch.as_ref()) else {
+        return Vec::new();
+    };
+    let before: std::collections::HashSet<_> = before.iter().collect();
+    rows.iter()
+        .enumerate()
+        .filter(|(_, keys)| !keys.is_empty() && keys.iter().all(|key| !before.contains(key)))
+        .map(|(index, _)| index as u32)
+        .collect()
+}
+
+fn key(kind: &str, value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .filter(|id| !id.is_empty() && id.len() <= 512)
+        .map(|id| format!("{kind}:{id}"))
+}
+
+pub(super) fn conversation_send_keys(value: &Value) -> Vec<String> {
+    if value["role"] != "user" || value["hidden"] == true || !value["launchedThread"].is_null() {
+        return Vec::new();
+    }
+    [
+        key("request", &value["clientRequestId"]),
+        key("turn", &value["turnId"]),
+        key("queue", &value["queueItemId"]),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+pub(super) fn bot_send_keys(value: &Value) -> Vec<String> {
+    if value["author"] == "owner" {
+        key("request", &value["clientRequestId"])
+            .into_iter()
+            .collect()
+    } else {
+        Vec::new()
+    }
+}
+
+fn send_keys(ack: &Value, bot: bool) -> Vec<String> {
+    if bot {
+        return Vec::new();
+    }
+    [
+        key("turn", &ack["runId"]),
+        key("queue", &ack["queueItem"]["id"]),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+fn finish_row(row: &mut MobileOutgoing, result: &Result<Value, Failure>, bot: bool) {
+    row.before_dispatch = None;
+    match result {
+        Ok(ack) => {
+            row.status = MobileOutgoingStatus::Sent;
+            row.keys.extend(send_keys(ack, bot));
+        }
+        Err(_) => row.status = MobileOutgoingStatus::Failed,
+    }
+}
+
+struct Outbox {
+    // Only regular thread views use these keys, and they contain no message content.
+    transcript_keys: std::sync::Mutex<Vec<String>>,
+    busy: tokio::sync::Mutex<()>,
+    updates: tokio::sync::watch::Sender<MobileOutbox>,
+}
+
+impl Outbox {
+    fn show(&self, row: MobileOutgoing) {
+        self.updates.send_modify(|state| {
+            state.rows.retain(|old| old.id != row.id);
+            if state.rows.len() >= 32 {
+                state.rows.remove(0);
+            }
+            state.rows.push(row);
+            state.revision += 1;
+        });
+    }
+
+    fn await_host_keys(&self, id: &str) {
+        let before = self.transcript_keys.lock().unwrap().clone();
+        self.updates.send_if_modified(|state| {
+            let Some(row) = state.rows.iter_mut().find(|row| row.id == id) else {
+                return false;
+            };
+            row.before_dispatch = Some(before);
+            state.revision += 1;
+            true
+        });
+    }
+}
+
+static TRACE_SENDS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[uniffi::export]
+pub fn set_send_tracing(enabled: bool) {
+    TRACE_SENDS.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn trace(start: Instant, stage: &str) {
+    if tracing() {
+        trace_event(&format!(
+            "{stage} +{:.1} ms",
+            start.elapsed().as_secs_f64() * 1000.0
+        ));
+    }
+}
+
+pub(super) fn tracing() -> bool {
+    TRACE_SENDS.load(std::sync::atomic::Ordering::Relaxed)
+        || std::env::var_os("MOUSSE_MOBILE_SEND_TRACE").is_some()
+}
+
+pub(super) fn trace_event(stage: &str) {
+    #[cfg(not(target_os = "android"))]
+    eprintln!("mobile send {stage}");
+    #[cfg(target_os = "android")]
+    {
+        use std::ffi::{c_char, c_int, CString};
+        #[link(name = "log")]
+        extern "C" {
+            fn __android_log_write(
+                priority: c_int,
+                tag: *const c_char,
+                text: *const c_char,
+            ) -> c_int;
+        }
+        if let Ok(stage) = CString::new(stage) {
+            // Android copies the nul-terminated strings before returning.
+            unsafe { __android_log_write(3, c"MousseSend".as_ptr(), stage.as_ptr()) };
+        }
+    }
 }
 
 type Failure = (CallFailureKind, Option<String>);
@@ -80,6 +254,34 @@ struct Pending {
     content: Option<ManifestItem>,
     #[serde(default)]
     bot_photos: Vec<BotPhoto>,
+    #[serde(default)]
+    preview: Option<String>,
+    #[serde(default)]
+    photo_count: u32,
+}
+
+impl Pending {
+    fn outgoing(&self) -> MobileOutgoing {
+        outgoing(
+            self.id.clone(),
+            self.preview.as_deref().unwrap_or(&self.text),
+            self.photo_count
+                .max(self.bot_photos.len() as u32)
+                .max(u32::from(self.image.is_some())),
+            MobileOutgoingStatus::Failed,
+        )
+    }
+}
+
+fn outgoing(id: String, text: &str, photos: u32, status: MobileOutgoingStatus) -> MobileOutgoing {
+    MobileOutgoing {
+        keys: vec![format!("request:{id}")],
+        id,
+        text: super::thread::limited(text, 4096),
+        photos,
+        status,
+        before_dispatch: None,
+    }
 }
 
 #[derive(uniffi::Object)]
@@ -89,21 +291,33 @@ pub struct MobileComposer {
     thread: String,
     bot: bool,
     path: PathBuf,
-    busy: Arc<tokio::sync::Mutex<()>>,
+    outbox: Arc<Outbox>,
 }
 
 // Several screen instances can briefly hold the same outbox during navigation.
-fn outbox_lock(path: &Path) -> Arc<tokio::sync::Mutex<()>> {
+fn outbox(path: &Path) -> Arc<Outbox> {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock, Weak};
-    type Locks = HashMap<PathBuf, Weak<tokio::sync::Mutex<()>>>;
+    type Locks = HashMap<PathBuf, Weak<Outbox>>;
     static LOCKS: OnceLock<Mutex<Locks>> = OnceLock::new();
     let mut locks = LOCKS.get_or_init(Mutex::default).lock().unwrap();
     locks.retain(|_, lock| lock.strong_count() > 0);
     if let Some(lock) = locks.get(path).and_then(Weak::upgrade) {
         return lock;
     }
-    let lock = Arc::new(tokio::sync::Mutex::new(()));
+    let initial = MobileOutbox {
+        rows: read_pending(path)
+            .ok()
+            .map(|pending| pending.outgoing())
+            .into_iter()
+            .collect(),
+        ..MobileOutbox::default()
+    };
+    let lock = Arc::new(Outbox {
+        transcript_keys: std::sync::Mutex::new(Vec::new()),
+        busy: tokio::sync::Mutex::new(()),
+        updates: tokio::sync::watch::channel(initial).0,
+    });
     locks.insert(path.into(), Arc::downgrade(&lock));
     lock
 }
@@ -124,11 +338,47 @@ impl MobileComposer {
         self.path.join("pending.json").is_file()
     }
 
+    pub fn current_outbox(&self) -> MobileOutbox {
+        self.outbox.updates.borrow().clone()
+    }
+
+    pub async fn next_outbox(&self, after: u64) -> MobileOutbox {
+        let mut updates = self.outbox.updates.subscribe();
+        let _ = updates.wait_for(|state| state.revision > after).await;
+        let state = updates.borrow().clone();
+        state
+    }
+
+    pub fn confirm_outgoing(&self, confirmed: Vec<String>) {
+        if !self.bot {
+            *self.outbox.transcript_keys.lock().unwrap() =
+                confirmed.iter().take(800).cloned().collect();
+        }
+        self.outbox.updates.send_if_modified(|state| {
+            let rows = visible_outgoing(state.rows.clone(), confirmed);
+            if rows.len() == state.rows.len() {
+                return false;
+            }
+            state.rows = rows;
+            state.revision += 1;
+            true
+        });
+    }
+
     pub fn discard_pending(&self) -> bool {
-        let Ok(_guard) = self.busy.try_lock() else {
+        let Ok(_guard) = self.outbox.busy.try_lock() else {
             return false;
         };
-        self.clear().is_ok()
+        if self.clear().is_err() {
+            return false;
+        }
+        self.outbox.updates.send_modify(|state| {
+            state
+                .rows
+                .retain(|row| row.status != MobileOutgoingStatus::Failed);
+            state.revision += 1;
+        });
+        true
     }
 
     pub async fn send(self: Arc<Self>, text: String, photos: Vec<MobilePhoto>) -> MobileSendResult {
@@ -159,7 +409,7 @@ impl MobileComposer {
             computer,
             thread,
             bot,
-            busy: outbox_lock(&path),
+            outbox: outbox(&path),
             path,
         })
     }
@@ -190,26 +440,70 @@ impl MobileComposer {
     }
 
     async fn run(&self, draft: Option<(String, Vec<MobilePhoto>)>) -> Result<(), Failure> {
+        let start = Instant::now();
         let _guard = self
+            .outbox
             .busy
             .try_lock()
             .map_err(|_| failure(CallFailureKind::Busy, "Sending…"))?;
-        let pending = if let Some((text, photos)) = draft {
+        let (mut row, prepared) = if let Some((text, photos)) = draft {
             if self.has_pending() {
                 return Err(failure(
                     CallFailureKind::Busy,
                     "Retry the previous message first.",
                 ));
             }
-            prepare(&self.path, text, photos, self.bot)?
+            let id = rpc::request_id().map_err(rpc_failure)?;
+            let row = outgoing(
+                id.clone(),
+                &text,
+                photos.len() as u32,
+                MobileOutgoingStatus::Sending,
+            );
+            self.outbox.show(row.clone());
+            trace(start, "pending");
+            // Photo staging and the durability barriers must not occupy a runtime worker.
+            let path = self.path.clone();
+            let bot = self.bot;
+            let prepared =
+                tokio::task::spawn_blocking(move || prepare(&path, id, text, photos, bot))
+                    .await
+                    .map_err(|_| {
+                        failure(
+                            CallFailureKind::DidNotAnswer,
+                            "The message couldn't be saved on this phone.",
+                        )
+                    })
+                    .and_then(|result| result);
+            (row, prepared)
         } else {
-            read_pending(&self.path)?
+            let pending = read_pending(&self.path)?;
+            let mut row = pending.outgoing();
+            row.status = MobileOutgoingStatus::Sending;
+            self.outbox.show(row.clone());
+            (row, Ok(pending))
         };
-        let sent = self.deliver(&pending).await;
+        let sent = match prepared {
+            Ok(pending) => {
+                trace(start, "outbox ready");
+                self.deliver(&pending, start).await
+            }
+            Err(error) => Err(error),
+        };
+        finish_row(&mut row, &sent, self.bot);
+        self.outbox.updates.send_if_modified(|state| {
+            let Some(shown) = state.rows.iter_mut().find(|shown| shown.id == row.id) else {
+                // The host record already replaced this row.
+                return false;
+            };
+            *shown = row;
+            state.revision += 1;
+            true
+        });
         if sent.is_ok() {
             self.clear()?;
         }
-        sent
+        sent.map(|_| ())
     }
 
     fn clear(&self) -> Result<(), Failure> {
@@ -226,7 +520,7 @@ impl MobileComposer {
         Ok(())
     }
 
-    async fn deliver(&self, pending: &Pending) -> Result<(), Failure> {
+    async fn deliver(&self, pending: &Pending, start: Instant) -> Result<Value, Failure> {
         let marker = self.path.join("dispatched");
         if marker.is_file() {
             return self.receipt(&pending.id).await;
@@ -307,6 +601,7 @@ impl MobileComposer {
             .sessions
             .call_app(&self.computer, true, |app| async move {
                 Ok(async {
+                    trace(start, "session ready");
                     let access = async {
                         if self.bot {
                             rpc::bot(
@@ -325,11 +620,19 @@ impl MobileComposer {
                         self.clear()?;
                         return Err(too_large());
                     }
-                    match dispatch(claim, access, || self.exchange(&app, header))
-                        .await
-                        .map_err(disk)?
+                    match dispatch(claim, access, || async {
+                        if !self.bot {
+                            self.outbox.await_host_keys(id);
+                        }
+                        trace(start, "dispatch");
+                        let reply = self.exchange(&app, header).await;
+                        trace(start, "reply");
+                        reply
+                    })
+                    .await
+                    .map_err(disk)?
                     {
-                        Ok(_) => Ok(()),
+                        Ok(reply) => Ok(reply),
                         Err(error) if definitive_refusal(&error) => {
                             self.clear()?;
                             Err(rpc_failure(error))
@@ -351,25 +654,25 @@ impl MobileComposer {
                         | CallFailureKind::MayHaveHappened
                 )
             {
+                trace(start, "reply uncertain; recovering receipt");
                 return self.receipt(id).await;
             }
         }
         result
     }
 
-    async fn receipt(&self, id: &str) -> Result<(), Failure> {
+    async fn receipt(&self, id: &str) -> Result<Value, Failure> {
         let result = gated(&self.sessions, &self.computer, |app| async move {
             self.exchange(&app, json!({"t":"result.get","id":id,"deadline":5000}))
                 .await
         })
         .await;
-        if result.is_ok() {
-            return Ok(());
-        }
-        if let Err(error) = result {
-            if error.kind() == CallFailureKind::AccessDenied {
-                return Err(rpc_failure(error));
+        match result {
+            Ok(reply) => return Ok(reply),
+            Err(error) if error.kind() == CallFailureKind::AccessDenied => {
+                return Err(rpc_failure(error))
             }
+            Err(_) => {}
         }
         if self.bot {
             let page = gated(&self.sessions, &self.computer, |app| async move {
@@ -388,7 +691,7 @@ impl MobileComposer {
                             .any(|row| row["author"] == "owner" && row["clientRequestId"] == id)
                     }) =>
                 {
-                    Ok(())
+                    Ok(Value::Null)
                 }
                 Err(error) if error.kind() == CallFailureKind::AccessDenied => {
                     Err(rpc_failure(error))
@@ -403,8 +706,10 @@ impl MobileComposer {
             json!({"threadId":self.thread,"clientRequestId":id}),
         )
         .await;
-        if accepted.is_ok_and(|reply| reply["accepted"] == true) {
-            return Ok(());
+        if let Ok(reply) = accepted {
+            if reply["accepted"] == true {
+                return Ok(reply);
+            }
         }
         Err((CallFailureKind::MayHaveHappened, None))
     }
@@ -600,6 +905,7 @@ fn read_pending(path: &Path) -> Result<Pending, Failure> {
 
 fn prepare(
     path: &Path,
+    id: String,
     text: String,
     photos: Vec<MobilePhoto>,
     bot: bool,
@@ -614,6 +920,8 @@ fn prepare(
         fs::remove_file(path.join("dispatched")).map_err(disk)?;
     }
     fs::create_dir_all(path).map_err(disk)?;
+    let photo_count = photos.len() as u32;
+    let preview = (!bot && text.len() > CHUNK).then(|| super::thread::limited(&text, 4096));
     let (bot_photos, photos) = if bot {
         (save_bot_photos(path, photos)?, Vec::new())
     } else {
@@ -631,11 +939,13 @@ fn prepare(
         (text, None)
     };
     let pending = Pending {
-        id: rpc::request_id().map_err(rpc_failure)?,
+        id,
         text,
         image,
         content,
         bot_photos,
+        preview,
+        photo_count,
     };
     let tmp = path.join("pending.tmp");
     let mut file = File::create(&tmp).map_err(disk)?;
@@ -779,7 +1089,14 @@ mod tests {
     #[test]
     fn a_lost_reply_after_dispatch_keeps_the_original_request_after_reopen() {
         let dir = std::env::temp_dir().join(rpc::request_id().unwrap());
-        let pending = prepare(&dir, "One message".into(), Vec::new(), false).unwrap();
+        let pending = prepare(
+            &dir,
+            rpc::request_id().unwrap(),
+            "One message".into(),
+            Vec::new(),
+            false,
+        )
+        .unwrap();
         let marker = dir.join("dispatched");
         let mut host_messages = Vec::new();
         claim_dispatch(&marker).unwrap();

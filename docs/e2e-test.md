@@ -83,6 +83,27 @@ is needed.
 - **Workspace files:** Open a shared workspace, preview a file and download
   it. The preview should open and the download should match the desktop file.
 
+## Send timing
+
+With a release build, record the phone and desktop together at 60 fps if
+possible. Send a unique short line with the chat already open. Count frames
+from the tap to the row marked Sending, to Sent or Failed, to the copy in
+the desktop transcript, and to the first reply text on the phone. Note
+whether the computer was already Connected, and whether the desktop was
+running a turn. Repeat for text and a photo, for a bot chat, and on a small
+thread and a thread with about 11,000 messages. Repeat on each forced route
+above, recording which routes were actually reachable. Try a cut after the
+desktop shows the message, then use Retry. The desktop should still have
+one copy of the message.
+
+On an Android test device, the optional timing trace is enabled with
+`adb shell setprop log.tag.MousseSend DEBUG` and read with
+`adb logcat -v monotonic -s MousseSend:D`. Restore the default with
+`adb shell setprop log.tag.MousseSend INFO`. On Simulator, launch with
+`SIMCTL_CHILD_MOUSSE_MOBILE_SEND_TRACE=1` using `simctl launch --console`.
+The trace includes local outbox preparation, session wait, call dispatch,
+reply and the transcript display. It omits request IDs and message content.
+
 ## Store uploads later
 
 - Review the third-party notices for the exact source revision in the build.

@@ -233,8 +233,15 @@ pub(super) async fn exchange_on(
     connection: &mousse_net_io::Connection,
     header: Value,
 ) -> Result<Value, RpcError> {
+    let trace_send = matches!(
+        header["method"].as_str(),
+        Some("routed.orchestrator.send" | "bots.chat.send")
+    ) && super::send::tracing();
     let mut channel = Channel::open(connection, lane).await?;
     channel.send(header).await?;
+    if trace_send {
+        super::send::trace_event("call queued on live stream");
+    }
     loop {
         if let Some(result) = reply(channel.read().await?)? {
             channel.finish();

@@ -259,6 +259,8 @@ impl Desktop {
 // test releases receipt reads. It deliberately counts duplicate writes.
 #[derive(Default)]
 struct LostReply {
+    hold_reply: AtomicBool,
+    release_reply: tokio::sync::Notify,
     messages: Mutex<Vec<Value>>,
     receipts_visible: AtomicBool,
     tamper_page: AtomicBool,
@@ -279,6 +281,9 @@ impl LostReply {
                 .unwrap()
                 .ends_with(request["id"].as_str().unwrap()));
             self.messages.lock().unwrap().push(request);
+            if self.hold_reply.load(Ordering::Relaxed) {
+                self.release_reply.notified().await;
+            }
             writer.reset(mousse_net_core::ErrorCode::Cancelled);
             return;
         }
@@ -293,7 +298,7 @@ impl LostReply {
                 if bot {
                     json!({"t":"result","result":{"message":{"id":"kept"}}})
                 } else {
-                    json!({"t":"result","result":{"ok":true,"result":{"admitted":true}}})
+                    json!({"t":"result","result":{"ok":true,"result":{"admitted":true,"runId":"saved-turn"}}})
                 }
             } else {
                 json!({"t":"error","error":{"code":"outcome_uncertain"}})
@@ -398,10 +403,58 @@ async fn check_lost_send_reply(bot: bool) {
     } else {
         MobileComposer::new(sessions.clone(), pin.clone(), "thread".into())
     };
-    let reply = timeout(WAIT, composer.clone().send("One message".into(), vec![]))
-        .await
-        .unwrap();
+    use mousse_mobile_core::{held_host_rows, visible_outgoing, MobileOutgoingStatus};
+    rpc.hold_reply.store(true, Ordering::Relaxed);
+    composer.confirm_outgoing(vec!["turn:previous".into()]);
+    let before = composer.current_outbox().revision;
+    let started = std::time::Instant::now();
+    let send = tokio::spawn(composer.clone().send("One message".into(), vec![]));
+    let pending = timeout(WAIT, composer.next_outbox(before)).await.unwrap();
+    let outgoing_after = started.elapsed();
+    let row = pending.rows.last().unwrap();
+    assert_eq!(row.text, "One message");
+    assert_eq!(row.status, MobileOutgoingStatus::Sending);
+    assert!(
+        !send.is_finished(),
+        "the row appears before the host answers"
+    );
+    let key = format!("request:{}", row.id);
+    assert_eq!(
+        visible_outgoing(vec![row.clone()], vec!["request:another-send".into()]).len(),
+        1
+    );
+    assert!(visible_outgoing(vec![row.clone()], vec![key.clone()]).is_empty());
+
+    let timeline = vec![
+        vec!["turn:previous".into()],
+        vec!["turn:saved-turn".into()],
+        vec![],
+    ];
+    if !bot {
+        // The authenticated transcript may arrive before the RPC reply carrying
+        // its turn ID. Keep the earlier prompt and the assistant row visible.
+        let dispatched = if pending.rows.last().unwrap().before_dispatch.is_some() {
+            pending.clone()
+        } else {
+            timeout(WAIT, composer.next_outbox(pending.revision))
+                .await
+                .unwrap()
+        };
+        assert_eq!(held_host_rows(timeline.clone(), dispatched.rows), vec![1]);
+    }
+    rpc.release_reply.notify_one();
+    let reply = timeout(WAIT, send).await.unwrap().unwrap();
+    eprintln!(
+        "{} direct fixture pending {:?}, lost reply and receipt checks {:?}",
+        if bot { "bot" } else { "thread" },
+        outgoing_after,
+        started.elapsed()
+    );
     assert_eq!(reply.failure, Some(CallFailureKind::MayHaveHappened));
+    assert_eq!(
+        composer.current_outbox().rows.last().unwrap().status,
+        MobileOutgoingStatus::Failed
+    );
     assert!(composer.has_pending());
     drop(composer);
     sessions.set_foreground(false).unwrap();
@@ -432,6 +485,12 @@ async fn check_lost_send_reply(bot: bool) {
     }
     assert_eq!(reply.failure, None);
     assert!(!composer.has_pending());
+    let recovered = composer.current_outbox();
+    assert_eq!(recovered.rows[0].status, MobileOutgoingStatus::Sent);
+    assert_eq!(recovered.rows[0].id, row.id);
+    let confirmed = if bot { key } else { "turn:saved-turn".into() };
+    assert!(held_host_rows(timeline, recovered.rows.clone()).is_empty());
+    assert!(visible_outgoing(recovered.rows, vec![confirmed]).is_empty());
 
     if bot {
         return;
