@@ -3,6 +3,7 @@ package work.mousse.mobile
 import android.content.Context
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -120,7 +121,11 @@ internal fun ComposerSettings(
                 ) { Text(value ?: choice.name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
         }
-        failure?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        if (failure != null) {
+            Text(failure.orEmpty(), style = MaterialTheme.typography.bodySmall)
+        } else if (catalog != null && catalog?.failure == null && selection != null && model == null) {
+            Text("The saved model is unavailable. Choose another model.", style = MaterialTheme.typography.bodySmall)
+        }
     }
 
     val open = picker
@@ -144,13 +149,13 @@ internal fun ComposerSettings(
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 480.dp).padding(horizontal = 12.dp)) {
                     if (recents.isNotEmpty()) {
                         item { GroupLabel("Recent") }
-                        items(recents) { item -> ModelRow(item) {
+                        items(recents) { item -> ModelRow(item, model?.let(::modelKey) == modelKey(item)) {
                             saveModel(item, selection?.effort?.takeIf { model?.let(::modelKey) == modelKey(item) })
                         } }
                     }
                     for ((provider, models) in groups) {
                         item { GroupLabel(provider) }
-                        items(models) { item -> ModelRow(item) {
+                        items(models) { item -> ModelRow(item, model?.let(::modelKey) == modelKey(item)) {
                             saveModel(item, selection?.effort?.takeIf { model?.let(::modelKey) == modelKey(item) })
                         } }
                     }
@@ -189,11 +194,12 @@ private fun GroupLabel(label: String) {
 }
 
 @Composable
-private fun ModelRow(model: MobileModel, select: () -> Unit) {
-    TextButton(onClick = select) {
-        Column(Modifier.fillMaxWidth()) {
+private fun ModelRow(model: MobileModel, selected: Boolean, select: () -> Unit) {
+    TextButton(onClick = select, modifier = Modifier.semantics { contentDescription = model.label + ", " + model.providerLabel }) {
+        Row(Modifier.fillMaxWidth()) {
             Text(model.label)
-            Text(model.instance ?: model.providerLabel, style = MaterialTheme.typography.bodySmall)
+            Spacer(Modifier.weight(1f))
+            if (selected) Text("✓")
         }
     }
 }

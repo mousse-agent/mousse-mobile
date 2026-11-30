@@ -42,7 +42,11 @@ struct ComposerSettings: View {
                 chip(.effort, selection?.effort.map { $0.capitalized })
                 chip(.access, access.map(accessLabel))
             }
-            if let failure { Text(failure).font(.caption).foregroundStyle(.secondary) }
+            if let failure {
+                Text(failure).font(.caption).foregroundStyle(.secondary)
+            } else if catalog?.failure == nil && catalog != nil && selection != nil && model == nil {
+                Text("The saved model is unavailable. Choose another model.").font(.caption).foregroundStyle(.secondary)
+            }
         }
         .task { await watchCatalog() }
         .sheet(item: $sheet) { picker in
@@ -108,7 +112,7 @@ struct ComposerSettings: View {
         let byKey = Dictionary(visible.map { (modelKey($0), $0) }, uniquingKeysWith: { first, _ in first })
         let recents = query.isEmpty ? (UserDefaults.standard.stringArray(forKey: recentKey) ?? []).compactMap { byKey[$0] } : []
         let groups = Dictionary(grouping: visible, by: { $0.providerLabel })
-        TextField("Search models", text: $query)
+        TextField("Search models", text: $query).accessibilityLabel("Search models")
         if !recents.isEmpty {
             Section("Recent") { rows(recents) }
         }
@@ -121,9 +125,10 @@ struct ComposerSettings: View {
     private func rows(_ choices: [MobileModel]) -> some View {
         ForEach(Array(choices.enumerated()), id: \.offset) { _, item in
             Button { saveModel(item, effort: modelKey(item) == model.map(modelKey) ? selection?.effort : nil) } label: {
-                VStack(alignment: .leading) {
+                HStack {
                     Text(item.label)
-                    Text(item.instance ?? item.providerLabel).font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    if modelKey(item) == model.map(modelKey) { Image(systemName: "checkmark") }
                 }
             }
         }
