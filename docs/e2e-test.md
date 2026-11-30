@@ -80,11 +80,18 @@ is needed.
 - **Stop, Steer and model picker:** Pick a model and start a long reply. Send a
   steer message while it runs, then stop it. The selected model should run,
   the steer should reach the run and Stop should end it.
-- **Terminal and files:** Open a terminal and run a harmless command,
-  then open and download a workspace file. The terminal should show the
-  output and the downloaded file should match the one on the computer.
+- **Terminal and files:** On the desktop, turn on **Terminals** for this
+  phone. It starts off. On the phone, open a terminal and run a harmless
+  command, then open and download a workspace file. The terminal should show
+  the output and the download should match the desktop file.
+- **iOS terminal rotation:** With a terminal open, turn the iPhone to
+  landscape and back. The same session and its output should remain visible
+  and the terminal should fit the screen in both orientations.
 
 ## Store uploads later
+
+- Review the third-party notices for the exact source revision in the build.
+  Include the applicable notices with the release.
 
 - Google Play needs a Play Console app for `work.mousse.mobile`, Play App
   Signing and the registered upload certificate. Upload the signed
