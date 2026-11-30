@@ -1,6 +1,7 @@
 use super::{
     records::{Assembler, Binding, Cursor},
     rpc::{self, RpcError},
+    thread::limited,
     Channel,
 };
 use crate::{pairing::runtime, CallFailureKind, ComputerStatusKind, MobileSessions, PairingError};
@@ -35,11 +36,84 @@ pub struct MobileThreadList {
     pub reason: Option<String>,
 }
 
+/// One thread as this computer listed it, with what the home needs beyond a row.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ListedThread {
+    pub id: String,
+    pub title: String,
+    pub project_id: Option<String>,
+    pub project: Option<String>,
+    pub activity: Option<&'static str>,
+    /// When the current status began, in Unix milliseconds ("Working 5m").
+    pub since: Option<i64>,
+    pub updated_at: Option<String>,
+    /// `updatedAt` in Unix milliseconds, 0 when unknown.
+    pub updated: i64,
+    pub pinned: bool,
+    pub archived: bool,
+    pub unread: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ListedProject {
+    pub id: String,
+    pub name: String,
+}
+
+/// One computer's lists, projected once per snapshot. Pinned threads first, then newest.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Listed {
+    pub threads: Vec<ListedThread>,
+    pub projects: Vec<ListedProject>,
+}
+
+/// What one computer's list watch publishes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ListState {
+    pub revision: u64,
+    pub loaded: bool,
+    pub model_revision: Option<String>,
+    pub listed: Arc<Listed>,
+    pub failure: Option<CallFailureKind>,
+    pub reason: Option<String>,
+}
+
+impl ListState {
+    fn thread_list(&self) -> MobileThreadList {
+        MobileThreadList {
+            revision: self.revision,
+            loaded: self.loaded,
+            model_revision: self.model_revision.clone(),
+            threads: self
+                .listed
+                .threads
+                .iter()
+                .filter(|row| !row.archived)
+                .map(ListedThread::row)
+                .collect(),
+            failure: self.failure,
+            reason: self.reason.clone(),
+        }
+    }
+}
+
+impl ListedThread {
+    pub(crate) fn row(&self) -> MobileThreadRow {
+        MobileThreadRow {
+            id: self.id.clone(),
+            title: self.title.clone(),
+            project: self.project.clone(),
+            activity: self.activity.map(str::to_owned),
+            updated_at: self.updated_at.clone(),
+        }
+    }
+}
+
 /// One foreground screen owns this watch. Its last authenticated projection stays in memory
 /// across reconnects, and is released when the screen closes.
 #[derive(uniffi::Object)]
 pub struct MobileLists {
-    updates: watch::Receiver<MobileThreadList>,
+    updates: watch::Receiver<ListState>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -47,19 +121,19 @@ pub struct MobileLists {
 impl MobileLists {
     #[uniffi::constructor]
     pub fn new(sessions: Arc<MobileSessions>, computer: String) -> Result<Arc<Self>, PairingError> {
-        let (send, updates) = watch::channel(MobileThreadList::default());
+        let (send, updates) = watch::channel(ListState::default());
         let task = runtime()?.spawn(watch_lists(sessions, computer, send));
         Ok(Arc::new(Self { updates, task }))
     }
 
     pub fn current(&self) -> MobileThreadList {
-        self.updates.borrow().clone()
+        self.updates.borrow().thread_list()
     }
 
     pub async fn next(&self, after: u64) -> MobileThreadList {
         let mut updates = self.updates.clone();
         let _ = updates.wait_for(|state| state.revision > after).await;
-        let current = updates.borrow().clone();
+        let current = updates.borrow().thread_list();
         current
     }
 
@@ -75,26 +149,26 @@ impl Drop for MobileLists {
 }
 
 fn publish(
-    send: &watch::Sender<MobileThreadList>,
+    send: &watch::Sender<ListState>,
     loaded: bool,
-    threads: Vec<MobileThreadRow>,
+    listed: Arc<Listed>,
     failure: Option<CallFailureKind>,
     reason: Option<&str>,
     model_revision: Option<String>,
 ) {
     send.send_if_modified(|state| {
-        let next = MobileThreadList {
+        let next = ListState {
             revision: state.revision,
             loaded,
             model_revision,
-            threads,
+            listed,
             failure,
             reason: reason.map(str::to_owned),
         };
         if *state == next {
             return false;
         }
-        *state = MobileThreadList {
+        *state = ListState {
             revision: next.revision + 1,
             ..next
         };
@@ -102,12 +176,99 @@ fn publish(
     });
 }
 
+/// Unix milliseconds from desktop's ISO 8601 times (`2026-11-30T09:15:00.000Z`, with an offset,
+/// or a bare date) or from a number of milliseconds.
+pub(crate) fn unix_ms(value: &Value) -> Option<i64> {
+    if let Some(ms) = value.as_f64() {
+        return (ms.is_finite() && ms.abs() < 1e15).then_some(ms as i64);
+    }
+    let text = value.as_str()?.trim();
+    let digits = |range: std::ops::Range<usize>| -> Option<i64> {
+        let part = text.get(range)?;
+        if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        part.parse().ok()
+    };
+    let (year, month, day) = (digits(0..4)?, digits(5..7)?, digits(8..10)?);
+    if text.get(4..5)? != "-" || text.get(7..8)? != "-" || !(1..=12).contains(&month) {
+        return None;
+    }
+    let (mut ms, rest) = if text.len() == 10 {
+        (0, "")
+    } else {
+        if !matches!(text.get(10..11)?, "T" | "t" | " ") || text.get(13..14)? != ":" {
+            return None;
+        }
+        let (hour, minute) = (digits(11..13)?, digits(14..16)?);
+        let mut at = 16;
+        let mut seconds = 0;
+        if text.get(16..17) == Some(":") {
+            seconds = digits(17..19)?;
+            at = 19;
+        }
+        let mut fraction = 0;
+        if text.get(at..at + 1) == Some(".") {
+            let end = text[at + 1..]
+                .find(|c: char| !c.is_ascii_digit())
+                .map_or(text.len(), |i| at + 1 + i);
+            let part = &text[at + 1..end];
+            fraction = format!("{part:0<3}").get(..3)?.parse().ok()?;
+            at = end;
+        }
+        (
+            ((hour * 60 + minute) * 60 + seconds) * 1000 + fraction,
+            &text[at..],
+        )
+    };
+    match rest {
+        "" | "Z" | "z" => {}
+        offset => {
+            let sign = match offset.get(..1)? {
+                "+" => -1,
+                "-" => 1,
+                _ => return None,
+            };
+            let hours: i64 = offset.get(1..3)?.parse().ok()?;
+            let minutes: i64 = match offset.get(3..).map(|m| m.trim_start_matches(':')) {
+                None | Some("") => 0,
+                Some(m) => m.parse().ok()?,
+            };
+            ms += sign * (hours * 60 + minutes) * 60_000;
+        }
+    }
+    // Days from the civil date (Howard Hinnant's days_from_civil).
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400_000 + ms)
+}
+
+#[cfg(test)]
 fn rows(
     projects: &Value,
     threads: &Value,
     statuses: &Value,
     chats: &Value,
 ) -> Result<Vec<MobileThreadRow>, RpcError> {
+    Ok(listed(projects, threads, statuses, chats)?
+        .threads
+        .iter()
+        .filter(|row| !row.archived)
+        .map(ListedThread::row)
+        .collect())
+}
+
+pub(super) fn listed(
+    projects: &Value,
+    threads: &Value,
+    statuses: &Value,
+    chats: &Value,
+) -> Result<Listed, RpcError> {
     let projects = projects
         .as_array()
         .filter(|rows| rows.len() <= MAX_ROWS)
@@ -116,10 +277,20 @@ fn rows(
         .as_array()
         .filter(|rows| rows.len() <= MAX_ROWS)
         .ok_or_else(RpcError::protocol)?;
-    let names: HashMap<_, _> = projects
-        .iter()
-        .filter_map(|row| Some((row["id"].as_str()?, row["name"].as_str()?)))
-        .collect();
+    let mut project_rows = Vec::new();
+    let mut names = HashMap::new();
+    for row in projects {
+        let (Some(id), Some(name)) = (row["id"].as_str(), row["name"].as_str()) else {
+            continue;
+        };
+        if id.is_empty() || names.insert(id, name).is_some() {
+            continue;
+        }
+        project_rows.push(ListedProject {
+            id: limited(id, 256),
+            name: limited(name.trim(), 256),
+        });
+    }
     let chats: HashSet<_> = chats
         .as_array()
         .into_iter()
@@ -141,7 +312,6 @@ fn rows(
             || row["botOwned"] == true
             || row["localOnly"] == true
             || !row["lineage"].is_null()
-            || !row["archivedAt"].is_null()
             || !row["settledAt"].is_null()
             || (draft && row["startedAt"].is_null())
             || chats.contains(id)
@@ -154,10 +324,12 @@ fn rows(
         } else {
             title
         };
-        let project = row["projectId"]
+        let project_id = row["projectId"]
             .as_str()
-            .and_then(|id| names.get(id).copied());
-        let activity = match statuses[id]["state"].as_str() {
+            .filter(|id| names.contains_key(id));
+        let project = project_id.and_then(|id| names.get(id).copied());
+        let status = &statuses[id];
+        let activity = match status["state"].as_str() {
             Some("processing") => Some("Working"),
             Some("awaiting_input") => Some("Input"),
             Some("waiting") => Some("Waiting"),
@@ -175,24 +347,33 @@ fn rows(
         if bytes > MAX_DISPLAY_BYTES {
             return Err(RpcError::protocol());
         }
-        display.push((
-            !row["pinnedAt"].is_null(),
-            row["updatedAt"].as_str().unwrap_or_default(),
-            MobileThreadRow {
-                id: id.into(),
-                title: title.into(),
-                project: project.map(str::to_owned),
-                activity: activity.map(str::to_owned),
-                updated_at: updated_at.map(str::to_owned),
-            },
-        ));
+        let updated = unix_ms(&row["updatedAt"]).unwrap_or(0);
+        display.push(ListedThread {
+            id: id.into(),
+            title: title.into(),
+            project_id: project_id.map(str::to_owned),
+            project: project.map(str::to_owned),
+            activity,
+            since: activity.and_then(|_| unix_ms(&status["since"])),
+            updated_at: updated_at.map(str::to_owned),
+            updated,
+            pinned: !row["pinnedAt"].is_null(),
+            archived: !row["archivedAt"].is_null(),
+            // Desktop's unread: finished while nobody looked; `threads.markSeen` clears it.
+            unread: activity == Some("Done"),
+        });
     }
     display.sort_by(|a, b| {
-        b.0.cmp(&a.0)
-            .then_with(|| b.1.cmp(a.1))
-            .then_with(|| a.2.id.cmp(&b.2.id))
+        b.pinned
+            .cmp(&a.pinned)
+            .then_with(|| b.updated.cmp(&a.updated))
+            .then_with(|| b.updated_at.cmp(&a.updated_at))
+            .then_with(|| a.id.cmp(&b.id))
     });
-    Ok(display.into_iter().map(|(_, _, row)| row).collect())
+    Ok(Listed {
+        threads: display,
+        projects: project_rows,
+    })
 }
 
 pub(super) fn has_stream(info: &Value) -> bool {
@@ -200,7 +381,7 @@ pub(super) fn has_stream(info: &Value) -> bool {
 }
 
 enum Read {
-    Poll(Vec<MobileThreadRow>),
+    Poll(Listed),
     Stream(Binding, Cursor, Channel),
 }
 
@@ -210,10 +391,10 @@ struct Resume {
     cursor: Cursor,
 }
 
-async fn watch_lists(
+pub(super) async fn watch_lists(
     sessions: Arc<MobileSessions>,
     computer: String,
-    send: watch::Sender<MobileThreadList>,
+    send: watch::Sender<ListState>,
 ) {
     let mut resume = Resume::default();
     let mut statuses = sessions.status_receiver();
@@ -242,7 +423,7 @@ async fn watch_lists(
                             rpc::routed(connection, "routed.projects.list", json!({})),
                             rpc::routed(connection, "routed.threads.list", json!({})),
                         )?;
-                        Ok(Read::Poll(rows(
+                        Ok(Read::Poll(listed(
                             &projects["projects"],
                             &threads["threads"],
                             &Value::Null,
@@ -257,7 +438,7 @@ async fn watch_lists(
         let delay = match active {
             Ok(Ok(Read::Poll(rows))) => {
                 resume = Resume::default();
-                publish(&send, true, rows, None, None, None);
+                publish(&send, true, Arc::new(rows), None, None, None);
                 Duration::from_secs(10)
             }
             Ok(Ok(Read::Stream(binding, head, channel))) => {
@@ -319,7 +500,7 @@ async fn watch_lists(
                 publish(
                     &send,
                     false,
-                    Vec::new(),
+                    Arc::default(),
                     Some(CallFailureKind::Offline),
                     None,
                     None,
@@ -329,23 +510,19 @@ async fn watch_lists(
     }
 }
 
-fn show_failure(
-    send: &watch::Sender<MobileThreadList>,
-    kind: CallFailureKind,
-    reason: Option<&str>,
-) {
+fn show_failure(send: &watch::Sender<ListState>, kind: CallFailureKind, reason: Option<&str>) {
     let mut old = send.borrow().clone();
     if matches!(
         kind,
         CallFailureKind::AccessDenied | CallFailureKind::UpdateNeeded
     ) {
-        old.threads.clear();
+        old.listed = Arc::default();
         old.loaded = false;
     }
     publish(
         send,
         old.loaded,
-        old.threads,
+        old.listed,
         Some(kind),
         reason,
         old.model_revision,
@@ -357,7 +534,7 @@ async fn follow(
     binding: &Binding,
     head: Cursor,
     checkpoint: &mut Cursor,
-    send: &watch::Sender<MobileThreadList>,
+    send: &watch::Sender<ListState>,
 ) -> Result<(), RpcError> {
     let mut cursor = if checkpoint.epoch == 0 {
         Cursor {
@@ -394,7 +571,7 @@ async fn follow(
                 caught = true;
                 let old = send.borrow().clone();
                 if old.loaded {
-                    publish(send, true, old.threads, None, None, old.model_revision);
+                    publish(send, true, old.listed, None, None, old.model_revision);
                 }
             }
             "snapshotRequired" if !recovering => {
@@ -434,12 +611,12 @@ async fn follow(
                         if snapshot["kind"] != "mousse.lists" || snapshot["version"] != 1 {
                             return Err(RpcError::protocol());
                         }
-                        let projected = rows(
+                        let projected = Arc::new(listed(
                             &snapshot["projects"],
                             &snapshot["threads"],
                             &snapshot["status"],
                             &snapshot["chats"],
-                        )?;
+                        )?);
                         let models = snapshot["models"].as_str().map(str::to_owned);
                         if recovering {
                             snapshot_rows = Some((projected, models));

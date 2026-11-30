@@ -241,7 +241,7 @@ fn settings_method_version(method: &str) -> Option<u64> {
     }
 }
 
-fn offers_method(info: &Value, method: &str, minimum: u64) -> bool {
+pub(super) fn offers_method(info: &Value, method: &str, minimum: u64) -> bool {
     method
         .strip_prefix("routed.")
         .and_then(|name| info["routed"][name].as_u64())

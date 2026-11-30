@@ -5,8 +5,9 @@
 use base64ct::{Base64, Encoding};
 use mousse_mobile_core::{
     CallFailureKind, ComputerStatusKind, IdentityError, InvitationArrival, MobileBotCardKind,
-    MobileBotView, MobileBots, MobileComposer, MobileIdentity, MobilePairing, MobileSessions,
-    MobileThread, PairingAttempt, PairingError, PairingStep, PlatformIdentitySigner,
+    MobileBotView, MobileBots, MobileComposer, MobileHome, MobileHomeView, MobileIdentity,
+    MobilePairing, MobileSessions, MobileThread, PairingAttempt, PairingError, PairingStep,
+    PlatformIdentitySigner,
 };
 use mousse_net_core::{
     grants::{OwnerRef, Role},
@@ -960,7 +961,12 @@ async fn wait_for_kind(sessions: &MobileSessions, pin: &str, kind: ComputerStatu
                 .iter()
                 .any(|computer| computer.identity == pin && computer.kind == kind)
             {
-                assert_eq!(status.computers.len(), 1);
+                let entries = status
+                    .computers
+                    .iter()
+                    .filter(|computer| computer.identity == pin)
+                    .count();
+                assert_eq!(entries, 1);
                 return;
             }
             status = sessions.next_statuses(status.revision).await;
@@ -1571,4 +1577,229 @@ async fn a_removed_phone_says_so_and_pairs_again_after_forget() {
     // Pairing again starts clean and connects.
     let again = pair_in_person(&mut desktop, &sessions, &phone).await;
     assert_eq!(again, pin);
+}
+
+/// A computer serving one projects and threads list (the polled lists), and recording writes.
+async fn listing_desktop(
+    projects: Value,
+    threads: Value,
+    calls: Arc<Mutex<Vec<Value>>>,
+) -> Desktop {
+    Desktop::with_rpc(
+        br#"{"t":"hello","proto":1,"name":"Desktop","features":["one-way"],"role":"owner"}"#,
+        Some(RpcFixture::Actions(Arc::new(move |call| {
+            let method = call["method"].as_str().unwrap().to_owned();
+            if method != "net.info" {
+                calls.lock().unwrap().push(call.clone());
+            }
+            let result = match method.as_str() {
+                "net.info" => {
+                    json!({"routed":{"threads.pin":1,"threads.archive":3,"threads.markSeen":1}})
+                }
+                "routed.projects.list" => json!({"ok":true,"result":{"projects":projects}}),
+                "routed.threads.list" => json!({"ok":true,"result":{"threads":threads}}),
+                "routed.threads.create" => {
+                    json!({"ok":true,"result":{"thread":{"id":"started","name":"New Thread"}}})
+                }
+                "routed.threads.pin" => json!({"ok":true,"result":{"pinned":true}}),
+                // No bot stream on this computer: the home shows no bots for it.
+                "bridge.bots.open" => {
+                    return Some(json!({"t":"error","error":{"code":"not_supported"}}))
+                }
+                method => panic!("unexpected RPC {method}"),
+            };
+            Some(json!({"t":"result","result":result}))
+        }))),
+    )
+    .await
+}
+
+async fn home_until(home: &MobileHome, ready: impl Fn(&MobileHomeView) -> bool) -> MobileHomeView {
+    let mut view = home.current();
+    timeout(WAIT, async {
+        while !ready(&view) {
+            view = home.next(view.revision).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("home never got there: {view:#?}"));
+    view
+}
+
+#[tokio::test]
+async fn one_home_merges_two_computers_and_keeps_the_offline_ones_threads() {
+    let (studio_calls, laptop_calls) = (Arc::default(), Arc::default());
+    let mut studio = listing_desktop(
+        json!([{"id":"p1","name":"mousse-mobile"}]),
+        json!([{"id":"t1","name":"Fix sync","projectId":"p1",
+            "updatedAt":"2026-11-30T10:00:00Z","startedAt":"2026-11-30T09:00:00Z"}]),
+        Arc::clone(&studio_calls),
+    )
+    .await;
+    let mut laptop = listing_desktop(
+        json!([{"id":"q9","name":"Mousse-Mobile"},{"id":"q2","name":"website"}]),
+        json!([
+            {"id":"t1","name":"Release notes","projectId":"q9",
+                "updatedAt":"2026-11-30T12:00:00Z","startedAt":"2026-11-30T11:00:00Z"},
+            {"id":"old","name":"Old copy","projectId":"q2","updatedAt":"2026-11-01T12:00:00Z",
+                "startedAt":"2026-11-01T11:00:00Z","archivedAt":"2026-11-02T00:00:00Z"}
+        ]),
+        Arc::clone(&laptop_calls),
+    )
+    .await;
+    let phone = Phone::new();
+    let sessions = MobileSessions::new(phone.identity(), "Phone".into()).unwrap();
+    sessions.set_foreground(true).unwrap();
+    let studio_pin = pair_in_person(&mut studio, &sessions, &phone).await;
+    let laptop_pin = pair_in_person(&mut laptop, &sessions, &phone).await;
+    assert_eq!(sessions.statuses().computers.len(), 2);
+
+    let home = MobileHome::new(sessions.clone()).unwrap();
+    let view = home_until(&home, |view| view.threads.len() == 2 && !view.loading).await;
+    // One list, newest first; the same thread id on two computers stays two rows.
+    let rows: Vec<_> = view
+        .threads
+        .iter()
+        .map(|row| (row.key.clone(), row.available))
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            (format!("{laptop_pin}:t1"), true),
+            (format!("{studio_pin}:t1"), true)
+        ]
+    );
+    assert_eq!(view.archived.len(), 1);
+    // A project on both computers is one entry with two places.
+    let project = view
+        .projects
+        .iter()
+        .find(|p| p.key == "mousse-mobile")
+        .unwrap();
+    assert_eq!(project.threads, 2);
+    let mut places: Vec<_> = project.places.iter().map(|p| p.computer.clone()).collect();
+    places.sort();
+    let mut both = vec![studio_pin.clone(), laptop_pin.clone()];
+    both.sort();
+    assert_eq!(places, both);
+    // Its newest thread is on the laptop, so a new thread goes there first.
+    assert_eq!(project.places[0].computer, laptop_pin);
+    assert!(project.places[0].preferred);
+
+    // Starting one on the studio remembers the choice for that project.
+    let started = home
+        .start_thread(studio_pin.clone(), Some("p1".into()))
+        .await;
+    assert_eq!(started.thread.unwrap().id, "started");
+    let create = studio_calls
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|call| call["method"] == "routed.threads.create")
+        .cloned()
+        .unwrap();
+    assert_eq!(create["params"]["projectId"], "p1");
+    let view = home_until(&home, |view| {
+        view.projects
+            .iter()
+            .any(|p| p.key == "mousse-mobile" && p.places[0].computer == studio_pin)
+    })
+    .await;
+    let project = view
+        .projects
+        .iter()
+        .find(|p| p.key == "mousse-mobile")
+        .unwrap();
+    assert!(project.places[0].preferred);
+    // A pin goes to the computer that owns the thread, once.
+    assert!(home
+        .set_pinned(laptop_pin.clone(), "t1".into(), true)
+        .await
+        .is_none());
+    let pins: Vec<_> = laptop_calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|call| call["method"] == "routed.threads.pin")
+        .map(|call| call["params"].clone())
+        .collect();
+    assert_eq!(pins, vec![json!({"threadId":"t1","pinned":true})]);
+    assert!(studio_calls
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|call| call["method"] != "routed.threads.pin"));
+
+    // The studio goes offline: its thread stays, unavailable; the laptop's is untouched.
+    studio.accepting.abort();
+    studio.host.close_all(mousse_net_core::ErrorCode::Cancelled);
+    let view = home_until(&home, |view| {
+        view.computers
+            .iter()
+            .any(|c| c.id == studio_pin && c.kind == ComputerStatusKind::Offline)
+    })
+    .await;
+    let availability: Vec<_> = view
+        .threads
+        .iter()
+        .map(|row| (row.computer.clone(), row.available))
+        .collect();
+    assert_eq!(
+        availability,
+        vec![(laptop_pin.clone(), true), (studio_pin.clone(), false)]
+    );
+    let project = view
+        .projects
+        .iter()
+        .find(|p| p.key == "mousse-mobile")
+        .unwrap();
+    assert_eq!(
+        project.places[0].computer, laptop_pin,
+        "an offline computer is never preferred"
+    );
+    home.stop();
+    drop(home);
+
+    // A new home opens at once from the saved copies, before anything connects.
+    let reopened = MobileHome::new(sessions.clone()).unwrap();
+    let first = reopened.current();
+    let mut keys: Vec<_> = first.threads.iter().map(|row| row.key.clone()).collect();
+    keys.sort();
+    let mut expected = vec![format!("{studio_pin}:t1"), format!("{laptop_pin}:t1")];
+    expected.sort();
+    assert_eq!(keys, expected);
+    let studio_row = first
+        .threads
+        .iter()
+        .find(|row| row.computer == studio_pin)
+        .unwrap();
+    assert!(!studio_row.available);
+    assert!(first
+        .computers
+        .iter()
+        .any(|c| c.id == studio_pin && c.saved_at.is_some()));
+    reopened.stop();
+    drop(reopened);
+
+    // Forgetting the studio deletes its saved copy too.
+    sessions.forget(studio_pin.clone()).unwrap();
+    let after = MobileHome::new(sessions.clone()).unwrap();
+    assert!(after
+        .current()
+        .threads
+        .iter()
+        .all(|row| row.computer != studio_pin));
+    let saved = std::fs::read_dir(phone.home.join("home"))
+        .unwrap()
+        .filter(|entry| {
+            entry
+                .as_ref()
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("computer-")
+        })
+        .count();
+    assert_eq!(saved, 1, "only the laptop's copy is left");
+    after.stop();
 }

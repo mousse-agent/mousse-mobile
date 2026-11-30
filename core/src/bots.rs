@@ -19,7 +19,7 @@ const MAX_BOTS: usize = 256;
 const MAX_MESSAGES: usize = 200;
 const TEXT_BYTES: usize = 24 * 1024;
 
-#[derive(Clone, Debug, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct MobileBotRow {
     pub id: String,
     pub name: String,
@@ -35,6 +35,23 @@ pub struct MobileBotRow {
     /// Its `face.png` is the desktop's own drawing of its look (`facePicture.key` is set), which the phone draws live
     /// from the look instead; any other picture is shown as it is.
     pub face_drawn: bool,
+    /// Its messages this phone's owner has not read yet.
+    #[uniffi(default)]
+    pub unread: u32,
+    /// The chat's newest message, one line, and when it was written (Unix milliseconds).
+    #[uniffi(default)]
+    pub last_text: Option<String>,
+    #[uniffi(default)]
+    pub last_at: Option<i64>,
+    /// The newest message is the owner's own.
+    #[uniffi(default)]
+    pub last_from_owner: bool,
+    /// An ask or question waits for the owner.
+    #[uniffi(default)]
+    pub needs_owner: bool,
+    /// The usage of the provider the bot talks on, as its computer reads it (its chat stream only).
+    #[uniffi(default)]
+    pub usage: Option<super::MobileTalkUsage>,
 }
 
 #[derive(Clone, Debug, uniffi::Record)]
@@ -159,7 +176,7 @@ impl MobileBots {
     }
 }
 
-async fn read_face(app: &super::AppConnection, bot: &str) -> Option<Vec<u8>> {
+pub(super) async fn read_face(app: &super::AppConnection, bot: &str) -> Option<Vec<u8>> {
     use base64ct::{Base64, Encoding};
     let mut bytes = Vec::new();
     let mut expected = None;
@@ -212,7 +229,7 @@ fn text(value: &Value, max: usize) -> Result<String, RpcError> {
         .ok_or_else(RpcError::protocol)
 }
 
-fn row(value: &Value) -> Result<MobileBotRow, RpcError> {
+pub(super) fn row(value: &Value) -> Result<MobileBotRow, RpcError> {
     let colour = match value["look"]["colour"].as_str() {
         Some("orange") => 0xff7414,
         Some("yellow") => 0xffc414,
@@ -234,7 +251,29 @@ fn row(value: &Value) -> Result<MobileBotRow, RpcError> {
         state: optional_text(&value["state"], 32),
         last_outcome: optional_text(&value["lastOutcome"], 16),
         face_drawn: value["facePicture"]["key"].is_string(),
+        unread: value["unread"]
+            .as_u64()
+            .map_or(0, |count| count.min(9_999) as u32),
+        last_text: value["last"]["text"]
+            .as_str()
+            .or_else(|| value["lastReply"].as_str())
+            .map(one_line)
+            .filter(|line| !line.is_empty()),
+        last_at: super::lists::unix_ms(&value["last"]["at"]),
+        last_from_owner: value["last"]["author"] == "owner",
+        needs_owner: value["needsOwner"] == true,
+        usage: super::usage::talk_usage(&value["talk"]["usage"]),
     })
+}
+
+/// The first line of a message, short enough for a list row.
+fn one_line(text: &str) -> String {
+    let line = text
+        .split(['\n', '\r'])
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_default();
+    limited(line, 280)
 }
 
 fn face_layers(bot: &Value) -> Vec<String> {
@@ -592,7 +631,7 @@ impl Projection {
     }
 }
 
-async fn run(
+pub(super) async fn run(
     sessions: Arc<MobileSessions>,
     computer: String,
     bot: Option<String>,
