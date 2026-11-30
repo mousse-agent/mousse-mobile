@@ -74,7 +74,10 @@ if (args.install) {
 }
 
 async function elements() {
-  return JSON.parse(await tool("mobile_list_elements_on_screen", { format: "json" }));
+  // mobile-mcp writes "Found these elements on screen: [...]".
+  const text = await tool("mobile_list_elements_on_screen", { format: "json" });
+  const start = text.indexOf("[");
+  return start < 0 ? [] : JSON.parse(text.slice(start));
 }
 async function tap(pattern) {
   const match = new RegExp(pattern, "i");
