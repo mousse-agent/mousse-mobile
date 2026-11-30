@@ -1,0 +1,24 @@
+[package]
+name = "mousse-mobile-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+mousse-net-core = { git = "https://github.com/mousse-agent/mousse-net", rev = "3bdb2163594426aeeb563f65528c78c327497b25" }
+uniffi = "=0.32.2"
+
+[profile.release]
+strip = "debuginfo"

@@ -1,0 +1,12 @@
+/build/
+/core/target/
+/android/.gradle/
+/android/**/build/
+/android/local.properties
+.env*
+*.jks
+*.keystore
+**/keys/
+**/*signing*.properties
+**/*upload*.properties
+.DS_Store
