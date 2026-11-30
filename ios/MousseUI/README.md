@@ -12,6 +12,7 @@ twin is the `:ui` module in `android/ui`. See [docs/mobile-design.md](../../docs
 - The app has no Xcode project. `scripts/build-ios.sh` compiles this package first as its own module (a
   static library and `.swiftmodule` for the same SDK and target), then the app with `-I` to it, and
   `ios/MousseApp.swift` re-exports it with `@_exported import MousseUI` so app files need no import.
-- `Package.swift` lets Xcode or `swift build` open the package on its own (iOS 15 or later).
+- `Package.swift` lets Xcode open the package on its own, for iOS 15 or later. It uses UIKit, so a plain
+  `swift build` for the Mac doesn't build it.
 - Every component is shown in its states by the debug demo route `components`
   (`ios/Demo/ComponentGallery.swift`).
