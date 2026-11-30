@@ -247,7 +247,7 @@ fn decode_picture(data: &str, max: usize) -> Result<Vec<u8>, &'static str> {
 
 fn picture_error(error: super::rpc::RpcError) -> &'static str {
     use crate::CallFailureKind::*;
-    if let super::rpc::RpcError::Refused { code, reason } = &error {
+    if let super::rpc::RpcError::Refused { code, reason, .. } = &error {
         match code.as_str() {
             "image_not_found" | "not_found" | "file_not_found" | "file_unavailable"
             | "thread_not_found" => return "File not found",

@@ -13,6 +13,7 @@ pub(super) enum RpcError {
     Refused {
         code: String,
         reason: Option<String>,
+        message: Option<String>,
     },
 }
 
@@ -46,6 +47,13 @@ impl RpcError {
                 "outcome_uncertain" | "computer_outcome_uncertain" => MayHaveHappened,
                 _ => DidNotAnswer,
             },
+        }
+    }
+
+    pub(super) fn message(&self) -> Option<&str> {
+        match self {
+            Self::Refused { message, .. } => message.as_deref().or_else(|| self.reason()),
+            _ => self.reason(),
         }
     }
 
@@ -102,6 +110,7 @@ pub(super) fn refusal(error: &Value) -> RpcError {
     };
     RpcError::Refused {
         code: code.to_owned(),
+        message: error["message"].as_str().map(str::to_owned),
         reason: error["reason"]
             .as_str()
             .or_else(|| error["details"]["reason"].as_str())
@@ -131,13 +140,13 @@ async fn call_on(
     connection: &mousse_net_io::Connection,
     method: &str,
     params: Value,
+    idem: Option<&str>,
 ) -> Result<Value, RpcError> {
-    exchange_on(
-        lane,
-        connection,
-        call_header(&request_id()?, method, params, DEADLINE),
-    )
-    .await
+    let mut header = call_header(&request_id()?, method, params, DEADLINE);
+    if let Some(id) = idem {
+        header["idem"] = json!(id);
+    }
+    exchange_on(lane, connection, header).await
 }
 
 pub(super) async fn exchange(
@@ -166,8 +175,9 @@ async fn call(
     connection: &mousse_net_io::Connection,
     method: &str,
     params: Value,
+    idem: Option<&str>,
 ) -> Result<Value, RpcError> {
-    call_on("mousse.rpc", connection, method, params).await
+    call_on("mousse.rpc", connection, method, params, idem).await
 }
 
 pub(super) async fn bot(
@@ -175,11 +185,11 @@ pub(super) async fn bot(
     method: &str,
     params: Value,
 ) -> Result<Value, RpcError> {
-    call_on("mousse.botrpc", connection, method, params).await
+    call_on("mousse.botrpc", connection, method, params, None).await
 }
 
 pub(super) async fn info(connection: &mousse_net_io::Connection) -> Result<Value, RpcError> {
-    call(connection, "net.info", json!({})).await
+    call(connection, "net.info", json!({}), None).await
 }
 
 pub(super) fn unwrap_routed(value: Value) -> Result<Value, RpcError> {
@@ -195,10 +205,19 @@ pub(super) async fn routed(
     method: &str,
     params: Value,
 ) -> Result<Value, RpcError> {
+    routed_call(connection, method, params, None).await
+}
+
+pub(super) async fn routed_call(
+    connection: &mousse_net_io::Connection,
+    method: &str,
+    params: Value,
+    idem: Option<&str>,
+) -> Result<Value, RpcError> {
     use base64ct::{Base64, Encoding};
     use sha2::{Digest, Sha256};
 
-    let value = call(connection, method, params).await?;
+    let value = call(connection, method, params, idem).await?;
     let Some(paged) = value.get("paged").filter(|_| value["ok"] == true) else {
         return unwrap_routed(value);
     };
@@ -214,7 +233,13 @@ pub(super) async fn routed(
     let mut body = Vec::with_capacity(bytes);
     for index in 0..pages {
         let page = unwrap_routed(
-            call(connection, "routed.page", json!({ "id":id, "index":index })).await?,
+            call(
+                connection,
+                "routed.page",
+                json!({ "id":id, "index":index }),
+                None,
+            )
+            .await?,
         )?;
         let data = Base64::decode_vec(page["data"].as_str().ok_or_else(RpcError::protocol)?)
             .map_err(|_| RpcError::protocol())?;

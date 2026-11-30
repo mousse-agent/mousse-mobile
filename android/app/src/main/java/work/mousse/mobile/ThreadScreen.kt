@@ -66,6 +66,7 @@ internal fun ThreadScreen(sessions: MobileSessions, computer: String, thread: St
     var fullText by remember(computer, thread) { mutableStateOf<String?>(null) }
     var textMissing by remember(computer, thread) { mutableStateOf(false) }
     val current = state
+    val controls = remember(watcher) { watcher?.controls() }
     Column(Modifier.fillMaxWidth()) {
         current?.failure?.let { Text(current.reason ?: it.label, Modifier.padding(16.dp)) }
         if (current?.working == true) Text("Working…", Modifier.padding(16.dp))
@@ -86,6 +87,7 @@ internal fun ThreadScreen(sessions: MobileSessions, computer: String, thread: St
         if (current != null) {
             val rows = current.messages.asReversed()
             LazyColumn(modifier = Modifier.weight(1f), reverseLayout = true) {
+                if (controls != null) item { ThreadControls(controls, current) }
                 itemsIndexed(rows) { index, row ->
                     val isExpanded = expanded == row.id
                     MessageRow(row, if (isExpanded) fullText ?: row.text else row.text) {
@@ -112,7 +114,7 @@ internal fun ThreadScreen(sessions: MobileSessions, computer: String, thread: St
                     }
                 }
             }
-            if (current.loaded) ThreadComposer(composer, current.working)
+            if (current.loaded) ThreadComposer(composer, current.working, controls, current.runId)
         }
     }
 }

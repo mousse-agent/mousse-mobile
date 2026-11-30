@@ -37,6 +37,7 @@ struct ThreadView: View {
                         messageRow(message, index: index, rows: state.messages)
                             .id(message.id + String(index))
                     }
+                    if let watcher { ThreadControls(controls: watcher.controls(), state: state) }
                     Color.clear.frame(height: 1).id("latest-message")
                 } else if failed {
                     Text("Couldn’t open this thread.")
@@ -56,7 +57,12 @@ struct ThreadView: View {
         }
         .safeAreaInset(edge: .bottom) {
             if let composer, state?.loaded == true {
-                ThreadComposer(composer: composer, working: state?.working == true)
+                ThreadComposer(
+                    composer: composer,
+                    working: state?.working == true,
+                    controls: watcher?.controls(),
+                    runId: state?.runId
+                )
             }
         }
         .navigationTitle(thread.title)

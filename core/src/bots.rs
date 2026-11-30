@@ -410,9 +410,9 @@ async fn run(
             Err(error) => error,
         };
         let error = match error {
-            RpcError::Refused { code, reason: None }
-                if code == "stream_unknown" && bot.is_some() =>
-            {
+            RpcError::Refused {
+                code, reason: None, ..
+            } if code == "stream_unknown" && bot.is_some() => {
                 rpc::refusal(&json!({"code":"stream_unknown","reason":"bot_unavailable"}))
             }
             other => other,

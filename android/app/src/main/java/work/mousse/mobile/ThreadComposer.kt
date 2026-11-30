@@ -35,12 +35,18 @@ import kotlinx.coroutines.withContext
 import uniffi.mousse_mobile_core.MobileComposer
 import uniffi.mousse_mobile_core.MobileMedia
 import uniffi.mousse_mobile_core.MobilePhoto
+import uniffi.mousse_mobile_core.MobileThreadActions
 import uniffi.mousse_mobile_core.MobileThreadMedia
 
 private const val remoteFilesRefusal = "Files can't be attached to threads on another computer yet."
 
 @Composable
-internal fun ThreadComposer(composer: MobileComposer, working: Boolean) {
+internal fun ThreadComposer(
+    composer: MobileComposer,
+    working: Boolean,
+    controls: MobileThreadActions?,
+    runId: String?,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var text by remember(composer) { mutableStateOf("") }
@@ -122,6 +128,22 @@ internal fun ThreadComposer(composer: MobileComposer, working: Boolean) {
             }) {
                 Text(if (sending) "Sending…" else if (pending) "Retry" else if (working) "Queue message" else "Send")
             }
+        }
+        if (working && controls != null && runId != null && !pending && photos.isEmpty()) {
+            TextButton(enabled = !sending && text.isNotBlank(), onClick = {
+                sending = true
+                notice = null
+                val draft = text
+                scope.launch {
+                    try {
+                        val failure = controls.steer(runId, draft)
+                        notice = failure?.reason
+                        if (failure == null) text = ""
+                    } finally {
+                        sending = false
+                    }
+                }
+            }) { Text("Steer") }
         }
     }
 }
