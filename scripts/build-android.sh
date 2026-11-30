@@ -16,14 +16,21 @@ case "$kind" in
   *) echo "Usage: $0 [debug|release]" >&2; exit 2 ;;
 esac
 
-export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
-export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/28.2.13676358}"
-export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/build/cargo}"
+windows=
 case "$(uname -s)" in
   Darwin) ndk_host=darwin-x86_64 ;;
   Linux) ndk_host=linux-x86_64 ;;
+  MINGW*|MSYS*) ndk_host=windows-x86_64; windows=1 ;;
   *) echo "Unsupported Android NDK host: $(uname -s)" >&2; exit 1 ;;
 esac
+export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/28.2.13676358}"
+if [[ -n "$windows" ]]; then
+  # Git Bash on Windows: hand native tools C:/style paths.
+  root=$(cygpath -m "$root")
+  ANDROID_NDK_HOME=$(cygpath -m "$ANDROID_NDK_HOME")
+fi
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/build/cargo}"
 toolchain="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/$ndk_host/bin"
 out="$root/android/app/build/rust"
 lib=libmousse_mobile_core.so
@@ -36,10 +43,21 @@ fi
 
 cd "$root/core"
 cargo build --locked --release --features bindgen --bin uniffi-bindgen
-export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$toolchain/aarch64-linux-android24-clang"
-export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$toolchain/x86_64-linux-android24-clang"
-export CC_aarch64_linux_android="$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"
-export CC_x86_64_linux_android="$CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER"
+if [[ -n "$windows" ]]; then
+  # The NDK's per-target clang wrappers are .cmd files on Windows. cmd.exe cuts
+  # long link lines, so link with clang.exe and pass the target ourselves.
+  export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$toolchain/clang.exe"
+  export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$toolchain/clang.exe"
+  export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-Clink-arg=--target=aarch64-linux-android24"
+  export CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS="-Clink-arg=--target=x86_64-linux-android24"
+  export CC_aarch64_linux_android="$toolchain/aarch64-linux-android24-clang.cmd"
+  export CC_x86_64_linux_android="$toolchain/x86_64-linux-android24-clang.cmd"
+else
+  export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$toolchain/aarch64-linux-android24-clang"
+  export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$toolchain/x86_64-linux-android24-clang"
+  export CC_aarch64_linux_android="$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"
+  export CC_x86_64_linux_android="$CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER"
+fi
 export AR_aarch64_linux_android="$toolchain/llvm-ar"
 export AR_x86_64_linux_android="$toolchain/llvm-ar"
 

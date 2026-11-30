@@ -63,6 +63,8 @@ rustup target add aarch64-linux-android x86_64-linux-android
 "$ANDROID_HOME/platform-tools/adb" shell am start -n work.mousse.mobile/.MainActivity
 ~~~
 
+On Windows, use `scripts\android.ps1`; see [Android on Windows](android-on-windows.md).
+
 On the project Mac, use the NDK at
 **/Volumes/xt1/plusy/android-sdk/ndk/28.2.13676358** and set **CARGO_HOME** to
 **/Volumes/xt1/plusy/cargo-home**.
