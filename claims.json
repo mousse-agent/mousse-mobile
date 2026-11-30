@@ -2,18 +2,6 @@
   "version": 1,
   "claims": [
     {
-      "task": "hosted-ci",
-      "session": "Avarnics-Mac-mini.local-bce15a",
-      "machine": "Avarnics-Mac-mini.local",
-      "branch": "hosted-ci",
-      "paths": [
-        ".github",
-        "scripts"
-      ],
-      "claimedAt": "2026-11-30T09:37:20.089Z",
-      "expiresAt": "2026-11-30T11:37:20.089Z"
-    },
-    {
       "task": "m3-android",
       "session": "Avarnics-Mac-mini.local-30e86e",
       "machine": "Avarnics-Mac-mini.local",
