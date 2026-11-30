@@ -25,3 +25,8 @@ No fonts are bundled.
 
 The palette and dimensions live in `design/mobile-tokens.json`. Run
 `python3 scripts/generate-mobile-tokens.py` after changing them.
+
+Bot faces use the older client's MIT-licensed `public/bot-faces/head` layers.
+The phone stacks the selected character, colour, eyes and accessory in native
+views, using the reported bot state. A saved desktop face picture takes
+precedence. The asset license above also covers the baked face layers.

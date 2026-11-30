@@ -1,4 +1,5 @@
 import SwiftUI
+import ImageIO
 
 struct BotsView: View {
     let sessions: MobileSessions
@@ -50,7 +51,7 @@ struct BotsView: View {
                                 .listRowSeparator(.hidden)
                             }
                             if let status = state.activity {
-                                Label(status, systemImage: "ellipsis").foregroundStyle(.secondary)
+                                BotActivity(status: status)
                             }
                             if let reply = state.reply { Text(reply) }
                             Color.clear.frame(height: 1).id("latest-bot-message").accessibilityHidden(true)
@@ -137,6 +138,25 @@ struct BotsView: View {
     }
 }
 
+private struct BotActivity: View {
+    let status: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: MousseTokens.gap) {
+            TimelineView(.animation(minimumInterval: 1.0 / 12, paused: reduceMotion)) { context in
+                let phase = context.date.timeIntervalSinceReferenceDate * 5
+                Image(systemName: "ellipsis")
+                    .foregroundStyle(MousseTokens.accent)
+                    .opacity(reduceMotion ? 1 : 0.7 + 0.3 * sin(phase))
+                    .accessibilityHidden(true)
+            }
+            Text(status).foregroundStyle(.secondary)
+        }
+        .font(.caption)
+    }
+}
+
 private struct BotListFace: View {
     let owner: String
     let row: MobileBotRow
@@ -180,12 +200,38 @@ private struct BotFace: View {
             if let picture {
                 Image(uiImage: picture).resizable().scaledToFit()
             } else {
-                fallback
+                ZStack {
+                    let pictures = row.faceLayers.compactMap(Self.layer)
+                    if pictures.count == row.faceLayers.count && !pictures.isEmpty {
+                        ForEach(Array(pictures.enumerated()), id: \.offset) { _, image in
+                            Image(uiImage: image).resizable().scaledToFit()
+                        }
+                    } else {
+                        fallback
+                    }
+                }
             }
         }
         .frame(width: 28, height: 28)
         .accessibilityHidden(true)
     }
+
+    private static func layer(_ name: String) -> UIImage? {
+        let key = name as NSString
+        if let cached = layerCache.object(forKey: key) { return cached }
+        guard let url = Bundle.main.resourceURL?.appendingPathComponent("bot-faces").appendingPathComponent(name),
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        let picture = UIImage(cgImage: image)
+        layerCache.setObject(picture, forKey: key, cost: image.bytesPerRow * image.height)
+        return picture
+    }
+
+    private static let layerCache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.totalCostLimit = 8 * 1024 * 1024
+        return cache
+    }()
 
     private var fallback: some View {
         ZStack {

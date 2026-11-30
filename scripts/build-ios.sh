@@ -58,6 +58,7 @@ xcrun -sdk "$sdk" swiftc \
   "$gen/mousse_mobile_core.swift" "$root"/ios/*.swift \
   "$app_lib" -o "$app/Mousse"
 cp "$root/ios/Info.plist" "$app/"
+cp -R "$root/assets/bot-faces" "$app/"
 plutil -replace CFBundleShortVersionString -string "$version" "$app/Info.plist"
 plutil -replace CFBundleVersion -string "$build" "$app/Info.plist"
 plutil -replace CFBundleSupportedPlatforms.0 -string "$platform" "$app/Info.plist"

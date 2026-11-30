@@ -24,6 +24,7 @@ pub struct MobileBotRow {
     pub name: String,
     pub colour: u32,
     pub appearance: String,
+    pub face_layers: Vec<String>,
     pub description: Option<String>,
     pub status: Option<String>,
 }
@@ -188,9 +189,75 @@ fn row(value: &Value) -> Result<MobileBotRow, RpcError> {
         name: text(&value["name"], 256)?,
         colour,
         appearance: limited(&value["look"].to_string(), 512),
+        face_layers: face_layers(value),
         description: optional_text(&value["description"], 512),
         status: optional_text(&value["stateText"], 192),
     })
+}
+
+fn face_layers(bot: &Value) -> Vec<String> {
+    fn selected<'a>(value: &'a Value, allowed: &[&str], fallback: &'a str) -> &'a str {
+        value
+            .as_str()
+            .filter(|choice| allowed.contains(choice))
+            .unwrap_or(fallback)
+    }
+
+    let look = &bot["look"];
+    let kind = selected(&look["kind"], &["mousse"], "mouse");
+    let state = selected(
+        &bot["state"],
+        &["working", "needs_you", "stuck", "paused"],
+        "idle",
+    );
+    let colour = selected(
+        &look["colour"],
+        &[
+            "orange", "yellow", "green", "teal", "blue", "purple", "pink",
+        ],
+        "coral",
+    );
+    let eyes = selected(
+        &look["eyes"],
+        &["round", "dot", "tall", "square", "heart", "star", "code"],
+        "pill",
+    );
+    let accessory = selected(
+        &look["accessory"],
+        &[
+            "headphones",
+            "glasses",
+            "beret",
+            "goggles",
+            "beanie",
+            "cap",
+            "crown",
+            "bow_tie",
+            "scarf",
+            "chef_hat",
+            "hood",
+        ],
+        "none",
+    );
+    let white = match look["eyeColour"].as_str() {
+        Some("white") => true,
+        Some("black") => false,
+        _ => kind == "mousse" && !matches!(colour, "yellow" | "green"),
+    };
+    let ink = if white { "-white" } else { "" };
+    let prefix = format!("{kind}-{state}");
+    let mut layers = vec![format!("{prefix}-body-{colour}.webp")];
+    let eyes = format!("{prefix}-eyes-{eyes}{ink}.webp");
+    if kind == "mouse" {
+        layers.push(eyes.clone());
+    }
+    if accessory != "none" {
+        layers.push(format!("{prefix}-acc-{accessory}.webp"));
+    }
+    if kind == "mousse" {
+        layers.push(eyes);
+    }
+    layers
 }
 
 fn optional_text(value: &Value, max: usize) -> Option<String> {

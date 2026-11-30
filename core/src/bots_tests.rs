@@ -99,10 +99,28 @@ fn bot_chat_projects_its_transcript_and_updates_live() {
     state.snapshot(&snapshot, bot).unwrap();
     assert_eq!(state.view.bots.len(), 1);
     assert_eq!(state.view.bots[0].id, "shared");
+    assert_eq!(
+        state.view.bots[0].face_layers,
+        ["mouse-idle-body-purple.webp", "mouse-idle-eyes-pill.webp",]
+    );
     assert_eq!(state.messages[&1].text, "😀 Hello");
     assert_eq!(
         state.messages[&1].placeholder.as_deref(),
         Some("Applet · Open on your computer")
+    );
+    let changed = json!({"threadId":subject,"type":"bots.changed","data":{"botId":"shared",
+        "bot":{"id":"shared","name":"Shared","state":"working","look":{
+            "kind":"mousse","colour":"yellow","accessory":"crown","eyes":"heart"
+        }}
+    }});
+    assert!(state.event(&changed, subject, bot, false).unwrap());
+    assert_eq!(
+        state.view.bots[0].face_layers,
+        [
+            "mousse-working-body-yellow.webp",
+            "mousse-working-acc-crown.webp",
+            "mousse-working-eyes-heart.webp",
+        ]
     );
     let reply = json!({"threadId":subject,"type":"bots.reply","data":{"botId":"shared","role":"assistant","messageId":"live","text":"Growing reply"}});
     assert!(state.event(&reply, subject, bot, true).unwrap());

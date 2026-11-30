@@ -54,6 +54,8 @@ android {
     buildTypes.getByName("debug").applicationIdSuffix =
         providers.gradleProperty("mousseDebugApplicationIdSuffix").orNull
 
+    sourceSets.getByName("main").assets.srcDir("../../assets")
+
     buildFeatures {
         compose = true
         buildConfig = true

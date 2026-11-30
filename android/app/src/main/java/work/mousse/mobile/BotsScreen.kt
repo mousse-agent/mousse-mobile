@@ -1,10 +1,18 @@
 package work.mousse.mobile
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.LruCache
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,6 +35,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -88,7 +97,7 @@ internal fun BotsScreen(
                 failure != null -> item { BotText(view.reason ?: failure.label) }
                 view?.loaded != true -> item { BotText(if (botId == null) "Loading bots…" else "Loading chat…") }
                 botId != null -> {
-                    view.activity?.let { status -> item { BotText("•••  $status") } }
+                    view.activity?.let { status -> item { BotActivity(status) } }
                     view.reply?.let { item { BotText(it) } }
                     items(view.messages.asReversed(), key = { it.id }) { message ->
                         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -140,6 +149,22 @@ private fun BotIdentity(bot: MobileBotRow, picture: Bitmap?, modifier: Modifier 
 }
 
 @Composable
+private fun BotActivity(status: String) {
+    val motion = rememberInfiniteTransition(label = "Bot activity")
+    val opacity by motion.animateFloat(
+        initialValue = 0.4f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
+        label = "Typing dots",
+    )
+    Row(Modifier.padding(horizontal = MousseSpacing.inset, vertical = MousseSpacing.small),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text("•••", Modifier.padding(end = MousseSpacing.small),
+            color = MaterialTheme.colorScheme.primary.copy(alpha = opacity))
+        Text(status, style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+@Composable
 private fun BotText(value: String) {
     Text(value, Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
 }
@@ -163,8 +188,26 @@ private fun BotFace(row: MobileBotRow, picture: Bitmap?) {
     if (picture != null) {
         Image(picture.asImageBitmap(), contentDescription = null, modifier = Modifier.size(28.dp))
     } else {
-        DefaultBotFace(row.colour)
+        val assets = LocalContext.current.assets
+        val layers = remember(assets, row.faceLayers) {
+            row.faceLayers.mapNotNull { layer ->
+                botLayers.get(layer) ?: runCatching {
+                    assets.open("bot-faces/$layer").use { BitmapFactory.decodeStream(it) }
+                }.getOrNull()?.also { botLayers.put(layer, it) }
+            }
+        }
+        if (layers.size == row.faceLayers.size && layers.isNotEmpty()) {
+            Box(Modifier.size(28.dp)) {
+                layers.forEach { Image(it.asImageBitmap(), contentDescription = null, modifier = Modifier.matchParentSize()) }
+            }
+        } else {
+            DefaultBotFace(row.colour)
+        }
     }
+}
+
+private val botLayers = object : LruCache<String, Bitmap>(8 * 1024 * 1024) {
+    override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount
 }
 
 @Composable
