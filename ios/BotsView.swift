@@ -91,6 +91,17 @@ struct BotsView: View {
             }
         }
         .navigationTitle(chatProfile?.name ?? bot?.name ?? "Bots")
+        .toolbar {
+            if let profile = chatProfile {
+                ToolbarItem(placement: .principal) {
+                    HStack(spacing: MousseTokens.gap) {
+                        BotFace(row: profile, picture: chatFace)
+                        Text(profile.name).font(.headline).lineLimit(1)
+                    }
+                    .accessibilityAddTraits(.isHeader)
+                }
+            }
+        }
         .task(id: chatProfile.map { BotFace.key(owner: computer, row: $0) }) {
             guard let profile = chatProfile else { return }
             let picture = await BotFace.load(owner: computer, row: profile, watcher: watcher)
