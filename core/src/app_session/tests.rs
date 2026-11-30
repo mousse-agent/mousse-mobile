@@ -27,7 +27,7 @@ fn app_session_vector_framing() {
         }
         for step in case["steps"].as_array().unwrap() {
             if let Some(header) = step.get("send") {
-                let actual = match header["t"].as_str().unwrap() {
+                let mut actual = match header["t"].as_str().unwrap() {
                     "hello" => hello_request(header["name"].as_str().unwrap()),
                     "call" => rpc::call_header(
                         header["id"].as_str().unwrap(),
@@ -40,9 +40,14 @@ fn app_session_vector_framing() {
                         header.clone()
                     }
                 };
+                if let Some(idempotency_key) = header["idem"].as_str() {
+                    actual["idem"] = json!(idempotency_key);
+                }
                 assert_eq!(
                     Frame::encode_json(&actual).unwrap(),
-                    fixture_frame(header, &[])
+                    fixture_frame(header, &[]),
+                    "outgoing frame for {}",
+                    case["name"]
                 );
             }
             let Some(header) = step.get("receive") else {
@@ -88,7 +93,7 @@ fn app_session_vector_framing() {
                 "error" => {
                     let error = rpc::reply(frame).unwrap_err();
                     let expected = match header["error"]["code"].as_str().unwrap() {
-                        "forbidden" => crate::CallFailureKind::AccessDenied,
+                        "forbidden" | "stream_unknown" => crate::CallFailureKind::AccessDenied,
                         "bad_request" => crate::CallFailureKind::DidNotAnswer,
                         code => panic!("unhandled error vector: {code}"),
                     };

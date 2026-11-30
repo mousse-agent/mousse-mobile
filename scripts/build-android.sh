@@ -54,7 +54,6 @@ build_abi x86_64-linux-android x86_64
 "$CARGO_TARGET_DIR/release/uniffi-bindgen" generate --library "$out/jniLibs/arm64-v8a/$lib" \
   --language kotlin --out-dir "$out/kotlin" --no-format
 
-bash "$root/scripts/fetch-terminal.sh" android "$root/android/app/build/terminal"
 cd "$root/android"
 ./gradlew ":app:$task"
 echo "$root/android/app/build/outputs/apk/$kind/app-$kind.apk"

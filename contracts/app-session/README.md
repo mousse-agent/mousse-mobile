@@ -1,7 +1,7 @@
 # App session framing vectors
 
 `session.json` is the upstream fixture from mousse-net commit
-`8c3d1cd7c91217e7a244ac6462732a0f97a64823`, copied byte for byte from
+`c028c915e6336ba3d4c156bf5387594e7b9dd6b5`, copied byte for byte from
 `spec/vectors/app-session/session.json`. The engine remains pinned by tag.
 
 ```sh

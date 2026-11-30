@@ -39,10 +39,10 @@ import uniffi.mousse_mobile_core.MobileThread
 @Composable
 internal fun ThreadScreen(sessions: MobileSessions, computer: String, thread: String) {
     val workspace = remember(sessions, computer, thread) { MobileWorkspace(sessions, computer, thread) }
-    var section by rememberSaveable(computer, thread) { mutableStateOf<String?>(null) }
-    when (section) {
-        "files" -> { WorkspaceFilesScreen(workspace) { section = null }; return }
-        "terminals" -> { WorkspaceTerminalsScreen(workspace) { section = null }; return }
+    var showingFiles by rememberSaveable(computer, thread) { mutableStateOf(false) }
+    if (showingFiles) {
+        WorkspaceFilesScreen(workspace) { showingFiles = false }
+        return
     }
     var state by remember(computer, thread) { mutableStateOf<MobileConversation?>(null) }
     var watcher by remember(computer, thread) { mutableStateOf<MobileThread?>(null) }
@@ -76,10 +76,7 @@ internal fun ThreadScreen(sessions: MobileSessions, computer: String, thread: St
     val current = state
     val controls = remember(watcher) { watcher?.controls() }
     Column(Modifier.fillMaxWidth()) {
-        Row {
-            TextButton(onClick = { section = "files" }) { Text("Files") }
-            TextButton(onClick = { section = "terminals" }) { Text("Terminals") }
-        }
+        TextButton(onClick = { showingFiles = true }) { Text("Files") }
         current?.failure?.let { Text(current.reason ?: it.label, Modifier.padding(16.dp)) }
         if (current?.working == true) Text("Working…", Modifier.padding(16.dp))
         if (current?.hasEarlier == true || current?.viewingHistory == true) {

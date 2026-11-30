@@ -27,7 +27,7 @@ Mousse Mobile is the open-source native phone app for [Mousse](https://github.co
 ## Status
 
 - **Available today.** Build the SwiftUI and Compose apps from source. Both launch and display **engine protocol 1.3** from the shared Rust core. The Android release build supports upload-key signing.
-- **Planned.** Pair with your computers, browse threads, work with agents and bots, and access terminals and files. Pairing is still in development.
+- **Planned.** Pair with your computers, browse threads, work with agents and bots, and browse workspace files. Pairing is still in development.
 - **Using Mousse on your phone today?** See the existing [Mousse mobile and web client](https://github.com/mousse-agent/mousse-client).
 
 ## How pairing will work
@@ -97,7 +97,7 @@ For a signed APK, run **./scripts/build-android.sh release**. On the project Mac
 - [ ] **M8** Sending messages, attachments, and pictures
 - [ ] **M9** Bots
 - [ ] **M10** Questions, approvals, run controls, and model picker
-- [ ] **M11** Terminal and files
+- [x] **M11** Browse workspace files and preview text and images. Mobile terminals are deferred.
 - [ ] **M12** Physical-device checks and release builds
 
 ## Contributing

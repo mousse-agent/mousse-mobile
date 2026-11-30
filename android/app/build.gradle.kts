@@ -54,9 +54,6 @@ android {
     sourceSets["main"].apply {
         jniLibs.srcDir(layout.buildDirectory.dir("rust/jniLibs"))
         java.srcDir(layout.buildDirectory.dir("rust/kotlin"))
-        java.srcDir(layout.buildDirectory.dir("terminal/java"))
-        resources.srcDir(layout.buildDirectory.dir("terminal/resources"))
-        res.srcDir(layout.buildDirectory.dir("terminal/res"))
     }
 }
 
