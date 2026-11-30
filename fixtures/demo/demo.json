@@ -238,5 +238,66 @@
       { "id": "claude-haiku-5-5", "label": "Haiku 5.5", "provider": "claude", "providerLabel": "Claude", "efforts": [] },
       { "id": "gpt-6", "label": "GPT-6", "provider": "codex", "providerLabel": "Codex", "efforts": [ "low", "medium", "high" ] }
     ]
+  },
+  "botPanels": {
+    "about": "A bot's panel (docs/phone-bot-panel.md): its live row, what bots.get and bots.model.get answer, each thread's children, its browser's frames, and messages added to its chat.",
+    "b-plusie": {
+      "messages": [
+        { "id": "p1", "owner": false, "text": "I started [the pairing fix](mousse://thread/t-running) and asked you about the chart library in mousse://thread/t-question. The old Gradle upgrade is in mousse://thread/t-failed." },
+        { "id": "p2", "owner": false, "text": "The release script's long line, for reference:\n\n```bash\n./scripts/release-android.sh --version 0.1.3 --build 13 --sign /Volumes/xt1/plusy/keys/mousse-mobile-upload.properties --out /Volumes/xt1/plusy/release/0.1.3 --notes docs/release-notes/0.1.3.md\n```" }
+      ],
+      "live": {
+        "line": "Managing 2 threads", "browsing": true, "needsYou": true, "held": null, "error": null, "createdAt": "2026-10-01T09:00:00.000Z",
+        "work": [
+          { "id": "w1", "title": "Draft the release notes", "label": "Working", "tone": "working", "model": "Opus 5.5", "startedMinutes": 12,
+            "subagents": [ { "title": "Changelog reader", "model": "Sonnet 5.5 on Claude Code" } ] },
+          { "id": "w2", "title": "Publish the release", "label": "Waiting on you", "tone": "waiting", "startedMinutes": 3, "detail": "Asks before it publishes" }
+        ],
+        "threads": [
+          { "id": "t-running", "title": "Fix flaky pairing test", "project": "mousse-net", "label": "Waiting on subagents", "tone": "working", "going": true, "updatedMinutes": 4 },
+          { "id": "t-question", "title": "Pick a chart library", "project": "dashboard", "label": "Waiting on you", "tone": "waiting", "going": true, "updatedMinutes": 9 },
+          { "id": "t-failed", "title": "Upgrade Gradle to 9", "project": "mousse-mobile", "label": "Failed", "tone": "failed", "going": false, "updatedMinutes": 70 }
+        ],
+        "tasks": [
+          { "id": "1", "text": "Read what changed since 0.1.2", "done": true },
+          { "id": "2", "text": "Write the notes", "active": true, "note": "Two of four sections" },
+          { "id": "3", "text": "Publish the release" }
+        ],
+        "watchers": [ { "id": "x1", "title": "Watch the Android CI run", "startedMinutes": 6, "lastLine": "Build debug APK · running" } ],
+        "usage": { "state": "shown", "provider": "claude-code", "bars": [ { "label": "5-hour", "left": 62, "resetsHours": 2 }, { "label": "Weekly", "left": 18, "resetsHours": 70 } ] }
+      },
+      "details": {
+        "full": true, "fullTrust": false,
+        "permissions": [
+          { "id": "p-browser", "title": "Browser", "note": "Its own browser, signed in as itself", "enabled": true },
+          { "id": "p-mcp", "title": "MCP", "note": "Every server you set up", "enabled": true },
+          { "id": "p-gh", "title": "github", "enabled": true, "inset": true, "asksFirst": true },
+          { "id": "p-notion", "title": "notion", "enabled": false, "inset": true, "mark": "Switched off" },
+          { "id": "p-threads", "title": "Your threads", "note": "Start and read your threads", "enabled": true }
+        ],
+        "schedules": [ { "id": "r1", "name": "Morning build check", "label": "every weekday · 09:00", "does": "Checks last night's builds and tells you what broke", "nextHours": 14 } ],
+        "reminders": [ { "id": "m1", "text": "Ask if 0.1.3 can go to testers", "dueHours": 20, "wake": "when the release is published" } ],
+        "contextUsed": 61000, "contextWindow": 200000, "weekTurns": 42, "weekInputPerTurn": 12400, "weekOutputPerTurn": 820,
+        "models": [
+          { "level": "Talk", "model": "Opus 5.5", "detail": "Claude Code · high" },
+          { "level": "Light work", "model": "Haiku 5.5", "detail": "Claude Code" },
+          { "level": "Medium work", "model": "Sonnet 5.5", "detail": "Claude Code" },
+          { "level": "Hard work", "model": "Opus 5.5", "detail": "Claude Code · high" }
+        ],
+        "imagesToday": 3, "imagesPerDay": 20
+      },
+      "children": {
+        "t-running": [
+          { "id": "t-markdown", "title": "Read the pairing logs", "label": "Working", "tone": "working", "model": "Sonnet 5.5", "updatedMinutes": 1 },
+          { "id": "t-approval", "title": "Clean the test caches", "label": "Waiting on you", "tone": "waiting", "model": "Haiku 5.5", "computer": "Mac mini", "updatedMinutes": 2 }
+        ],
+        "t-markdown": [ { "id": "t-long", "title": "Compare with last week's run", "label": "Done", "tone": "done", "updatedMinutes": 3 } ],
+        "t-long": [ { "id": "t-stopped", "title": "Fetch the old CI log", "label": "Stopped", "tone": "failed", "updatedMinutes": 5 } ]
+      },
+      "browser": {
+        "title": "New release · example-org/mousse-mobile", "url": "https://example.com/example-org/mousse-mobile/releases/new", "tabs": 2,
+        "frames": [ "browser/browser-1.jpg", "browser/browser-2.jpg", "browser/browser-3.jpg" ], "width": 960, "height": 600
+      }
+    }
   }
 }

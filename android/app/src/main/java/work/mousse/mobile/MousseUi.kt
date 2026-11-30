@@ -448,6 +448,8 @@ internal fun DetailBar(
     onBack: () -> Unit,
     subtitle: (@Composable () -> Unit)? = null,
     leading: (@Composable () -> Unit)? = null,
+    onTitleClick: (() -> Unit)? = null,
+    titleClickLabel: String? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val c = Mousse.colors
@@ -459,7 +461,12 @@ internal fun DetailBar(
     Column {
         TopAppBar(
             title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                // With [onTitleClick] the face, name and status line are one big target, as WhatsApp's chat header.
+                Row(
+                    if (onTitleClick == null) Modifier else Modifier.heightIn(min = MousseTokens.touch).clip(MousseShapes.control)
+                        .clickable(role = Role.Button, onClickLabel = titleClickLabel, onClick = onTitleClick).padding(end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     if (leading != null) {
                         leading()
                         Spacer(Modifier.width(10.dp))

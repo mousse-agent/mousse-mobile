@@ -5,6 +5,12 @@ pub use bot_cards::*;
 #[path = "bots.rs"]
 mod bots;
 pub use bots::*;
+#[path = "bot_browser.rs"]
+mod bot_browser;
+pub use bot_browser::*;
+#[path = "bot_panel.rs"]
+mod bot_panel;
+pub use bot_panel::*;
 mod lists;
 mod records;
 #[path = "thread_media.rs"]

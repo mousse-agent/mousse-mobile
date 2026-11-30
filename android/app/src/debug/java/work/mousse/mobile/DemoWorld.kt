@@ -72,6 +72,7 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
     private val conversations = mutableMapOf<String, MutableStateFlow<MobileConversation>>()
     private val chats = mutableMapOf<String, MutableStateFlow<MobileBotView>>()
     private val created = mutableListOf<MobileThreadRow>()
+    private val panels = DemoPanels(context, data.optJSONObject("botPanels"))
 
     val sessions: MobileSessions = DemoSessions()
     val core: CoreObjects = DemoCore()
@@ -184,9 +185,10 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
             messages = chat.optJSONArray("messages").objects().map {
                 MobileBotMessage(it.getString("id"), it.getBoolean("owner"), it.getString("text"), it.text("placeholder"), emptyList(),
                     card(it.optJSONObject("card")))
-            },
+            } + panels.messages(bot),
             reply = null,
             activity = chat.text("activity"),
+            live = if (bot == null) null else panels.live(bot),
             failure = null,
             reason = null,
         )
@@ -224,6 +226,8 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
         override fun workspace(sessions: MobileSessions, computer: String, thread: String): MobileWorkspace = DemoWorkspace()
         override fun bots(sessions: MobileSessions, computer: String, bot: String?): MobileBots = DemoBots(chat(computer, bot))
         override fun threadStart(sessions: MobileSessions, computer: String): MobileThreadStart = DemoStart()
+        override fun botPanel(sessions: MobileSessions, computer: String, bot: String) = panels.panel(bot, chat(computer, bot))
+        override fun botBrowser(sessions: MobileSessions, computer: String, bot: String, width: UInt, fps: UInt) = panels.browser(bot, fps)
     }
 
     private suspend fun sendToThread(thread: String, text: String, key: String) {
