@@ -57,6 +57,39 @@ impl RpcError {
         }
     }
 
+    pub(super) fn is_missing_terminal(&self) -> bool {
+        matches!(self, Self::Refused { code, .. } if code == "pty_not_found")
+    }
+
+    pub(super) fn reason_code(&self) -> Option<&str> {
+        match self {
+            Self::Refused { reason, .. } => reason.as_deref(),
+            _ => None,
+        }
+    }
+
+    pub(super) fn workspace_message(&self) -> Option<&str> {
+        match self {
+            Self::Refused { code, message, .. }
+                if matches!(
+                    code.as_str(),
+                    "binary_file"
+                        | "file_unavailable"
+                        | "file_too_large"
+                        | "path_outside_folder"
+                        | "folder_missing"
+                        | "thread_has_no_folder"
+                        | "terminal_not_allowed"
+                        | "thread_not_found"
+                        | "pty_not_found"
+                ) =>
+            {
+                message.as_deref().filter(|text| text.len() <= 1024)
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn needs_snapshot(&self) -> bool {
         matches!(self, Self::Refused { code, .. } if code == "snapshot_required")
     }
@@ -176,7 +209,12 @@ async fn call_on(
     params: Value,
     idem: Option<&str>,
 ) -> Result<Value, RpcError> {
-    let mut header = call_header(&request_id()?, method, params, DEADLINE);
+    let deadline = if matches!(method, "routed.pty.create" | "routed.pty.kill") {
+        10_000
+    } else {
+        DEADLINE
+    };
+    let mut header = call_header(&request_id()?, method, params, deadline);
     if let Some(id) = idem {
         header["idem"] = json!(id);
     }
@@ -265,7 +303,10 @@ pub(super) async fn routed_call(
         .filter(|&n| n > 0 && n <= 2048)
         .ok_or_else(RpcError::protocol)?;
     let mut body = Vec::with_capacity(bytes);
-    for index in 0..pages {
+    let load_page = |index| async move {
+        if index >= pages {
+            return Ok(Vec::new());
+        }
         let page = unwrap_routed(
             call(
                 connection,
@@ -275,12 +316,37 @@ pub(super) async fn routed_call(
             )
             .await?,
         )?;
-        let data = Base64::decode_vec(page["data"].as_str().ok_or_else(RpcError::protocol)?)
-            .map_err(|_| RpcError::protocol())?;
+        if method == "routed.files.readAsset" && page["index"].as_u64() != Some(index) {
+            return Err(RpcError::protocol());
+        }
+        Base64::decode_vec(page["data"].as_str().ok_or_else(RpcError::protocol)?)
+            .map_err(|_| RpcError::protocol())
+    };
+    let mut append = |data: Vec<u8>| {
         if data.len() > bytes - body.len() {
             return Err(RpcError::protocol());
         }
         body.extend(data);
+        Ok(())
+    };
+    if method == "routed.files.readAsset" {
+        // Keep a few page requests in flight for image ranges. Append and check
+        // them in index order even if the owner answers one early.
+        for index in (0..pages).step_by(4) {
+            let (a, b, c, d) = tokio::try_join!(
+                load_page(index),
+                load_page(index + 1),
+                load_page(index + 2),
+                load_page(index + 3)
+            )?;
+            for data in [a, b, c, d] {
+                append(data)?;
+            }
+        }
+    } else {
+        for index in 0..pages {
+            append(load_page(index).await?)?;
+        }
     }
     let digest = Sha256::digest(&body)
         .iter()

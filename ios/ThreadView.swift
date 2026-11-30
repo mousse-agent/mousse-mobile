@@ -14,6 +14,12 @@ struct ThreadView: View {
     @State private var fullText: String?
     @State private var fullTextMissing = false
 
+    @State private var destination: String?
+
+    private var workspace: MobileWorkspace {
+        MobileWorkspace(sessions: sessions, computer: computer, thread: thread.id)
+    }
+
     var body: some View {
         ScrollViewReader { scroll in
             List {
@@ -65,8 +71,27 @@ struct ThreadView: View {
                 )
             }
         }
+        .background {
+            NavigationLink(isActive: Binding(
+                get: { destination != nil }, set: { if !$0 { destination = nil } }
+            )) {
+                if destination == "files" {
+                    WorkspaceFilesView(workspace: workspace)
+                } else {
+                    WorkspaceTerminalsView(workspace: workspace)
+                }
+            } label: { EmptyView() }
+        }
         .navigationTitle(thread.title)
         .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Menu {
+                    Button("Files") { destination = "files" }
+                    Button("Terminals") { destination = "terminals" }
+                } label: {
+                    Label("Workspace", systemImage: "ellipsis.circle")
+                }
+            }
             ToolbarItemGroup(placement: .bottomBar) {
                 if state?.hasEarlier == true {
                     Button("Load earlier messages") { watcher?.earlier() }
