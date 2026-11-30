@@ -33,7 +33,7 @@ xcrun -sdk iphonesimulator swiftc \
   -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
   -target arm64-apple-ios15.0-simulator -parse-as-library \
   -module-name Mousse -I "$slice/Headers" \
-  "$gen/mousse_mobile_core.swift" "$root/ios/MousseApp.swift" \
+  "$gen/mousse_mobile_core.swift" "$root/ios/MousseApp.swift" "$root/ios/Keys.swift" \
   "$slice/$lib" -o "$app/Mousse"
 cp "$root/ios/Info.plist" "$app/"
 codesign --force --sign - --timestamp=none "$app"

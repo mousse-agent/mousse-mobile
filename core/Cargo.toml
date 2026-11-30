@@ -17,7 +17,8 @@ required-features = ["bindgen"]
 bindgen = ["uniffi/cli"]
 
 [dependencies]
-mousse-net-core = { git = "https://github.com/mousse-agent/mousse-net", rev = "3bdb2163594426aeeb563f65528c78c327497b25" }
+mousse-net-core = { git = "https://github.com/mousse-agent/mousse-net", rev = "29c54a4258f289fd2775bb8eb0759e67b6f2b9a6" }
+mousse-net-io = { git = "https://github.com/mousse-agent/mousse-net", rev = "29c54a4258f289fd2775bb8eb0759e67b6f2b9a6" }
 uniffi = "=0.32.2"
 
 [dev-dependencies]
