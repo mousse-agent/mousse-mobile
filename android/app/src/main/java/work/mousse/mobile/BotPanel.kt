@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import uniffi.mousse_mobile_core.MobileActionFailure
 import uniffi.mousse_mobile_core.MobileBotDetails
@@ -87,7 +88,7 @@ internal fun BotPanel(
             when (section) {
                 BotPanelSection.Now -> nowSection(computer, bot, live, activity, panel)
                 BotPanelSection.Browser -> browserSection(bot, live, browser, keepWatching)
-                BotPanelSection.Limits -> limitsSection(live, details)
+                BotPanelSection.Limits -> limitsSection(bot, details)
                 BotPanelSection.Settings -> settingsSection(bot, details, panel) { reload++ }
                 BotPanelSection.About -> aboutSection(bot, picture, live, details)
             }
@@ -231,7 +232,7 @@ private fun NowStatus(bot: MobileBotRow, live: MobileBotLive?, activity: String?
         }
         live?.let { now ->
             val warnings = listOfNotNull(
-                "Waiting on you in the chat".takeIf { now.needsYou },
+                "Waiting on you in the chat".takeIf { bot.needsOwner },
                 now.held?.let { "$it. Continue or stop on your computer." },
                 now.error,
             )
@@ -382,8 +383,8 @@ private val uniffi.mousse_mobile_core.CallFailureKind.browserLine: String
 
 // ------------------------------------------------------------------ Limits
 
-private fun LazyListScope.limitsSection(live: MobileBotLive?, details: MobileBotDetails?) {
-    val usage = live?.usage
+private fun LazyListScope.limitsSection(bot: MobileBotRow, details: MobileBotDetails?) {
+    val usage = bot.usage
     group(usage?.provider?.let { "Usage left · ${providerName(it)}" } ?: "Usage left", "usage") {
         when {
             usage == null -> InfoRow("Usage", "On your computer", "This computer doesn't send usage to phones yet.")
@@ -391,15 +392,15 @@ private fun LazyListScope.limitsSection(live: MobileBotLive?, details: MobileBot
             usage.state == "no_info" -> InfoRow("No usage to show", detail = "The provider doesn't report it.")
             usage.state == "read_failed" -> InfoRow("Couldn't read usage", detail = "On the computer, the last read failed.")
             usage.state == "no_model" -> InfoRow("No model", detail = "It talks on no model offered there now.")
-            usage.bars.isEmpty() && usage.budgetLeft == null -> InfoRow("No usage to show")
+            usage.limits.isEmpty() && usage.budgetLeft == null -> InfoRow("No usage to show")
             else -> {
-                usage.bars.forEachIndexed { index, bar ->
+                usage.limits.forEachIndexed { index, limit ->
                     if (index > 0) Hairline(inset = MousseTokens.space4)
-                    UsageBar(bar.label, bar.left.toInt(), detail = bar.resetsAt?.let { "Resets ${whenText(it)}" })
+                    UsageBar(limit.label, limit.left.roundToInt(), detail = limit.resetsAt?.let { "Resets ${whenText(it)}" })
                 }
                 usage.budgetLeft?.let {
-                    if (usage.bars.isNotEmpty()) Hairline(inset = MousseTokens.space4)
-                    UsageBar("Spend budget", it.toInt())
+                    if (usage.limits.isNotEmpty()) Hairline(inset = MousseTokens.space4)
+                    UsageBar("Spend budget", it.roundToInt())
                 }
             }
         }
@@ -448,6 +449,10 @@ internal fun whenText(iso: String, now: Long = System.currentTimeMillis()): Stri
     val time = listOf("yyyy-MM-dd'T'HH:mm:ss.SSSX", "yyyy-MM-dd'T'HH:mm:ssX").firstNotNullOfOrNull { pattern ->
         runCatching { SimpleDateFormat(pattern, Locale.US).parse(iso)?.time }.getOrNull()
     } ?: return iso
+    return whenText(time, now)
+}
+
+internal fun whenText(time: Long, now: Long = System.currentTimeMillis()): String {
     val at = Calendar.getInstance().apply { timeInMillis = time }
     val today = Calendar.getInstance().apply { timeInMillis = now }
     val days = ((time - now) / 86_400_000L)

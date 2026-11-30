@@ -1,5 +1,5 @@
 //! A bot's panel on the phone (docs/phone-bot-panel.md): what it does now, from the bot row its chat stream already
-//! carries (`BotSummary.work`, `threads`, `tasks`, `watchers`, `chainHold`, `talk`); and, read when the panel opens,
+//! carries (`BotSummary.work`, `threads`, `tasks`, `watchers`, `chainHold`); and, read when the panel opens,
 //! its setup (`bots.get`, `bots.model.get`), a thread's children (`routed.subagents.list`), and the two changes a
 //! phone may make here: Pause or Resume (Full) and Stop one piece of work (Use).
 
@@ -86,26 +86,6 @@ pub struct MobileBotWatcher {
     pub last_line: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
-pub struct MobileUsageBar {
-    pub label: String,
-    /// Percent left, 0 to 100.
-    pub left: u8,
-    pub resets_at: Option<String>,
-}
-
-/// The usage of the provider the bot talks on (`BotTalkUsage`): shares left, never amounts.
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
-pub struct MobileBotUsage {
-    /// `shown`, `reading`, `no_info`, `read_failed` or `no_model`.
-    pub state: String,
-    pub provider: Option<String>,
-    pub bars: Vec<MobileUsageBar>,
-    /// Percent left of a key's spend budget.
-    pub budget_left: Option<u8>,
-    pub read_at: Option<String>,
-}
-
 /// What the bot's row says it does now. Live: it changes with the chat stream.
 #[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
 pub struct MobileBotLive {
@@ -113,8 +93,6 @@ pub struct MobileBotLive {
     pub line: Option<String>,
     /// Its live step uses the browser now.
     pub browsing: bool,
-    /// An ask or question waits on the owner.
-    pub needs_you: bool,
     pub error: Option<String>,
     /// Messages to other bots held for the owner ("Bots paused · 2 waiting").
     pub held: Option<String>,
@@ -122,12 +100,11 @@ pub struct MobileBotLive {
     pub threads: Vec<MobileBotThread>,
     pub tasks: Vec<MobileBotTask>,
     pub watchers: Vec<MobileBotWatcher>,
-    /// Absent from a computer too old to tell.
-    pub usage: Option<MobileBotUsage>,
     pub created_at: Option<String>,
 }
 
-/// The bot row of its chat stream, as the panel shows it.
+/// The bot row of its chat stream, as the panel shows it. Its usage and whether it waits on the owner are on the
+/// row itself (`MobileBotRow.usage`, `needs_owner`).
 pub(super) fn live(bot: &Value) -> MobileBotLive {
     let rows = |key: &str| bot[key].as_array().into_iter().flatten().take(MAX_ROWS);
     MobileBotLive {
@@ -135,14 +112,12 @@ pub(super) fn live(bot: &Value) -> MobileBotLive {
         browsing: bot["activity"]["text"]
             .as_str()
             .is_some_and(|chip| chip.contains("browser")),
-        needs_you: bot["needsOwner"] == true,
         error: text(&bot["error"]["message"], LINE).or_else(|| text(&bot["error"]["text"], LINE)),
         held: held(&bot["chainHold"]),
         work: rows("work").filter_map(work).collect(),
         threads: rows("threads").filter_map(launched).collect(),
         tasks: rows("tasks").filter_map(task).collect(),
         watchers: rows("watchers").filter_map(watcher).collect(),
-        usage: usage(&bot["talk"]["usage"]),
         created_at: text(&bot["createdAt"], 64),
     }
 }
@@ -258,41 +233,6 @@ fn watcher(row: &Value) -> Option<MobileBotWatcher> {
         started_at: text(&row["startedAt"], 64),
         until: text(&row["until"], 64),
         last_line: text(&row["lastLine"], LINE),
-    })
-}
-
-fn percent(value: &Value) -> Option<u8> {
-    value
-        .as_f64()
-        .filter(|share| share.is_finite())
-        .map(|share| share.round().clamp(0.0, 100.0) as u8)
-}
-
-fn usage(value: &Value) -> Option<MobileBotUsage> {
-    let state = value["state"].as_str().filter(|state| {
-        matches!(
-            *state,
-            "shown" | "reading" | "no_info" | "read_failed" | "no_model"
-        )
-    })?;
-    Some(MobileBotUsage {
-        state: state.into(),
-        provider: text(&value["provider"], 128),
-        bars: value["limits"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .take(8)
-            .filter_map(|limit| {
-                Some(MobileUsageBar {
-                    label: text(&limit["label"], 48)?,
-                    left: percent(&limit["left"])?,
-                    resets_at: text(&limit["resetsAt"], 64),
-                })
-            })
-            .collect(),
-        budget_left: percent(&value["budgetLeft"]),
-        read_at: text(&value["readAt"], 64),
     })
 }
 

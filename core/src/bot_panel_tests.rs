@@ -40,7 +40,7 @@ fn row() -> Value {
 fn reads_what_the_bot_does_now() {
     let live = live(&row());
     assert_eq!(live.line.as_deref(), Some("Managing 2 threads"));
-    assert!(live.browsing && live.needs_you);
+    assert!(live.browsing);
     assert_eq!(live.held.as_deref(), Some("Bots paused · 2 waiting"));
     let work: Vec<_> = live
         .work
@@ -78,27 +78,9 @@ fn reads_what_the_bot_does_now() {
 }
 
 #[test]
-fn usage_is_a_share_left() {
-    let usage = live(&row()).usage.unwrap();
-    let bars: Vec<_> = usage
-        .bars
-        .iter()
-        .map(|b| (b.label.as_str(), b.left))
-        .collect();
-    assert_eq!(bars, [("5-hour", 62), ("Weekly", 100)]);
-    assert_eq!(usage.budget_left, Some(0));
-    // Control: an older computer sends no `talk`, and a state desktop doesn't name is not a reading.
-    let mut older = row();
-    older["talk"] = Value::Null;
-    assert_eq!(live(&older).usage, None);
-    older["talk"] = json!({"usage": {"state": "made_up"}});
-    assert_eq!(live(&older).usage, None);
-}
-
-#[test]
 fn an_idle_bot_has_nothing_going() {
     let live = live(&json!({"id": "b", "name": "B", "stateText": "Idle"}));
-    assert!(live.work.is_empty() && live.threads.is_empty() && !live.browsing && !live.needs_you);
+    assert!(live.work.is_empty() && live.threads.is_empty() && !live.browsing);
     assert_eq!(live.held, None);
 }
 

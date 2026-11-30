@@ -173,7 +173,7 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
                 state = it.text("state"),
                 lastOutcome = it.text("lastOutcome"),
                 faceDrawn = it.optBoolean("faceDrawn"),
-            )
+            ).let(panels::row)
         }
         val chat = bot?.let { data.getJSONObject("botChats").optJSONObject(it) } ?: JSONObject()
         return MobileBotView(

@@ -20,11 +20,11 @@ import uniffi.mousse_mobile_core.MobileBotModelRow
 import uniffi.mousse_mobile_core.MobileBotPanel
 import uniffi.mousse_mobile_core.MobileBotPermission
 import uniffi.mousse_mobile_core.MobileBotReminder
+import uniffi.mousse_mobile_core.MobileBotRow
 import uniffi.mousse_mobile_core.MobileBotSchedule
 import uniffi.mousse_mobile_core.MobileBotSubagent
 import uniffi.mousse_mobile_core.MobileBotTask
 import uniffi.mousse_mobile_core.MobileBotThread
-import uniffi.mousse_mobile_core.MobileBotUsage
 import uniffi.mousse_mobile_core.MobileBotView
 import uniffi.mousse_mobile_core.MobileBotWatcher
 import uniffi.mousse_mobile_core.MobileBotWork
@@ -33,7 +33,8 @@ import uniffi.mousse_mobile_core.MobileBrowserState
 import uniffi.mousse_mobile_core.MobileBrowserView
 import uniffi.mousse_mobile_core.MobileChildThread
 import uniffi.mousse_mobile_core.MobileChildThreads
-import uniffi.mousse_mobile_core.MobileUsageBar
+import uniffi.mousse_mobile_core.MobileTalkUsage
+import uniffi.mousse_mobile_core.MobileUsageLimit
 import uniffi.mousse_mobile_core.MobileWorkTone
 import uniffi.mousse_mobile_core.NoHandle
 
@@ -53,7 +54,6 @@ internal class DemoPanels(private val context: Context, private val data: JSONOb
         return MobileBotLive(
             line = value.text("line"),
             browsing = value.optBoolean("browsing"),
-            needsYou = value.optBoolean("needsYou"),
             error = value.text("error"),
             held = value.text("held"),
             work = value.optJSONArray("work").objects().map {
@@ -75,17 +75,23 @@ internal class DemoPanels(private val context: Context, private val data: JSONOb
             watchers = value.optJSONArray("watchers").objects().map {
                 MobileBotWatcher(it.getString("id"), it.getString("title"), ago(minutes = it.optInt("startedMinutes")), null, it.text("lastLine"))
             },
-            usage = value.optJSONObject("usage")?.let { usage ->
-                MobileBotUsage(
-                    usage.getString("state"), usage.text("provider"),
-                    usage.optJSONArray("bars").objects().map {
-                        MobileUsageBar(it.getString("label"), it.getInt("left").toUByte(), ahead(hours = it.optInt("resetsHours")))
-                    },
-                    null, null,
-                )
-            },
             createdAt = value.text("createdAt"),
         )
+    }
+
+    /** The bot's row as its chat stream has it: the usage of the provider it talks on, and whether it waits on you. */
+    fun row(row: MobileBotRow): MobileBotRow {
+        val value = of(row.id)?.optJSONObject("live") ?: return row
+        val usage = value.optJSONObject("usage")?.let { usage ->
+            MobileTalkUsage(
+                state = usage.getString("state"), provider = usage.text("provider"),
+                limits = usage.optJSONArray("bars").objects().map {
+                    MobileUsageLimit(it.getString("label"), it.getDouble("left"), System.currentTimeMillis() + it.optInt("resetsHours") * 3_600_000L)
+                },
+                budgetLeft = null, accounts = null, readAt = null,
+            )
+        }
+        return row.copy(usage = usage ?: row.usage, needsOwner = value.optBoolean("needsYou") || row.needsOwner)
     }
 
     fun panel(bot: String, chat: MutableStateFlow<MobileBotView>): MobileBotPanel = Panel(of(bot), chat)
