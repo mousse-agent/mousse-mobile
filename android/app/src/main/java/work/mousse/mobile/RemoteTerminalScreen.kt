@@ -1,7 +1,6 @@
 package work.mousse.mobile
 
 import android.content.Context
-import android.graphics.Typeface
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.inputmethod.InputMethodManager
@@ -178,7 +177,6 @@ private class TerminalController : TerminalViewClient, TerminalSessionClient {
         return TerminalView(context, null).also {
             it.setTerminalViewClient(this)
             it.setIsTerminalViewKeyLoggingEnabled(false)
-            it.setTypeface(Typeface.MONOSPACE)
             it.setTextSize((14 * context.resources.displayMetrics.scaledDensity).toInt())
             it.isFocusableInTouchMode = true
             it.contentDescription = "Terminal output"
