@@ -142,7 +142,7 @@ impl MobileComposer {
             Ok(runtime) => runtime
                 .spawn(async move { self.run(draft).await })
                 .await
-                .unwrap_or_else(|_| Err((CallFailureKind::MayHaveHappened, None))),
+                .unwrap_or(Err((CallFailureKind::MayHaveHappened, None))),
             Err(_) => Err((CallFailureKind::DidNotAnswer, None)),
         };
         let (failure, reason) = result
@@ -320,7 +320,12 @@ impl MobileComposer {
             {
                 return Err(rpc::call_failure(CallFailureKind::UpdateNeeded));
             }
-            rpc::routed(&app.transport, "routed.send.open", manifest).await
+            // Opening the same manifest reads the owner's current offsets.
+            // The call is a mutation, so each lookup needs its own ledger key.
+            let id = rpc::request_id()?;
+            let mut header = rpc::call_header(&id, "routed.send.open", manifest, 5000);
+            header["idem"] = format!("send.open:{id}").into();
+            rpc::unwrap_routed(rpc::exchange(&app.transport, header).await?)
         })
         .await
         .map_err(rpc_failure)?;
