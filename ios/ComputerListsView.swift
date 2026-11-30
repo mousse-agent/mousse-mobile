@@ -76,13 +76,15 @@ private struct ComputerThreadsView: View {
                     Text("No threads").foregroundStyle(.secondary)
                 }
                 ForEach(state.threads, id: \.id) { thread in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(thread.title)
-                        Text(thread.project ?? "No project")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        if state.failure == nil, let activity = thread.activity {
-                            Text(activity).font(.caption).foregroundStyle(.secondary)
+                    NavigationLink(destination: ThreadView(sessions: sessions, computer: computer.identity, thread: thread)) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(thread.title)
+                            Text(thread.project ?? "No project")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                            if state.failure == nil, let activity = thread.activity {
+                                Text(activity).font(.caption).foregroundStyle(.secondary)
+                            }
                         }
                     }
                 }
@@ -122,7 +124,7 @@ private extension ComputerStatusKind {
     }
 }
 
-private extension CallFailureKind {
+extension CallFailureKind {
     var label: String {
         switch self {
         case .connecting: return "Connecting"

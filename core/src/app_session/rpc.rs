@@ -9,6 +9,7 @@ const MAX_REPLY: usize = 32 * 1024 * 1024;
 #[derive(Debug)]
 pub(super) enum RpcError {
     App(AppError),
+    Gate(CallFailureKind),
     Refused {
         code: String,
         reason: Option<String>,
@@ -29,6 +30,7 @@ impl RpcError {
     pub(super) fn kind(&self) -> CallFailureKind {
         use CallFailureKind::*;
         match self {
+            Self::Gate(kind) => *kind,
             Self::App(AppError::Net(error)) => CallFailureKind::from_net(error),
             Self::App(AppError::Version) => UpdateNeeded,
             Self::App(AppError::Protocol) => DidNotAnswer,
@@ -43,8 +45,15 @@ impl RpcError {
         }
     }
 
+    pub(super) fn needs_snapshot(&self) -> bool {
+        matches!(self, Self::Refused { code, .. } if code == "snapshot_required")
+    }
+
     pub(super) fn reason(&self) -> Option<&'static str> {
         match self {
+            Self::Refused { code, .. } if code == "stream_unknown" => {
+                Some("This thread is no longer available on this computer.")
+            }
             Self::Refused { reason, .. } => match reason.as_deref() {
                 Some("blocked") => Some("This computer blocked this device."),
                 Some("setting_off") => Some("Sharing is turned off on this computer."),
@@ -175,4 +184,8 @@ pub(super) async fn routed(
         return Err(RpcError::protocol());
     }
     unwrap_routed(serde_json::from_slice(&body).map_err(|_| RpcError::protocol())?)
+}
+
+pub(super) fn call_failure(kind: CallFailureKind) -> RpcError {
+    RpcError::Gate(kind)
 }

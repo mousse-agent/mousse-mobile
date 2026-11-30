@@ -185,7 +185,7 @@ fn rows(
     Ok(display.into_iter().map(|(_, _, row)| row).collect())
 }
 
-fn has_stream(info: &Value) -> bool {
+pub(super) fn has_stream(info: &Value) -> bool {
     info["routed"].get("stream.open").is_some()
 }
 
@@ -412,6 +412,9 @@ async fn follow(
                     }
                     cursor = position;
                     if let Some(snapshot) = assembler.apply(envelope)? {
+                        if snapshot["kind"] != "mousse.lists" || snapshot["version"] != 1 {
+                            return Err(RpcError::protocol());
+                        }
                         let projected = rows(
                             &snapshot["projects"],
                             &snapshot["threads"],
