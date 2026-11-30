@@ -157,6 +157,18 @@ impl MobileSessions {
         self.reconcile(&mut self.book.state.lock().unwrap())
     }
 
+    /// Tries the computers that are not connected again now; connected ones are left alone.
+    pub fn retry_offline(&self) {
+        let state = self.book.state.lock().unwrap();
+        if state.foreground {
+            for worker in state.workers.values() {
+                if worker.link.borrow().kind != ComputerStatusKind::Online {
+                    worker.refresh.send_replace(());
+                }
+            }
+        }
+    }
+
     pub fn network_changed(&self) {
         let state = self.book.state.lock().unwrap();
         if state.foreground {
@@ -189,6 +201,10 @@ impl MobileSessions {
             _ => Ok(()),
         };
         gone(self.identity.relay().forget(&pin))?;
+        gone(crate::app_session::home_cache::forget(
+            &crate::app_session::home_cache::root(&self.identity.sandbox),
+            &computer,
+        ))?;
         gone(std::fs::remove_dir_all(crate::app_session::outbox_root(
             &self.identity.sandbox,
             &computer,

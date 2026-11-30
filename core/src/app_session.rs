@@ -34,7 +34,18 @@ pub use thread_actions::*;
 #[path = "thread_start.rs"]
 mod thread_start;
 pub use thread_start::*;
+#[path = "home.rs"]
+mod home;
+pub use home::*;
+#[path = "home_view.rs"]
+mod home_view;
+pub use home_view::*;
+#[path = "home_cache.rs"]
+pub(crate) mod home_cache;
+#[path = "usage.rs"]
+mod usage;
 use tokio::sync::OnceCell;
+pub use usage::*;
 
 pub(crate) struct AppConnection {
     pub transport: Arc<Connection>,
