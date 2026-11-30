@@ -1285,7 +1285,9 @@ dependencies = [
  "mousse-net-core",
  "mousse-net-io",
  "serde_json",
+ "tokio",
  "uniffi",
+ "zeroize",
 ]
 
 [[package]]

@@ -60,12 +60,15 @@ impl IdentitySigner for MobileSigner {
 /// Caller state rooted in a private, non-backed-up app directory.
 #[derive(uniffi::Object)]
 pub struct MobileIdentity {
-    signer: MobileSigner,
+    signer: Arc<MobileSigner>,
     peers: PeerStore,
     direct: DirectRecordStore,
 }
 
 impl MobileIdentity {
+    pub(crate) fn signer(&self) -> mousse_net_io::SharedSigner {
+        self.signer.clone()
+    }
     pub fn peers(&self) -> &PeerStore {
         &self.peers
     }
@@ -77,12 +80,12 @@ impl MobileIdentity {
     pub fn issue_session(&self, now: UnixTime) -> Result<SessionCertificate, IdentityError> {
         let window = ValidityWindow::starting_at(now, 3600).map_err(|_| IdentityError::Clock)?;
         let cert =
-            session_cert::issue(&self.signer, &mut os_rng(), window).map_err(
-                |error| match error {
+            session_cert::issue(self.signer.as_ref(), &mut os_rng(), window).map_err(|error| {
+                match error {
                     session_cert::IssueError::Signer(_) => IdentityError::SigningFailed,
                     session_cert::IssueError::Cert(_) => IdentityError::InvalidCertificate,
-                },
-            )?;
+                }
+            })?;
         verify(cert.der(), now, &self.signer.public_key)?;
         Ok(cert)
     }
@@ -111,10 +114,10 @@ impl MobileIdentity {
             return Err(IdentityError::Storage);
         }
         Ok(Arc::new(Self {
-            signer: MobileSigner {
+            signer: Arc::new(MobileSigner {
                 public_key,
                 platform,
-            },
+            }),
             peers: PeerStore::in_dir(dir),
             direct: DirectRecordStore::in_dir(dir),
         }))

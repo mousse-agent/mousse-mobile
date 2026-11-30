@@ -1,5 +1,7 @@
 mod identity;
+mod pairing;
 pub use identity::{IdentityError, MobileIdentity, PlatformIdentitySigner};
+pub use pairing::*;
 
 use mousse_net_core::{PROTOCOL_MINOR_VERSION, PROTOCOL_VERSION};
 

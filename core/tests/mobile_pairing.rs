@@ -1,0 +1,517 @@
+//! Real engine host and TLS over TCP, with a hand-authored desktop hello
+//! peer. The public core methods here are the same ones UniFFI exports.
+#![cfg(debug_assertions)]
+
+use mousse_mobile_core::{
+    IdentityError, InvitationArrival, MobileIdentity, MobilePairing, PairingAttempt, PairingError,
+    PairingStep, PlatformIdentitySigner,
+};
+use mousse_net_core::{
+    grants::{OwnerRef, Role},
+    identity::SoftwareKey,
+    pairing::{ApprovalEnd, CpaceExchangeFactory, InvitationKind},
+};
+use mousse_net_io::{
+    pipe::{accept_tcp, route_from_addr, route_uri},
+    rng::{os_rng, random_bytes},
+    store::{hex, short_id},
+    DirectEvent, Host, HostConfig, HostEvent, Limits, ListenerKind, SystemClock,
+};
+use serde_json::{json, Value};
+use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
+use tokio::{net::TcpListener, sync::mpsc, task::JoinHandle, time::timeout};
+
+const WAIT: Duration = Duration::from_secs(10);
+
+struct Key(SoftwareKey);
+
+impl PlatformIdentitySigner for Key {
+    fn public_key_sec1(&self) -> Result<Vec<u8>, IdentityError> {
+        Ok(self.0.public_key().as_bytes().to_vec())
+    }
+
+    fn sign_der(&self, record: Vec<u8>) -> Result<Vec<u8>, IdentityError> {
+        Ok(self.0.sign_raw(&record).to_der())
+    }
+}
+
+struct Phone {
+    home: PathBuf,
+    key: SoftwareKey,
+}
+
+impl Phone {
+    fn new() -> Self {
+        let home = std::env::temp_dir().join(hex(&random_bytes::<16>()));
+        std::fs::create_dir(&home).unwrap();
+        Self {
+            home,
+            key: SoftwareKey::generate(&mut os_rng()),
+        }
+    }
+
+    fn identity(&self) -> Arc<MobileIdentity> {
+        MobileIdentity::new(
+            Box::new(Key(self.key.clone())),
+            self.home.to_str().unwrap().into(),
+        )
+        .unwrap()
+    }
+
+    fn engine(&self) -> Arc<MobilePairing> {
+        MobilePairing::new(self.identity()).unwrap()
+    }
+}
+
+impl Drop for Phone {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.home);
+    }
+}
+
+struct Desktop {
+    host: Host,
+    address: SocketAddr,
+    events: mpsc::UnboundedReceiver<HostEvent>,
+    hellos: mpsc::UnboundedReceiver<Value>,
+    accepting: JoinHandle<()>,
+}
+
+impl Desktop {
+    async fn new() -> Self {
+        Self::with_hello(
+            br#"{"t":"hello","proto":1,"name":"Desktop","features":["one-way"],"role":"owner"}"#,
+        )
+        .await
+    }
+
+    async fn with_hello(answer: &'static [u8]) -> Self {
+        let signer = Arc::new(SoftwareKey::generate(&mut os_rng()));
+        let (host, events) = Host::new(
+            signer,
+            HostConfig {
+                name: "Desktop".into(),
+                state_dir: None,
+                owner: OwnerRef::from_bytes([1; 16]),
+                limits: Limits::DEFAULT,
+                clock: Arc::new(SystemClock::new()),
+                ticket_identity: None,
+                streams: None,
+            },
+            CpaceExchangeFactory,
+        )
+        .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (hello_tx, hellos) = mpsc::unbounded_channel();
+        let accepting = tokio::spawn({
+            let host = host.clone();
+            async move {
+                while let Ok((pipe, from)) = accept_tcp(&listener).await {
+                    let slot = host.admit(ListenerKind::Tcp, Some(from.ip())).unwrap();
+                    let host = host.clone();
+                    let hello_tx = hello_tx.clone();
+                    tokio::spawn(async move {
+                        let Ok(conn) = host.accept_admitted(pipe, slot).await else {
+                            return;
+                        };
+                        let Some(stream) = conn.accept_stream().await else {
+                            return;
+                        };
+                        assert_eq!(stream.label(), "mousse.hello");
+                        let (mut reader, writer) = stream.split();
+                        let mut data = Vec::new();
+                        loop {
+                            let bytes = reader.read().await.unwrap().unwrap();
+                            data.extend_from_slice(&bytes);
+                            if data.len() >= 4 {
+                                let n = u32::from_be_bytes(data[..4].try_into().unwrap()) as usize;
+                                if data.len() == n + 4 {
+                                    break;
+                                }
+                            }
+                        }
+                        let request = serde_json::from_slice(&data[4..]).unwrap();
+                        hello_tx.send(request).unwrap();
+
+                        // Write the desktop's reply in separate writes. Connection
+                        // readers do not get to assume the mux chunks are messages.
+                        writer
+                            .write(&(answer.len() as u32).to_be_bytes()[..2])
+                            .await
+                            .unwrap();
+                        writer
+                            .write(&(answer.len() as u32).to_be_bytes()[2..])
+                            .await
+                            .unwrap();
+                        writer.write(answer).await.unwrap();
+                        conn.closed().await;
+                    });
+                }
+            }
+        });
+        Self {
+            host,
+            address,
+            events,
+            hellos,
+            accepting,
+        }
+    }
+
+    fn ticket(&self, kind: InvitationKind, routes: Vec<String>) -> String {
+        let created = self.host.invite(kind, routes).unwrap();
+        format!("mousse://pair?n=Desktop#{}", created.fragment)
+    }
+
+    async fn event<T>(&mut self, pick: impl Fn(HostEvent) -> Option<T>) -> T {
+        timeout(WAIT, async {
+            loop {
+                if let Some(value) = pick(self.events.recv().await.unwrap()) {
+                    return value;
+                }
+            }
+        })
+        .await
+        .expect("host event")
+    }
+
+    async fn check_hello(&mut self) {
+        let hello = timeout(WAIT, self.hellos.recv()).await.unwrap().unwrap();
+        assert_eq!(
+            hello,
+            json!({
+                "t": "hello", "proto": 1, "name": "Phone",
+                "features": ["one-way"], "deviceKind": "phone",
+            })
+        );
+    }
+}
+
+impl Drop for Desktop {
+    fn drop(&mut self) {
+        self.accepting.abort();
+        self.host.close_all(mousse_net_core::ErrorCode::NoError);
+    }
+}
+
+async fn observe(attempt: &PairingAttempt, expect: impl Fn(&PairingStep) -> bool) -> PairingStep {
+    timeout(WAIT, async {
+        let mut status = attempt.status();
+        loop {
+            if expect(&status.step) {
+                return status.step;
+            }
+            assert!(
+                !matches!(
+                    status.step,
+                    PairingStep::Failed { .. }
+                        | PairingStep::Paired { .. }
+                        | PairingStep::Cancelled
+                ),
+                "{:?}",
+                status.step
+            );
+            status = attempt.next_status(status.revision).await;
+        }
+    })
+    .await
+    .expect("pairing status")
+}
+
+fn pin_is_saved(phone: &Phone, desktop: &Desktop) {
+    let peers = phone.identity().peers().load().unwrap();
+    assert_eq!(peers.len(), 1);
+    assert_eq!(peers[0].pin().unwrap(), desktop.host.identity());
+}
+
+#[tokio::test]
+async fn qr_requires_app_scan_and_matching_discovery_then_waits_for_allow() {
+    let mut desktop = Desktop::new().await;
+    let phone = Phone::new();
+    let engine = phone.engine();
+    let qr = desktop.ticket(InvitationKind::InPerson, vec!["mdns:pair-instance".into()]);
+    assert!(matches!(
+        engine
+            .clone()
+            .start_invitation(qr.clone(), InvitationArrival::LinkOrPaste, "Phone".into()),
+        Err(PairingError::ScanInApp)
+    ));
+    let details = engine
+        .inspect_invitation(qr.clone(), InvitationArrival::InAppScan)
+        .unwrap();
+    assert_eq!(details.discovery_instances, ["pair-instance"]);
+    assert!(!details.needs_code);
+
+    // An unrelated browse result must not cause any pairing or pin.
+    let unrelated = engine
+        .clone()
+        .start_invitation(qr.clone(), InvitationArrival::InAppScan, "Phone".into())
+        .unwrap();
+    unrelated.update_discovery("other-instance".into(), vec![desktop.address.to_string()]);
+    observe(&unrelated, |step| {
+        matches!(
+            step,
+            PairingStep::Failed {
+                error: PairingError::NoRoute,
+                ..
+            }
+        )
+    })
+    .await;
+    assert!(phone.identity().peers().load().unwrap().is_empty());
+
+    let attempt = engine
+        .start_invitation(qr, InvitationArrival::InAppScan, "Phone".into())
+        .unwrap();
+    attempt.update_discovery("pair-instance".into(), vec![desktop.address.to_string()]);
+    let request = desktop
+        .event(|event| match event {
+            HostEvent::ApprovalRequested(request) => Some(request),
+            _ => None,
+        })
+        .await;
+    assert_eq!(
+        observe(&attempt, |step| matches!(
+            step,
+            PairingStep::WaitingForAllow { .. }
+        ))
+        .await,
+        PairingStep::WaitingForAllow {
+            short_id: short_id(&phone.key.public_key())
+        }
+    );
+    assert!(phone.identity().peers().load().unwrap().is_empty());
+    desktop.host.approve(&request).unwrap();
+    desktop.check_hello().await;
+    observe(&attempt, |step| {
+        matches!(
+            step,
+            PairingStep::Paired {
+                session_error: None,
+                ..
+            }
+        )
+    })
+    .await;
+    pin_is_saved(&phone, &desktop);
+}
+
+#[tokio::test]
+async fn wrong_link_code_debits_once_and_cancelling_keeps_attempts_across_reopen() {
+    let mut desktop = Desktop::new().await;
+    let phone = Phone::new();
+    let route = route_uri(&route_from_addr(desktop.address));
+    let link = desktop.ticket(InvitationKind::SendLink, vec![route]);
+    let start = |link: &str| {
+        phone
+            .engine()
+            .start_invitation(link.into(), InvitationArrival::LinkOrPaste, "Phone".into())
+            .unwrap()
+    };
+    let wait_code = |count, retry| {
+        move |step: &PairingStep| {
+            *step
+                == PairingStep::NeedsCode {
+                    attempts_left: count,
+                    retry,
+                }
+        }
+    };
+
+    let attempt = start(&link);
+    observe(&attempt, wait_code(3, false)).await;
+    let shown_code = |event| match event {
+        HostEvent::ShowCode { code, .. } => Some(code),
+        _ => None,
+    };
+    let first = desktop.event(shown_code).await;
+    assert_eq!(
+        attempt.submit_code("abc".into()),
+        Err(PairingError::InvalidCode)
+    );
+    let wrong = if first.as_str() == "000000" {
+        "111111"
+    } else {
+        "000000"
+    };
+    attempt.submit_code(wrong.into()).unwrap();
+    observe(&attempt, wait_code(2, true)).await;
+    let next = desktop.event(shown_code).await;
+    attempt.cancel();
+    observe(&attempt, |step| *step == PairingStep::Cancelled).await;
+    assert_eq!(
+        attempt.submit_code(next.as_str().into()),
+        Err(PairingError::WrongState)
+    );
+    assert!(phone.identity().peers().load().unwrap().is_empty());
+
+    let reopened = start(&link);
+    observe(&reopened, wait_code(2, false)).await;
+    reopened.submit_code(next.as_str().into()).unwrap();
+    desktop.check_hello().await;
+    observe(&reopened, |step| {
+        matches!(
+            step,
+            PairingStep::Paired {
+                session_error: None,
+                ..
+            }
+        )
+    })
+    .await;
+    pin_is_saved(&phone, &desktop);
+}
+
+#[tokio::test]
+async fn direct_requires_minor_four_and_never_pins_before_allow() {
+    let mut desktop = Desktop::new().await;
+    let phone = Phone::new();
+    let engine = phone.engine();
+    let run = |code: &str| {
+        engine
+            .clone()
+            .start_direct(desktop.address.to_string(), code.into(), "Phone".into())
+    };
+    if !engine.direct_available() {
+        assert!(matches!(
+            run("K7QM-2XPA-9RTE"),
+            Err(PairingError::NeedsUpdate)
+        ));
+        return;
+    }
+
+    let invite = desktop
+        .host
+        .invite_direct(desktop.address, Role::owner())
+        .unwrap();
+    let attempt = run(invite.code.as_str()).unwrap();
+    let approval = |event| match event {
+        HostEvent::Direct(DirectEvent::Approval(approval)) => Some(approval),
+        _ => None,
+    };
+    let request = desktop.event(approval).await;
+    observe(&attempt, |step| {
+        matches!(step, PairingStep::WaitingForAllow { .. })
+    })
+    .await;
+    assert!(phone.identity().peers().load().unwrap().is_empty());
+    attempt.cancel();
+    observe(&attempt, |step| *step == PairingStep::Cancelled).await;
+    desktop
+        .event(|event| match event {
+            HostEvent::Direct(DirectEvent::ApprovalEnded {
+                request: id,
+                reason: ApprovalEnd::Cancelled,
+            }) if id == request.request => Some(()),
+            _ => None,
+        })
+        .await;
+    assert!(desktop.host.allow_direct(&request.request, None).is_err());
+
+    let invite = desktop
+        .host
+        .invite_direct(desktop.address, Role::owner())
+        .unwrap();
+    let attempt = engine
+        .start_direct(
+            desktop.address.to_string(),
+            invite.code.as_str().into(),
+            "Phone".into(),
+        )
+        .unwrap();
+    let request = desktop.event(approval).await;
+    observe(&attempt, |step| {
+        matches!(step, PairingStep::WaitingForAllow { .. })
+    })
+    .await;
+    desktop.host.allow_direct(&request.request, None).unwrap();
+    desktop.check_hello().await;
+    observe(&attempt, |step| {
+        matches!(
+            step,
+            PairingStep::Paired {
+                session_error: None,
+                ..
+            }
+        )
+    })
+    .await;
+    pin_is_saved(&phone, &desktop);
+}
+
+#[tokio::test]
+async fn advertised_tcp_routes_skip_a_wrong_pin_and_pair_with_the_right_host() {
+    let mut desktop = Desktop::new().await;
+    let wrong_host = Desktop::new().await;
+    let phone = Phone::new();
+    let engine = phone.engine();
+    let routes = [wrong_host.address, desktop.address]
+        .into_iter()
+        .map(|address| route_uri(&route_from_addr(address)))
+        .collect::<Vec<_>>();
+    let qr = desktop.ticket(InvitationKind::InPerson, routes.clone());
+    let details = engine
+        .inspect_invitation(qr.clone(), InvitationArrival::InAppScan)
+        .unwrap();
+    assert_eq!(details.tcp_candidates, routes);
+    assert_eq!(
+        details.has_tailnet_route,
+        std::env::var("MOUSSE_NET_TEST_CLASS_MAP").as_deref() == Ok("*=tailnet")
+    );
+    let attempt = engine
+        .start_invitation(qr, InvitationArrival::InAppScan, "Phone".into())
+        .unwrap();
+    let request = desktop
+        .event(|event| match event {
+            HostEvent::ApprovalRequested(request) => Some(request),
+            _ => None,
+        })
+        .await;
+    assert!(wrong_host.host.grants().is_empty());
+    assert!(phone.identity().peers().load().unwrap().is_empty());
+    desktop.host.approve(&request).unwrap();
+    desktop.check_hello().await;
+    observe(&attempt, |step| {
+        matches!(
+            step,
+            PairingStep::Paired {
+                session_error: None,
+                ..
+            }
+        )
+    })
+    .await;
+    pin_is_saved(&phone, &desktop);
+}
+
+#[tokio::test]
+async fn app_hello_failure_keeps_the_authenticated_pairing() {
+    let mut desktop = Desktop::with_hello(br#"{"t":"hello","proto":2}"#).await;
+    let phone = Phone::new();
+    let route = route_uri(&route_from_addr(desktop.address));
+    let qr = desktop.ticket(InvitationKind::InPerson, vec![route]);
+    let attempt = phone
+        .engine()
+        .start_invitation(qr, InvitationArrival::InAppScan, "Phone".into())
+        .unwrap();
+    let request = desktop
+        .event(|event| match event {
+            HostEvent::ApprovalRequested(request) => Some(request),
+            _ => None,
+        })
+        .await;
+    desktop.host.approve(&request).unwrap();
+    desktop.check_hello().await;
+    observe(&attempt, |step| {
+        matches!(
+            step,
+            PairingStep::Paired {
+                session_error: Some(PairingError::AppProtocol),
+                ..
+            }
+        )
+    })
+    .await;
+    pin_is_saved(&phone, &desktop);
+}
