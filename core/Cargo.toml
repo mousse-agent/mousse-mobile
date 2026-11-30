@@ -20,9 +20,9 @@ bindgen = ["uniffi/cli"]
 mousse-net-core = { git = "https://github.com/mousse-agent/mousse-net", rev = "29c54a4258f289fd2775bb8eb0759e67b6f2b9a6" }
 mousse-net-io = { git = "https://github.com/mousse-agent/mousse-net", rev = "29c54a4258f289fd2775bb8eb0759e67b6f2b9a6" }
 uniffi = "=0.32.2"
-
-[dev-dependencies]
 serde_json = "=1.0.154"
+tokio = { version = "=1.54.1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+zeroize = "=1.9.2"
 
 [profile.release]
 strip = "debuginfo"
