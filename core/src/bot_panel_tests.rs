@@ -198,3 +198,29 @@ fn lists_live_children_only() {
         ]
     );
 }
+
+#[test]
+fn a_change_carries_its_own_idempotency_key() {
+    // Desktop refuses a change call on the bot lane without `idem` (`rpcDispatcher.ts`), before it runs.
+    let header = change_header(
+        "bots.work.stop",
+        json!({"botId":"b","workId":"w1"}),
+        "rpc_1",
+    );
+    assert_eq!(header["t"], "call");
+    assert_eq!(header["method"], "bots.work.stop");
+    assert_eq!(header["id"], "rpc_1");
+    assert_eq!(header["idem"], "bots.work.stop:rpc_1");
+    assert_eq!(header["params"]["workId"], "w1");
+}
+
+#[test]
+fn a_dropped_change_leaves_the_next_one_free() {
+    let busy = AtomicBool::new(false);
+    {
+        assert!(!busy.swap(true, Ordering::AcqRel));
+        let _guard = Busy(&busy);
+        // The caller stops waiting here: the future, and the guard with it, is dropped.
+    }
+    assert!(!busy.load(Ordering::Acquire));
+}

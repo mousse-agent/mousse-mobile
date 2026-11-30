@@ -55,6 +55,9 @@ Settings → Devices. Every call is checked on the desktop again (`RemoteBots.ts
 5. **Spec:** mousse-net `spec/app-session.md` documents only the bot feed, chat open, `chat.send` and `chat.file`.
    It should add `bots.get`, `bots.work.stop`, `bots.personal.pause/resume`, `routed.subagents.list`, the `talk` row and
    the `mousse.botview` stream, with vectors.
+6. **Threads on the person's other computers:** a link names them by the desktop's node id (`nod_…`), which is
+   random (`newId('node')`) and which no paired computer tells a phone, so the phone can't tell which of its computers
+   it is. Needed: `net.info` to carry the desktop's own `node`, and the bot row's `lives.node` for remote bots.
 
 ## 3. The design
 
@@ -94,8 +97,8 @@ Settings → Devices. Every call is checked on the desktop again (`RemoteBots.ts
 
 A thread link in a message opens that thread on the phone over the chat; Back returns to the chat. Each linked
 thread is also a full-width row under the message (at least 48 dp), with its title and, for a thread the bot
-started, its state, because a link inside text is too small to tap. A link to another computer's thread opens it there
-when the phone is paired with it, and says so when it isn't.
+started, its state, because a link inside text is too small to tap. A link to a thread on another of the person's
+computers (`mousse://thread/<node>:<id>`) says it can't open on the phone yet (gap 6).
 
 ### Where things live
 

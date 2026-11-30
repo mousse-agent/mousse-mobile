@@ -595,7 +595,8 @@ impl MobileBotPanel {
 }
 
 impl MobileBotPanel {
-    /// Sent once: never again on a lost reply, which reads as "may have happened".
+    /// Sent once, under its own request id: desktop refuses a change without one (`idem`) and answers a repeat of
+    /// the same id with the first outcome. A lost reply reads as "may have happened", never as a second send.
     async fn change(&self, method: &'static str, params: Value) -> Option<MobileActionFailure> {
         if self.busy.swap(true, Ordering::AcqRel) {
             return Some(MobileActionFailure {
@@ -603,11 +604,18 @@ impl MobileBotPanel {
                 reason: "Still sending the last change.".into(),
             });
         }
+        // Cleared however this ends, also when the caller stops waiting and the future is dropped mid-call.
+        let _busy = Busy(&self.busy);
+        let request = match rpc::request_id() {
+            Ok(request) => request,
+            Err(error) => return Some(error.into()),
+        };
+        let header = change_header(method, params, &request);
         let result = on_core_runtime(self.sessions.call_app(
             &self.computer,
             true,
             |app| async move {
-                match rpc::bot(&app.transport, method, params).await {
+                match rpc::exchange_on("mousse.botrpc", &app.transport, header).await {
                     Err(RpcError::App(super::AppError::Net(error))) => Err(error),
                     Err(RpcError::App(super::AppError::Protocol)) => {
                         Ok(Err(rpc::call_failure(CallFailureKind::MayHaveHappened)))
@@ -617,13 +625,27 @@ impl MobileBotPanel {
             },
         ))
         .await;
-        self.busy.store(false, Ordering::Release);
         match result {
             Ok(Ok(Ok(_))) => None,
             Ok(Ok(Err(error))) | Err(error) => Some(change_failure(error)),
             Ok(Err(failure)) => Some(rpc::call_failure(failure.kind).into()),
         }
     }
+}
+
+struct Busy<'a>(&'a AtomicBool);
+
+impl Drop for Busy<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+/// A change call with its idempotency key, as every phone write sends it (`bot_cards.rs`, `send.rs`).
+pub(super) fn change_header(method: &str, params: Value, request: &str) -> Value {
+    let mut header = rpc::call_header(request, method, params, 12_000);
+    header["idem"] = format!("{method}:{request}").into();
+    header
 }
 
 fn failed(error: RpcError) -> MobileBotDetails {

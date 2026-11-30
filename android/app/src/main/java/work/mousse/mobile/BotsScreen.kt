@@ -141,18 +141,20 @@ internal fun BotsScreen(
     }
     var watching by rememberSaveable(computer, botId) { mutableStateOf(start == "mini") }
     val panel = remember(sessions, computer, botId) { core.botPanel(sessions, computer, botId) }
-    val browserWatch = when {
-        panelState.open && section == BotPanelSection.Browser -> BrowserWatch.Full
-        watching && !panelState.visible -> BrowserWatch.Mini
-        else -> null
-    }
-    val browser = rememberBotBrowser(sessions, computer, botId, browserWatch)
     val openPanel: () -> Unit = { scope.launch { panelState.open(animated) } }
     val launched = view?.live?.threads.orEmpty()
     val describe: (MobileThreadLink) -> LinkedThread? = { link ->
         launched.firstOrNull { it.id == link.thread && link.node == null }?.let { LinkedThread(it.title, it.label, it.tone.tone) }
     }
     ThreadLinkHost(sessions, computer, titleOf = { link -> describe(link)?.title }) {
+    // One watch at a time: the panel's Browser at full rate, else the small window, and neither under an opened thread.
+    val threadOver = LocalThreadOver.current
+    val browserWatch = when {
+        panelState.open && section == BotPanelSection.Browser && !threadOver -> BrowserWatch.Full
+        watching && !panelState.visible && !threadOver -> BrowserWatch.Mini
+        else -> null
+    }
+    val browser = rememberBotBrowser(sessions, computer, botId, browserWatch)
     DetailPanelHost(
         panelState,
         panel = {

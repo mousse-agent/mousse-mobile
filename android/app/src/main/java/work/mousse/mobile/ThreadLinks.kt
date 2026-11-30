@@ -3,6 +3,7 @@ package work.mousse.mobile
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,6 +26,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.Role
@@ -40,13 +42,16 @@ internal data class ThreadToOpen(val computer: String, val thread: String, val t
 /** Opens a thread over the current screen; Back comes back. Absent outside a [ThreadLinkHost]. */
 internal val LocalOpenThread = staticCompositionLocalOf<((ThreadToOpen) -> Unit)?> { null }
 
+/** A thread opened by a [ThreadLinkHost] covers the screen now: what only shows over the screen (a small window) waits. */
+internal val LocalThreadOver = staticCompositionLocalOf { false }
+
 /** Opens a thread a link names, on its computer, with the best title known. Absent outside a [ThreadLinkHost]. */
 internal val LocalOpenLink = staticCompositionLocalOf<((MobileThreadLink) -> Unit)?> { null }
 
 /**
  * Opens threads over [content]: a `mousse://thread/…` link tapped in any message (through [LocalUriHandler], so the
  * Markdown renderer needs no change), a row of the bot panel, or a link row. Each opened thread can open more; Back
- * goes back one at a time. A link to another computer's thread opens there when this phone is paired with it.
+ * goes back one at a time. A link to a thread on another of the person's computers says it can't open here yet.
  */
 @Composable
 internal fun ThreadLinkHost(
@@ -62,7 +67,7 @@ internal fun ThreadLinkHost(
     val currentTitle by rememberUpdatedState(titleOf)
     val openLink: (MobileThreadLink) -> Unit = remember(computer) {
         { link ->
-            val owner = threadComputer(sessions, computer, link)
+            val owner = threadComputer(computer, link)
             if (owner == null) elsewhere = true
             else stack.add(ThreadToOpen(owner, link.thread, link.label ?: currentTitle(link) ?: "Thread"))
         }
@@ -74,12 +79,16 @@ internal fun ThreadLinkHost(
             }
         }
     }
-    CompositionLocalProvider(LocalUriHandler provides links, LocalOpenThread provides open, LocalOpenLink provides openLink) {
+    CompositionLocalProvider(
+        LocalUriHandler provides links, LocalOpenThread provides open, LocalOpenLink provides openLink,
+        LocalThreadOver provides stack.isNotEmpty(),
+    ) {
         Box(Modifier.fillMaxSize()) {
             content()
             stack.lastOrNull()?.let { top ->
                 BackHandler { stack.removeAt(stack.lastIndex) }
-                Box(Modifier.fillMaxSize().background(Mousse.colors.canvas)) {
+                // Takes every touch, also while the thread is still loading, so none reaches the screen under it.
+                Box(Modifier.fillMaxSize().background(Mousse.colors.canvas).pointerInput(Unit) { detectTapGestures { } }) {
                     val owner = remember(top.computer) { sessions.statuses().computers.find { it.identity == top.computer } }
                     ThreadScreen(sessions, top.computer, top.thread, top.title, owner, back = { stack.removeAt(stack.lastIndex) })
                 }
@@ -88,16 +97,17 @@ internal fun ThreadLinkHost(
     }
     if (elsewhere) {
         MousseSheet("A thread on another computer", onDismiss = { elsewhere = false }) {
-            SheetNote("Pair this phone with that computer to open its threads here.")
+            SheetNote("It runs on another of your computers, which the phone can’t open yet. Open it in Mousse on your computer.")
         }
     }
 }
 
-/** The computer a link's thread is on, as this phone knows it; null when this phone isn't paired with it. */
-internal fun threadComputer(sessions: MobileSessions, current: String, link: MobileThreadLink): String? {
-    val node = link.node ?: return current
-    return sessions.statuses().computers.firstOrNull { it.identity == node }?.identity
-}
+/**
+ * The computer a link's thread is on: the one the message came from. A `<node>:<id>` link names a thread of another of
+ * the person's computers by its desktop node id, which no paired computer tells a phone yet (docs/phone-bot-panel.md,
+ * gap 6), so it can't be opened here.
+ */
+internal fun threadComputer(current: String, link: MobileThreadLink): String? = if (link.node == null) current else null
 
 /** What the phone knows of a linked thread: its title, and how it stands when the bot started it. */
 internal data class LinkedThread(val title: String, val status: String? = null, val tone: Tone = Tone.Neutral)

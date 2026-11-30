@@ -29,15 +29,16 @@ extension EnvironmentValues {
     }
 }
 
-/// The computer a link's thread is on, as this phone knows it; nil when this phone isn't paired with it.
-func threadComputer(_ sessions: MobileSessions, current: String, link: MobileThreadLink) -> String? {
-    guard let node = link.node else { return current }
-    return sessions.statuses().computers.first { $0.identity == node }?.identity
+/// The computer a link's thread is on: the one the message came from. A `<node>:<id>` link names a thread of another of
+/// the person's computers by its desktop node id, which no paired computer tells a phone yet (docs/phone-bot-panel.md,
+/// gap 6), so it can't be opened here.
+func threadComputer(current: String, link: MobileThreadLink) -> String? {
+    link.node == nil ? current : nil
 }
 
 /// Opens threads over a screen: a `mousse://thread/…` link tapped in any message (through `openURL`, so the Markdown
 /// renderer needs no change), a row of the bot panel, or a link row. Each opened thread can open more; Back goes back one
-/// at a time. A link to another computer's thread opens there when this phone is paired with it.
+/// at a time. A link to a thread on another of the person's computers says it can't open here yet.
 private struct ThreadLinkHost: ViewModifier {
     let sessions: MobileSessions
     let computer: String
@@ -47,7 +48,7 @@ private struct ThreadLinkHost: ViewModifier {
     @State private var elsewhere = false
 
     private func open(_ link: MobileThreadLink) {
-        if let owner = threadComputer(sessions, current: computer, link: link) {
+        if let owner = threadComputer(current: computer, link: link) {
             opened = ThreadToOpen(computer: owner, thread: link.thread, title: link.label ?? titleOf(link) ?? "Thread")
         } else {
             elsewhere = true
@@ -75,7 +76,7 @@ private struct ThreadLinkHost: ViewModifier {
             .alert("A thread on another computer", isPresented: $elsewhere) {
                 Button("OK", role: .cancel) {}
             } message: {
-                Text("Pair this phone with that computer to open its threads here.")
+                Text("It runs on another of your computers, which the phone can’t open yet. Open it in Mousse on your computer.")
             }
     }
 }
