@@ -53,6 +53,9 @@ pub struct MobileHomeThread {
     pub unread: bool,
     /// False while its computer is offline: shown from the saved copy and opens nothing.
     pub available: bool,
+    /// The provider instance and model chosen for it, when one was (for its provider mark).
+    pub provider: Option<String>,
+    pub model: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -239,6 +242,8 @@ fn thread_row(source: &Source, row: &ListedThread) -> MobileHomeThread {
         pinned: row.pinned,
         unread: row.unread && live,
         available: live,
+        provider: row.provider.clone(),
+        model: row.model.clone(),
     }
 }
 

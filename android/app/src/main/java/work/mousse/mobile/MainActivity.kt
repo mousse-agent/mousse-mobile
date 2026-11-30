@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
@@ -100,20 +101,30 @@ internal fun MousseApp(
     sessions: MobileSessions?,
     showingPairing: Boolean,
     setShowingPairing: (Boolean) -> Unit,
-    start: ListsStart = ListsStart(),
+    start: HomeStart = HomeStart(),
 ) {
     MousseTheme {
         val sheets = remember { SheetHost() }
+        // First run, with nothing paired, starts at pairing; after that the home is the start.
+        var paired by remember(sessions) { mutableStateOf(sessions?.statuses()?.computers?.isNotEmpty() == true) }
+        if (sessions != null) LaunchedEffect(sessions) {
+            var statuses = sessions.statuses()
+            while (true) {
+                paired = statuses.computers.isNotEmpty()
+                statuses = sessions.nextStatuses(statuses.revision)
+            }
+        }
         CompositionLocalProvider(LocalSheetHost provides sheets) {
             Box(Modifier.fillMaxSize().background(Mousse.colors.canvas)) {
                 when {
                     pairing == null || sessions == null ->
                         StateView(MousseIcons.alert, "Couldn’t open pairing on this device.", tone = Tone.Danger)
+                    !paired -> PairingScreen(pairing, onDone = { setShowingPairing(false) })
                     showingPairing -> {
                         BackHandler { setShowingPairing(false) }
                         PairingScreen(pairing, onDone = { setShowingPairing(false) })
                     }
-                    else -> ComputerListsScreen(sessions, pair = { setShowingPairing(true) }, start = start)
+                    else -> HomeScreen(sessions, pair = { setShowingPairing(true) }, start = start)
                 }
                 SheetLayer(sheets)
             }

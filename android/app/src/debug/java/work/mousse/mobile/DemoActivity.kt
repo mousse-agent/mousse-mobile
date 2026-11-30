@@ -24,7 +24,7 @@ import uniffi.mousse_mobile_core.InvitationArrival
 
 /**
  * Debug-only demo mode: the real screens on fixture data, no paired computer needed.
- * Launch: adb shell am start -n work.mousse.mobile/.DemoActivity --es route studio/bot/b-plusie --es theme dark
+ * Launch: adb shell am start -n work.mousse.mobile/.DemoActivity --es route home/bots --es theme dark
  * (or open the app with the string extra demo=1). Routes and extras: docs/agent-ui-loop.md.
  */
 class DemoActivity : ComponentActivity() {
@@ -58,18 +58,28 @@ class DemoActivity : ComponentActivity() {
                     parts.getOrNull(1) == "invite" -> screen.preview("mousse://pair#demo", InvitationArrival.LINK_OR_PASTE)
                     firstStep != null -> screen.connectDirect("192.168.1.20:47100", "ABCD1234EFGH")
                 }
-                ListsStart()
+                HomeStart()
             }
-            parts.isEmpty() || parts[0] == "computers" -> ListsStart()
+            parts.isEmpty() || parts[0] == "home" -> when (parts.getOrNull(1)) {
+                "bots" -> HomeStart(tab = TAB_BOTS)
+                "usage" -> HomeStart(tab = TAB_USAGE)
+                "archived" -> HomeStart(stack = listOf(Above.Archived.route))
+                "select" -> HomeStart(selecting = 2)
+                "filter" -> HomeStart(filter = parts.getOrNull(2) ?: FILTER_ALL)
+                "project" -> HomeStart(filter = "p:" + parts.drop(2).joinToString("/"))
+                else -> HomeStart()
+            }
+            parts[0] == "new" -> HomeStart(newThread = true, newProject = parts.getOrNull(1))
+            parts[0] == "settings" || parts[0] == "computers" -> HomeStart(
+                stack = listOfNotNull(Above.Settings.route, parts.getOrNull(1)?.let { Above.Computer(it).route }),
+            )
             else -> {
                 val computer = parts[0]
-                val id = parts.getOrNull(2)
+                val id = parts.getOrNull(2).orEmpty()
                 when (parts.getOrNull(1)) {
-                    "thread" -> ListsStart(computer, thread = id, threadTitle = id?.let(world::threadTitle).orEmpty())
-                    "bots" -> ListsStart(computer, bots = true)
-                    "bot" -> ListsStart(computer, bots = true, bot = id, botName = id?.let { world.botName(computer, it) }.orEmpty())
-                    "new" -> ListsStart(computer, newThread = true)
-                    else -> ListsStart(computer)
+                    "thread" -> HomeStart(stack = listOf(Above.Thread(computer, id, world.threadTitle(id)).route))
+                    "bot" -> HomeStart(tab = TAB_BOTS, stack = listOf(Above.Bot(computer, id, world.botName(computer, id)).route))
+                    else -> HomeStart()
                 }
             }
         }
