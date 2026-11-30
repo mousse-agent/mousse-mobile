@@ -41,6 +41,7 @@ export const plan = [
     name: "bot-chat", route: "studio/bot/b-plusie",
     steps: [{ record: { name: "thinking", seconds: 3 } }],
   },
+  { name: "bot-answer", route: "studio/bot/b-plusie", themes: ["light"], steps: [{ tap: "^Publish now$", settle: 1200 }] },
   {
     name: "bot-send", route: "studio/bot/b-scout", themes: ["dark"],
     steps: [{

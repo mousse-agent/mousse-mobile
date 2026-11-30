@@ -14,6 +14,9 @@ import uniffi.mousse_mobile_core.ComputerStatusKind
 import uniffi.mousse_mobile_core.InvitationArrival
 import uniffi.mousse_mobile_core.InvitationDetails
 import uniffi.mousse_mobile_core.MobileActionFailure
+import uniffi.mousse_mobile_core.MobileBotCard
+import uniffi.mousse_mobile_core.MobileBotCardKind
+import uniffi.mousse_mobile_core.MobileBotChoice
 import uniffi.mousse_mobile_core.MobileBotMessage
 import uniffi.mousse_mobile_core.MobileBotRow
 import uniffi.mousse_mobile_core.MobileBotView
@@ -46,6 +49,7 @@ import uniffi.mousse_mobile_core.MobileThreadMedia
 import uniffi.mousse_mobile_core.MobileThreadRow
 import uniffi.mousse_mobile_core.MobileThreadStart
 import uniffi.mousse_mobile_core.MobileThreadStartResult
+import uniffi.mousse_mobile_core.MobileTurnEnd
 import uniffi.mousse_mobile_core.MobileWorkspace
 import uniffi.mousse_mobile_core.NoHandle
 import uniffi.mousse_mobile_core.PairingAttempt
@@ -121,7 +125,26 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
         media = value.optJSONArray("media").objects().map { MobileMedia(it.getString("name"), it.getInt("index").toUInt(), null) },
         hidden = false,
         sendKeys = emptyList(),
+        outcome = value.text("outcome")?.let { MobileTurnEnd.valueOf(it.uppercase()) },
     )
+
+    private fun card(value: JSONObject?) = value?.let {
+        MobileBotCard(
+            kind = MobileBotCardKind.valueOf(it.getString("kind").uppercase()),
+            id = it.getString("id"),
+            seq = 1u,
+            title = it.getString("title"),
+            lines = it.optJSONArray("lines").strings(),
+            content = it.text("content"),
+            choices = it.optJSONArray("choices").objects().map { choice ->
+                MobileBotChoice(choice.getString("id"), choice.getString("label"), choice.text("detail"), choice.text("unavailable"))
+            },
+            settled = it.text("settled"),
+            blocked = it.text("blocked"),
+            other = it.optBoolean("other"),
+            digest = null,
+        )
+    }
 
     private fun request(value: JSONObject) = MobileRequest(
         id = value.getString("id"),
@@ -156,7 +179,8 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
             canAttach = value.optBoolean("canAttach"),
             bots = if (bot == null) bots else bots.filter { it.id == bot },
             messages = chat.optJSONArray("messages").objects().map {
-                MobileBotMessage(it.getString("id"), it.getBoolean("owner"), it.getString("text"), it.text("placeholder"), emptyList())
+                MobileBotMessage(it.getString("id"), it.getBoolean("owner"), it.getString("text"), it.text("placeholder"), emptyList(),
+                    card(it.optJSONObject("card")))
             },
             reply = null,
             activity = chat.text("activity"),
@@ -203,14 +227,14 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
         val flow = conversation(thread)
         flow.update {
             it.copy(revision = it.revision + 1u, working = true, runId = "run-demo",
-                messages = it.messages + MobileMessage("u-$key", "user", null, text, false, false, emptyList(), false, listOf(key)))
+                messages = it.messages + MobileMessage("u-$key", "user", null, text, false, false, emptyList(), false, listOf(key), null))
         }
         delay(2500)
         flow.update {
             it.copy(revision = it.revision + 1u, working = false, runId = null,
                 messages = it.messages + MobileMessage("a-$key", "assistant", null,
                     "This is demo mode, so nothing ran. In the real app the computer would answer here.",
-                    false, false, emptyList(), false, emptyList()))
+                    false, false, emptyList(), false, emptyList(), null))
         }
     }
 
@@ -218,13 +242,13 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
         val name = flow.value.bots.firstOrNull()?.name ?: "The bot"
         flow.update {
             it.copy(revision = it.revision + 1u, activity = "$name is thinking…",
-                messages = it.messages + MobileBotMessage("u-$key", true, text, null, listOf(key)))
+                messages = it.messages + MobileBotMessage("u-$key", true, text, null, listOf(key), null))
         }
         delay(2500)
         flow.update {
             it.copy(revision = it.revision + 1u, activity = null,
                 messages = it.messages + MobileBotMessage("b-$key", false,
-                    "Demo mode: I can't run anything, but this is where my answer would appear.", null, emptyList()))
+                    "Demo mode: I can't run anything, but this is where my answer would appear.", null, emptyList(), null))
         }
     }
 
@@ -234,6 +258,7 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
         override fun networkChanged() = Unit
         override fun peersChanged() = Unit
         override fun setForeground(foreground: Boolean) = Unit
+        override fun forget(computer: String) = Unit
     }
 
     private class StaticList(private val value: MobileThreadList) : MobileLists(NoHandle) {
@@ -330,6 +355,17 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
         override fun current() = state.value
         override suspend fun next(after: ULong) = state.first { it.revision > after }
         override suspend fun face(bot: String): ByteArray? = null
+        override suspend fun answer(card: String, choice: String): MobileActionFailure? {
+            delay(300)
+            state.update { view ->
+                view.copy(revision = view.revision + 1u, messages = view.messages.map { message ->
+                    val shown = message.card?.takeIf { it.id == card } ?: return@map message
+                    val label = shown.choices.firstOrNull { it.id == choice }?.label
+                    message.copy(card = shown.copy(choices = emptyList(), other = false, settled = label?.let { "Answered: $it" } ?: "Answered"))
+                })
+            }
+            return null
+        }
         override fun stop() = Unit
     }
 

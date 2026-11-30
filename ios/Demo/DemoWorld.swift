@@ -132,7 +132,7 @@ final class DemoWorld: @unchecked Sendable {
             bots: bot.map { id in bots.filter { $0.id == id } } ?? bots,
             messages: chat.objects("messages").map {
                 MobileBotMessage(id: $0.text("id") ?? "", owner: $0.flag("owner"), text: $0.text("text") ?? "",
-                                 placeholder: $0.text("placeholder"), sendKeys: [])
+                                 placeholder: $0.text("placeholder"), sendKeys: [], card: Self.card($0.object("card")))
             },
             reply: nil, activity: chat.text("activity"), failure: nil, reason: nil)
     }
@@ -187,7 +187,33 @@ final class DemoWorld: @unchecked Sendable {
         MobileMessage(id: value.text("id") ?? "", role: value.text("role") ?? "assistant", step: value.text("step"),
                       text: value.text("text") ?? "", attachments: false, shortened: value.flag("shortened"),
                       media: value.objects("media").map { MobileMedia(name: $0.text("name") ?? "", index: ($0["index"] as? Int).map(UInt32.init), source: nil) },
-                      hidden: false, sendKeys: [])
+                      hidden: false, sendKeys: [], outcome: Self.outcome(value.text("outcome")))
+    }
+
+    static func outcome(_ value: String?) -> MobileTurnEnd? {
+        switch value {
+        case "stopped": .stopped
+        case "interrupted": .interrupted
+        case "failed": .failed
+        default: nil
+        }
+    }
+
+    static func card(_ value: JSON?) -> MobileBotCard? {
+        guard let value else { return nil }
+        let kind: MobileBotCardKind = switch value.text("kind") {
+        case "question": .question
+        case "action": .action
+        default: .ask
+        }
+        return MobileBotCard(
+            kind: kind, id: value.text("id") ?? "", seq: 1, title: value.text("title") ?? "",
+            lines: value.strings("lines"), content: value.text("content"),
+            choices: value.objects("choices").map {
+                MobileBotChoice(id: $0.text("id") ?? "", label: $0.text("label") ?? "", detail: $0.text("detail"),
+                                unavailable: $0.text("unavailable"))
+            },
+            settled: value.text("settled"), blocked: value.text("blocked"), other: value.flag("other"), digest: nil)
     }
 
     static func request(_ value: JSON) -> MobileRequest {
@@ -237,7 +263,7 @@ private final class DemoCore: CoreObjects, @unchecked Sendable {
                 $0.working = true
                 $0.runId = "run-demo"
                 $0.messages.append(MobileMessage(id: "u-\(key)", role: "user", step: nil, text: text, attachments: false,
-                                                 shortened: false, media: [], hidden: false, sendKeys: [key]))
+                                                 shortened: false, media: [], hidden: false, sendKeys: [key], outcome: nil))
             }
             try? await Task.sleep(nanoseconds: 2_500_000_000)
             state.update {
@@ -246,7 +272,7 @@ private final class DemoCore: CoreObjects, @unchecked Sendable {
                 $0.runId = nil
                 $0.messages.append(MobileMessage(id: "a-\(key)", role: "assistant", step: nil,
                                                  text: "This is demo mode, so nothing ran. In the real app the computer would answer here.",
-                                                 attachments: false, shortened: false, media: [], hidden: false, sendKeys: []))
+                                                 attachments: false, shortened: false, media: [], hidden: false, sendKeys: [], outcome: nil))
             }
         }
     }
@@ -257,7 +283,7 @@ private final class DemoCore: CoreObjects, @unchecked Sendable {
             state.update {
                 $0.revision += 1
                 $0.activity = "\(name) is thinking…"
-                $0.messages.append(MobileBotMessage(id: "u-\(key)", owner: true, text: text, placeholder: nil, sendKeys: [key]))
+                $0.messages.append(MobileBotMessage(id: "u-\(key)", owner: true, text: text, placeholder: nil, sendKeys: [key], card: nil))
             }
             try? await Task.sleep(nanoseconds: 2_500_000_000)
             state.update {
@@ -265,7 +291,7 @@ private final class DemoCore: CoreObjects, @unchecked Sendable {
                 $0.activity = nil
                 $0.messages.append(MobileBotMessage(id: "b-\(key)", owner: false,
                                                     text: "Demo mode: I can't run anything, but this is where my answer would appear.",
-                                                    placeholder: nil, sendKeys: []))
+                                                    placeholder: nil, sendKeys: [], card: nil))
             }
         }
     }
@@ -284,6 +310,7 @@ private final class DemoSessions: MobileSessions, @unchecked Sendable {
     override func networkChanged() {}
     override func peersChanged() throws {}
     override func setForeground(foreground: Bool) throws {}
+    override func forget(computer: String) throws {}
 }
 
 private final class DemoList: MobileLists, @unchecked Sendable {
@@ -417,6 +444,23 @@ private final class DemoBots: MobileBots, @unchecked Sendable {
     override func current() -> MobileBotView { state.current }
     override func next(after: UInt64) async -> MobileBotView { await state.next(after: after) }
     override func face(bot: String) async -> Data? { nil }
+    override func answer(card: String, choice: String) async -> MobileActionFailure? {
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        state.update { view in
+            view.revision += 1
+            view.messages = view.messages.map { message in
+                guard var shown = message.card, shown.id == card else { return message }
+                let label = shown.choices.first { $0.id == choice }?.label
+                shown.choices = []
+                shown.other = false
+                shown.settled = label.map { "Answered: \($0)" } ?? "Answered"
+                var message = message
+                message.card = shown
+                return message
+            }
+        }
+        return nil
+    }
     override func stop() {}
 }
 

@@ -111,7 +111,7 @@
       "messages": [
         { "id": "f1", "role": "user", "text": "Upgrade Gradle to 9 and fix what breaks." },
         { "id": "f2", "role": "assistant", "step": "Ran ./gradlew build", "text": "The Android Gradle plugin in use doesn't support Gradle 9 yet." },
-        { "id": "f3", "role": "system", "text": "The turn failed: the model provider returned an error (rate limited). Try again in a minute." }
+        { "id": "f3", "role": "system", "step": "Provider error after 3/3 retries", "outcome": "failed", "text": "The model provider is rate limiting requests. Try again in a minute." }
       ]
     },
     "t-stopped": {
@@ -119,7 +119,7 @@
       "messages": [
         { "id": "s1", "role": "user", "text": "Draft the changelog for 0.4." },
         { "id": "s2", "role": "assistant", "text": "Started with the user-facing changes:\n\n- Phone pairing over IP\n- Bot chats on mobile" },
-        { "id": "s3", "role": "system", "text": "Stopped by you." }
+        { "id": "s3", "role": "system", "step": "Stopped", "outcome": "stopped", "text": "You stopped this turn before it finished." }
       ]
     },
     "t-empty": { "loaded": true, "messages": [] },
@@ -177,7 +177,19 @@
         { "id": "c2", "owner": false, "text": "Both builds passed. Android took 6 minutes, iOS 9. The iOS one warned about a deprecated API in the scanner; I opened an issue for it." },
         { "id": "c3", "owner": true, "text": "Nice. Can you draft the release notes?" },
         { "id": "c4", "owner": false, "text": "", "placeholder": "Photo · release-notes-draft.png" },
-        { "id": "c5", "owner": false, "text": "Here's a first draft. I'll tidy the wording next." }
+        { "id": "c5", "owner": false, "text": "Here's a first draft. I'll tidy the wording next." },
+        {
+          "id": "c6", "owner": false, "text": "",
+          "card": {
+            "kind": "ask", "id": "ask-1", "title": "Plusie asks",
+            "lines": ["Publish the release notes to the GitHub release now?"],
+            "choices": [
+              { "id": "yes", "label": "Publish now" },
+              { "id": "later", "label": "Wait until tomorrow", "detail": "I'll ask again at 9:00" }
+            ],
+            "other": true
+          }
+        }
       ]
     },
     "b-scout": {
