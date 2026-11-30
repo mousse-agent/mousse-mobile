@@ -260,13 +260,16 @@ impl LostReply {
         } else if request["method"] == "routed.orchestrator.sendAccepted" {
             json!({"t":"result","result":{"ok":true,"result":{"accepted":false}}})
         } else if request["method"] == "routed.thread.messageImage" {
-            let bytes = test_image_reply();
+            let bytes = test_image_reply(b"test picture bytes");
             json!({"t":"result","result":{"ok":true,"paged":{"id":"page","pages":1,"bytes":bytes.len(),"sha256":hex(&Sha256::digest(bytes))}}})
         } else if request["method"] == "routed.page" {
-            let mut bytes = test_image_reply();
-            if self.tamper_page.load(Ordering::Relaxed) {
-                bytes[0] ^= 1;
-            }
+            // Still valid JSON and base64, with the original length. Only
+            // the owner's advertised digest distinguishes this response.
+            let bytes = if self.tamper_page.load(Ordering::Relaxed) {
+                test_image_reply(b"fake picture bytes")
+            } else {
+                test_image_reply(b"test picture bytes")
+            };
             json!({"t":"result","result":{"ok":true,"result":{"data":Base64::encode_string(&bytes)}}})
         } else {
             panic!("unexpected request");
@@ -279,11 +282,8 @@ impl LostReply {
     }
 }
 
-fn test_image_reply() -> Vec<u8> {
-    serde_json::to_vec(
-        &json!({"ok":true,"result":{"data":Base64::encode_string(b"test picture bytes")}}),
-    )
-    .unwrap()
+fn test_image_reply(bytes: &[u8]) -> Vec<u8> {
+    serde_json::to_vec(&json!({"ok":true,"result":{"data":Base64::encode_string(bytes)}})).unwrap()
 }
 
 #[tokio::test]
