@@ -218,10 +218,11 @@ struct ThreadComposer: View {
     }
 
     /// Runs a `/command` the thread's computer offers, as desktop's window does, instead of sending it: typed in full
-    /// (`message`) or picked from the list (`picked`). Returns false for anything that should be sent as written.
-    private func runCommand(_ message: String, picked: String? = nil) -> Bool {
+    /// (`message`) or picked from the list (`picked`). Returns what to send instead: nil when the command was handled, the
+    /// text after `/steer` when no turn runs, and `message` itself for anything that is not a command.
+    private func runCommand(_ message: String, picked: String? = nil) -> String? {
         let found = picked == nil ? commands?.command(message) : nil
-        guard let name = picked ?? found?.item.name else { return false }
+        guard let name = picked ?? found?.item.name else { return message }
         let rest = found?.argument ?? ""
         let running = working && runId != nil && controls != nil
         switch name {
@@ -230,7 +231,7 @@ struct ThreadComposer: View {
         case "new":
             newThread?()
         case "skills":
-            return true
+            return nil
         case "steer":
             if rest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 notice = "Type what to tell the agent after /steer."
@@ -238,24 +239,28 @@ struct ThreadComposer: View {
                 steer(rest)
             } else {
                 // With no turn running, desktop sends the text as an ordinary message.
-                text = rest
-                return false
+                return rest
             }
-            return true
+            return nil
         default:
-            return false
+            return message
         }
         // A typed command is used up; a draft the list was opened over stays.
         if picked == nil || slashQuery(text: message) != nil { text = "" }
-        return true
+        return nil
     }
 
     private func send() {
-        if !pending && photos.isEmpty && runCommand(text) {
+        let message: String
+        if pending || !photos.isEmpty {
+            message = text
+        } else if let instead = runCommand(text) {
+            message = instead
+        } else {
             return
         }
         // A picked skill is written `@name`; it goes with the message as its skill, as on desktop.
-        let skill = pending ? nil : commands?.skill(in: text)
+        let skill = pending ? nil : commands?.skill(in: message)
         sending = true
         notice = nil
         sendTrace("tap")
@@ -266,7 +271,7 @@ struct ThreadComposer: View {
             } else if let skill {
                 reply = await composer.sendWithSkill(text: skill.text, photos: photos, skill: skill.skillId)
             } else {
-                reply = await composer.send(text: text, photos: photos)
+                reply = await composer.send(text: message, photos: photos)
             }
             sendTrace("finished")
             pending = composer.hasPending()

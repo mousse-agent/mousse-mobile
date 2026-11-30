@@ -188,38 +188,36 @@ internal fun ThreadComposer(
 
     /**
      * Runs a `/command` the thread's computer offers, as desktop's window does, instead of sending it: typed in full
-     * ([message]) or picked from the list ([picked]). Returns false for anything that should be sent as written.
+     * ([message]) or picked from the list ([picked]). Returns what to send instead: null when the command was handled,
+     * the text after `/steer` when no turn runs, and [message] itself for anything that is not a command.
      */
-    fun runCommand(message: String, picked: String? = null): Boolean {
+    fun runCommand(message: String, picked: String? = null): String? {
         val found = if (picked != null) null else commands?.command(message)
-        val name = picked ?: found?.item?.name ?: return false
+        val name = picked ?: found?.item?.name ?: return message
         val rest = found?.argument.orEmpty()
         val running = working && runId != null && controls != null
         when (name) {
             "stop" -> if (running) stop() else notice = "Nothing is running."
             "new" -> newThread?.invoke()
-            "skills" -> return true
+            "skills" -> return null
             "steer" -> {
                 if (rest.isBlank()) notice = "Type what to tell the agent after /steer."
                 else if (running) steer(rest)
                 // With no turn running, desktop sends the text as an ordinary message.
-                else {
-                    field = TextFieldValue(rest)
-                    return false
-                }
-                return true
+                else return rest
+                return null
             }
-            else -> return false
+            else -> return message
         }
         // A typed command is used up; a draft the list was opened over stays.
         if (picked == null || slashQuery(message) != null) field = TextFieldValue("")
-        return true
+        return null
     }
 
     fun send() {
-        if (!pending && photos.isEmpty() && runCommand(text)) return
+        val message = if (pending || photos.isNotEmpty()) text else runCommand(text) ?: return
         // A picked skill is written `@name`; it goes with the message as its skill, as on desktop.
-        val skill = if (pending) null else commands?.skillIn(text)
+        val skill = if (pending) null else commands?.skillIn(message)
         sending = true
         notice = null
         setSendTracing(android.util.Log.isLoggable("MousseSend", android.util.Log.DEBUG))
@@ -229,7 +227,7 @@ internal fun ThreadComposer(
                 val result = when {
                     pending -> composer.retry()
                     skill != null -> composer.sendWithSkill(skill.second, photos, skill.first)
-                    else -> composer.send(text, photos)
+                    else -> composer.send(message, photos)
                 }
                 pending = composer.hasPending()
                 sendTrace("finished")
