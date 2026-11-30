@@ -14,7 +14,7 @@ struct ThreadView: View {
     @State private var fullText: String?
     @State private var fullTextMissing = false
 
-    @State private var destination: String?
+    @State private var showingFiles = false
 
     private var workspace: MobileWorkspace {
         MobileWorkspace(sessions: sessions, computer: computer, thread: thread.id)
@@ -72,22 +72,15 @@ struct ThreadView: View {
             }
         }
         .background {
-            NavigationLink(isActive: Binding(
-                get: { destination != nil }, set: { if !$0 { destination = nil } }
-            )) {
-                if destination == "files" {
-                    WorkspaceFilesView(workspace: workspace)
-                } else {
-                    WorkspaceTerminalsView(workspace: workspace)
-                }
+            NavigationLink(isActive: $showingFiles) {
+                WorkspaceFilesView(workspace: workspace)
             } label: { EmptyView() }
         }
         .navigationTitle(thread.title)
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 Menu {
-                    Button("Files") { destination = "files" }
-                    Button("Terminals") { destination = "terminals" }
+                    Button("Files") { showingFiles = true }
                 } label: {
                     Label("Workspace", systemImage: "ellipsis.circle")
                 }
