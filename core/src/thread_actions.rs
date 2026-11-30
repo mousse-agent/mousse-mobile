@@ -6,6 +6,7 @@ use crate::{CallFailureKind, MobileSessions, PairingError};
 use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
+    future::{poll_fn, Future},
     sync::{Arc, Mutex},
 };
 use tokio::sync::watch;
@@ -152,6 +153,18 @@ impl MobileRequest {
     }
 }
 
+// UniFFI polls these futures on the Swift or Kotlin executor. Enter the
+// core's reactor for each poll, without holding a runtime guard across an await.
+async fn on_core_runtime<T>(future: impl Future<Output = T>) -> Result<T, RpcError> {
+    let runtime = crate::pairing::runtime().map_err(|_| RpcError::protocol())?;
+    let mut future = std::pin::pin!(future);
+    Ok(poll_fn(|context| {
+        let _guard = runtime.enter();
+        future.as_mut().poll(context)
+    })
+    .await)
+}
+
 fn expired_request() -> RpcError {
     rpc::refusal(
         &json!({"code":"expired","message":"These questions were already answered or expired."}),
@@ -239,9 +252,10 @@ impl MobileThreadActions {
         answers_request: Option<MobileRequest>,
     ) -> Result<(), MobileActionFailure> {
         let state = self.state.clone();
-        let result = self
-            .sessions
-            .call_app(&self.computer, true, |app| async move {
+        let result = on_core_runtime(self.sessions.call_app(
+            &self.computer,
+            true,
+            |app| async move {
                 if let Some(request) = answers_request {
                     if !state.borrow().requests.contains(&request) {
                         return Ok(Err(expired_request()));
@@ -273,9 +287,10 @@ impl MobileThreadActions {
                     }
                     result => Ok(result),
                 }
-            })
-            .await
-            .map_err(|failure| rpc::call_failure(failure.kind))??;
+            },
+        ))
+        .await?
+        .map_err(|failure| rpc::call_failure(failure.kind))??;
         if result["ok"] == false {
             let reason = result["message"]
                 .as_str()
@@ -304,19 +319,21 @@ impl MobileThreadActions {
     }
 
     pub async fn models(&self, revision: Option<String>) -> MobileModels {
-        let result = self
-            .sessions
-            .call_app(&self.computer, false, |app| async move {
+        let result = on_core_runtime(self.sessions.call_app(
+            &self.computer,
+            false,
+            |app| async move {
                 Ok(rpc::routed(
                     &app.transport,
                     "routed.composer.options",
                     json!({"threadId":self.thread}),
                 )
                 .await)
-            })
-            .await
-            .map_err(|failure| rpc::call_failure(failure.kind))
-            .and_then(|result| result);
+            },
+        ))
+        .await
+        .and_then(|result| result.map_err(|failure| rpc::call_failure(failure.kind)))
+        .and_then(|result| result);
         match result {
             Ok(value) => {
                 let choices = value["providers"]

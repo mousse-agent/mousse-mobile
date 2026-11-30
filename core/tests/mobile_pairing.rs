@@ -826,6 +826,35 @@ async fn wait_for_kind(sessions: &MobileSessions, pin: &str, kind: ComputerStatu
     .unwrap_or_else(|_| panic!("paired computer did not reach {kind:?}"));
 }
 
+// Match a native executor: the future must work on a thread with no Tokio context.
+async fn on_foreign_executor<T: Send + 'static>(
+    future: impl std::future::Future<Output = T> + Send + 'static,
+) -> T {
+    use std::task::{Context, Poll, Wake, Waker};
+    struct WakeThread(std::thread::Thread);
+    impl Wake for WakeThread {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+    let (send, receive) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let waker = Waker::from(Arc::new(WakeThread(std::thread::current())));
+        let mut context = Context::from_waker(&waker);
+        let mut future = std::pin::pin!(future);
+        loop {
+            match future.as_mut().poll(&mut context) {
+                Poll::Ready(value) => {
+                    let _ = send.send(value);
+                    break;
+                }
+                Poll::Pending => std::thread::park(),
+            }
+        }
+    });
+    timeout(WAIT, receive).await.unwrap().unwrap()
+}
+
 #[tokio::test]
 async fn thread_answers_send_once_and_refusals_keep_the_desktop_reason() {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
@@ -919,14 +948,12 @@ async fn thread_answers_send_once_and_refusals_keep_the_desktop_reason() {
             .into_iter()
             .collect()
     };
-    assert_eq!(
-        controls
-            .answer("question".into(), answer())
-            .await
-            .unwrap()
-            .kind,
-        CallFailureKind::MayHaveHappened
-    );
+    let foreign = controls.clone();
+    let selections = answer();
+    let lost =
+        on_foreign_executor(async move { foreign.answer("question".into(), selections).await })
+            .await;
+    assert_eq!(lost.unwrap().kind, CallFailureKind::MayHaveHappened);
     sessions.network_changed();
     desktop.check_hello().await;
     desktop.check_hello().await;
