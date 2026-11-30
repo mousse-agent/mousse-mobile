@@ -11,6 +11,19 @@
       ],
       "claimedAt": "2026-11-30T07:42:44.099Z",
       "expiresAt": "2026-11-30T09:42:44.099Z"
+    },
+    {
+      "task": "mobile-remote-routes",
+      "session": "Avarnics-Mac-mini.local-bdcd5c",
+      "machine": "Avarnics-Mac-mini.local",
+      "branch": "mobile-remote-routes",
+      "paths": [
+        "core",
+        "android",
+        "ios"
+      ],
+      "claimedAt": "2026-11-30T08:55:26.307Z",
+      "expiresAt": "2026-11-30T10:55:26.307Z"
     }
   ]
 }
