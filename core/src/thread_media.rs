@@ -168,7 +168,7 @@ impl MobileThreadMedia {
             params["after"] = previous.into();
             "routed.thread.messages"
         } else {
-            params = json!({"threadId":self.thread,"transcript":{"newest":1}});
+            params = json!({"threadId":self.thread,"transcript":true});
             "routed.thread.snapshot"
         };
         let result = read(&self.sessions, &self.computer, method, params)
