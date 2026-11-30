@@ -657,7 +657,7 @@ impl MobileComposer {
                 .await)
             })
             .await
-            .map_err(|error| (error.kind, None))
+            .map_err(|error| rpc_failure(rpc::call_failure(error.kind)))
             .and_then(|result| result);
         if let Err((kind, _)) = &result {
             if marker.is_file()
@@ -790,7 +790,7 @@ impl MobileComposer {
                     Ok(put(&app.transport, name, file, offset, item.size).await)
                 })
                 .await
-                .map_err(|error| (error.kind, None))?
+                .map_err(|error| rpc_failure(rpc::call_failure(error.kind)))?
                 .map_err(rpc_failure)?;
         }
         Ok(open)

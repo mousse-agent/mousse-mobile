@@ -174,7 +174,7 @@ struct ThreadView: View {
                         ScrollView(.horizontal) {
                             Text(code).font(.system(.body, design: .monospaced)).textSelection(.enabled)
                         }
-                        CopyButton("Copy code", text: code)
+                        CopyButton("Copy code", text: code.hasSuffix("\n") ? String(code.dropLast()) : code)
                     }
                 }
             }

@@ -422,7 +422,7 @@ impl Projection {
         let raw = value["text"].as_str().ok_or_else(RpcError::protocol)?;
         // The host appends a Markdown fallback after this UTF-16 offset. The native
         // transcript already renders its own placeholder for the referenced applet.
-        let words = if placeholder.is_some() {
+        let words = if placeholder.is_some() || card.is_some() {
             value["plainFrom"]
                 .as_u64()
                 .and_then(|offset| {

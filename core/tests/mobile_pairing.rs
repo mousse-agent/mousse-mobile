@@ -1247,13 +1247,15 @@ async fn bot_cards_answer_once_only_with_access_and_resolve_from_the_computer() 
         "ask",
         json!({"askId":"esc_1","title":"read files in ~/Invoices","note":"Only this folder.","status":"open"}),
     );
-    let question = bot_message(
+    // The desktop appends a plain-text fallback of the choices after `plainFrom`.
+    let mut question = bot_message(
         2,
-        "Which colour?",
+        "Which colour?\n\nBlue · Green",
         "question",
         json!({"questionId":"q_1","choices":[{"label":"Blue"},{"label":"Green","detail":"The darker one"}],
             "other":true,"status":"open"}),
     );
+    question["plainFrom"] = json!(13);
     let action = |status: &str| {
         bot_message(
             3,
@@ -1371,6 +1373,10 @@ async fn bot_cards_answer_once_only_with_access_and_resolve_from_the_computer() 
         .map(|row| row.card.clone().unwrap())
         .collect();
     assert!(view.messages.iter().all(|row| row.placeholder.is_none()));
+    assert_eq!(
+        view.messages[1].text, "Which colour?",
+        "the card replaces the text fallback"
+    );
     assert_eq!(
         cards.iter().map(|card| card.kind).collect::<Vec<_>>(),
         [
@@ -1518,6 +1524,8 @@ async fn a_removed_phone_says_so_and_pairs_again_after_forget() {
                 "net.info" => json!({"routed":{}}),
                 "routed.thread.snapshot" => json!({"ok":true,"result":{"thread":{"id":"thread"},
                     "messages":[],"pendingQuestions":[],"activeTurn":{"running":false},"turnState":{}}}),
+                "routed.projects.list" => json!({"ok":true,"result":{"projects":[]}}),
+                "routed.threads.list" => json!({"ok":true,"result":{"threads":[]}}),
                 method => panic!("unexpected RPC {method}"),
             };
             Some(json!({"t":"result","result":result}))
@@ -1550,6 +1558,13 @@ async fn a_removed_phone_says_so_and_pairs_again_after_forget() {
     }
     assert_eq!(view.failure, Some(CallFailureKind::AccessDenied));
     drop(thread);
+    // The computer's thread list says so too.
+    let lists = mousse_mobile_core::MobileLists::new(sessions.clone(), pin.clone()).unwrap();
+    let mut list = lists.current();
+    while list.reason.as_deref() != Some(removed) {
+        list = timeout(WAIT, lists.next(list.revision)).await.unwrap();
+    }
+    lists.stop();
 
     sessions.forget(pin.clone()).unwrap();
     assert!(sessions.statuses().computers.is_empty());

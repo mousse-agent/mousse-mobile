@@ -174,7 +174,7 @@ private fun MessageRow(row: MobileMessage, text: String, details: @Composable ()
                 text.split("```").forEachIndexed { index, block ->
                     if (block.isNotEmpty() && index % 2 == 1) {
                         Text(block.substringAfter('\n'), Modifier.horizontalScroll(rememberScrollState()), fontFamily = FontFamily.Monospace)
-                        CopyButton("Copy code") { block.substringAfter('\n') }
+                        CopyButton("Copy code") { block.substringAfter('\n').removeSuffix("\n") }
                     } else if (block.isNotEmpty()) {
                         Text(buildAnnotatedString {
                             var end = 0

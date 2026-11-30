@@ -277,7 +277,8 @@ async fn watch_lists(
                 Duration::from_secs(3)
             }
             Err(error) => {
-                show_failure(&send, error.kind, None);
+                let error = rpc::call_failure(error.kind);
+                show_failure(&send, error.kind(), error.reason());
                 Duration::from_secs(3)
             }
         };
