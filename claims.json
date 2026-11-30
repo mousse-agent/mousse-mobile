@@ -11,19 +11,6 @@
       ],
       "claimedAt": "2026-11-30T07:42:44.099Z",
       "expiresAt": "2026-11-30T09:42:44.099Z"
-    },
-    {
-      "task": "thread-view",
-      "session": "Avarnics-Mac-mini.local-5ac28c",
-      "machine": "Avarnics-Mac-mini.local",
-      "branch": "thread-view",
-      "paths": [
-        "core",
-        "ios",
-        "android"
-      ],
-      "claimedAt": "2026-11-30T09:49:44.480Z",
-      "expiresAt": "2026-11-30T11:49:44.480Z"
     }
   ]
 }
