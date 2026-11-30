@@ -27,6 +27,7 @@ pub struct MobileThreadRow {
 pub struct MobileThreadList {
     pub revision: u64,
     pub loaded: bool,
+    pub model_revision: Option<String>,
     pub threads: Vec<MobileThreadRow>,
     pub failure: Option<CallFailureKind>,
     pub reason: Option<String>,
@@ -77,11 +78,13 @@ fn publish(
     threads: Vec<MobileThreadRow>,
     failure: Option<CallFailureKind>,
     reason: Option<&str>,
+    model_revision: Option<String>,
 ) {
     send.send_if_modified(|state| {
         let next = MobileThreadList {
             revision: state.revision,
             loaded,
+            model_revision,
             threads,
             failure,
             reason: reason.map(str::to_owned),
@@ -247,7 +250,7 @@ async fn watch_lists(
         let delay = match active {
             Ok(Ok(Read::Poll(rows))) => {
                 resume = Resume::default();
-                publish(&send, true, rows, None, None);
+                publish(&send, true, rows, None, None, None);
                 Duration::from_secs(10)
             }
             Ok(Ok(Read::Stream(binding, head, channel))) => {
@@ -311,6 +314,7 @@ async fn watch_lists(
                     Vec::new(),
                     Some(CallFailureKind::Offline),
                     None,
+                    None,
                 );
             }
         }
@@ -330,7 +334,14 @@ fn show_failure(
         old.threads.clear();
         old.loaded = false;
     }
-    publish(send, old.loaded, old.threads, Some(kind), reason);
+    publish(
+        send,
+        old.loaded,
+        old.threads,
+        Some(kind),
+        reason,
+        old.model_revision,
+    );
 }
 
 async fn follow(
@@ -375,7 +386,7 @@ async fn follow(
                 caught = true;
                 let old = send.borrow().clone();
                 if old.loaded {
-                    publish(send, true, old.threads, None, None);
+                    publish(send, true, old.threads, None, None, old.model_revision);
                 }
             }
             "snapshotRequired" if !recovering => {
@@ -421,22 +432,24 @@ async fn follow(
                             &snapshot["status"],
                             &snapshot["chats"],
                         )?;
+                        let models = snapshot["models"].as_str().map(str::to_owned);
                         if recovering {
-                            snapshot_rows = Some(projected);
+                            snapshot_rows = Some((projected, models));
                         } else {
                             *checkpoint = cursor;
-                            publish(send, true, projected, None, None);
+                            publish(send, true, projected, None, None, models);
                         }
                     }
                 }
                 if done {
                     let target = snapshot_target.take().unwrap();
-                    let projected = snapshot_rows.take().ok_or_else(RpcError::protocol)?;
+                    let (projected, models) =
+                        snapshot_rows.take().ok_or_else(RpcError::protocol)?;
                     if target != cursor {
                         return Err(RpcError::protocol());
                     }
                     *checkpoint = target;
-                    publish(send, true, projected, None, None);
+                    publish(send, true, projected, None, None, models);
                     channel.send(binding.subscribe(target)).await?;
                     recovering = false;
                 }

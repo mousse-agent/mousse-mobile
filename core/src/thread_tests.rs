@@ -129,3 +129,49 @@ fn checks_snapshot_integrity_and_treats_wire_vectors_as_framing_only() {
         }
     }
 }
+
+#[test]
+fn a_live_request_is_cleared_and_cannot_move_between_threads() {
+    let mut state = Projection::default();
+    state.install(&snapshot(json!([])), "thread-1").unwrap();
+    let request = json!({
+        "requestId":"request-1","threadId":"thread-1",
+        "approval":{"answerPath":"live","reason":"Needs access"},
+        "questions":[{"id":"permission","prompt":"Run: pwd","options":[
+            {"id":"allow","label":"Approve once","decision":"allow","scope":"once"},
+            {"id":"always","label":"Always for this thread","decision":"allow","scope":"always"},
+            {"id":"reject","label":"Deny","decision":"reject"}
+        ]}]
+    });
+    let mut foreign = request.clone();
+    foreign["threadId"] = json!("thread-2");
+    foreign["requestId"] = json!("foreign");
+    state
+        .event(
+            &event("questions.updated", json!({"pending":[request,foreign]})),
+            "thread-1",
+            true,
+        )
+        .unwrap();
+    assert_eq!(state.requests.len(), 1);
+    let card = &state.requests[0];
+    assert!(card.approval);
+    assert_eq!(card.questions[0].prompt, "Run: pwd");
+    assert_eq!(card.notes, ["Needs access"]);
+    assert_eq!(
+        card.questions[0]
+            .options
+            .iter()
+            .map(|o| o.id.as_str())
+            .collect::<Vec<_>>(),
+        ["allow", "reject"]
+    );
+    state
+        .event(
+            &event("questions.updated", json!({"pending":[]})),
+            "thread-1",
+            true,
+        )
+        .unwrap();
+    assert!(state.requests.is_empty());
+}

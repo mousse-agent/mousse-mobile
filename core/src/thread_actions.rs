@@ -1,0 +1,435 @@
+use super::{
+    rpc::{self, RpcError},
+    MobileConversation, MobileLists,
+};
+use crate::{CallFailureKind, MobileSessions, PairingError};
+use serde_json::{json, Value};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{Arc, Mutex},
+};
+use tokio::sync::watch;
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct MobileOption {
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct MobileQuestion {
+    pub id: String,
+    pub prompt: String,
+    pub multiple: bool,
+    pub options: Vec<MobileOption>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct MobileRequest {
+    pub id: String,
+    pub approval: bool,
+    pub notes: Vec<String>,
+    pub questions: Vec<MobileQuestion>,
+}
+
+impl MobileRequest {
+    pub(super) fn list(value: &Value, thread: &str) -> Vec<Self> {
+        value
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|row| row["threadId"].is_null() || row["threadId"] == thread)
+            .take(64)
+            .filter_map(Self::parse)
+            .collect()
+    }
+
+    fn parse(row: &Value) -> Option<Self> {
+        let id = row["requestId"].as_str()?.to_owned();
+        // An oversized prompt is never shortened on an actionable approval card.
+        if serde_json::to_vec(row).ok()?.len() > 128 * 1024 {
+            return None;
+        }
+        let items = row["questions"].as_array()?;
+        let approval = row.get("approval").is_some_and(Value::is_object)
+            || items.iter().any(|q| {
+                q["options"]
+                    .as_array()
+                    .is_some_and(|options| options.iter().any(|o| o["decision"].is_string()))
+            });
+        if items.is_empty() || items.len() > 32 {
+            return None;
+        }
+        let mut ids = HashSet::new();
+        let questions = items
+            .iter()
+            .map(|q| {
+                let id = q["id"].as_str()?;
+                if !ids.insert(id) {
+                    return None;
+                }
+                let options = q["options"].as_array()?;
+                if options.len() > 64 {
+                    return None;
+                }
+                Some(MobileQuestion {
+                    id: id.into(),
+                    prompt: q["prompt"].as_str()?.into(),
+                    multiple: q["allowMultiple"] == true && !approval,
+                    options: options
+                        .iter()
+                        .filter(|o| o["scope"] != "always")
+                        .map(|o| {
+                            Some(MobileOption {
+                                id: o["id"].as_str()?.into(),
+                                label: o["label"].as_str()?.into(),
+                            })
+                        })
+                        .collect::<Option<_>>()?,
+                })
+            })
+            .collect::<Option<_>>()?;
+        let mut notes = Vec::new();
+        let info = &row["approval"];
+        if let Some(reason) = info["reason"].as_str() {
+            notes.push(reason.to_owned());
+        }
+        if info["answerPath"] == "continue" {
+            let tools = info["uncertainTools"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", ");
+            let tools = if tools.is_empty() { "a tool" } else { &tools };
+            if info["uncertain"] == true {
+                notes.push(format!("The agent's process ended; {tools} may already have run. Approve or deny to continue the thread."));
+            } else {
+                notes.push(
+                    "The agent's process ended. Approve or deny to continue the thread.".into(),
+                );
+            }
+            if let Some(total) = info["total"].as_u64().filter(|&total| total > 1) {
+                let answered = info["answered"].as_u64().unwrap_or(0);
+                notes.push(format!(
+                    "{answered} of {total} answered. The thread continues once all are."
+                ));
+            }
+        }
+        Some(Self {
+            id,
+            approval,
+            notes,
+            questions,
+        })
+    }
+
+    fn answers(&self, selections: HashMap<String, Vec<String>>) -> Option<Value> {
+        if selections.len() != self.questions.len() {
+            return None;
+        }
+        let mut answers = serde_json::Map::new();
+        for q in &self.questions {
+            let values = selections.get(&q.id)?;
+            if values.is_empty()
+                || values.iter().any(|v| v.trim().is_empty())
+                || (!q.multiple && values.len() != 1)
+                || (self.approval && !q.options.iter().any(|o| o.id == values[0]))
+            {
+                return None;
+            }
+            answers.insert(
+                q.id.clone(),
+                if q.multiple {
+                    json!(values)
+                } else {
+                    json!(values[0])
+                },
+            );
+        }
+        Some(Value::Object(answers))
+    }
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct MobileActionFailure {
+    pub kind: CallFailureKind,
+    pub reason: String,
+}
+
+impl MobileActionFailure {
+    fn new(kind: CallFailureKind, reason: &str) -> Self {
+        Self {
+            kind,
+            reason: reason.into(),
+        }
+    }
+}
+
+impl From<RpcError> for MobileActionFailure {
+    fn from(error: RpcError) -> Self {
+        let kind = error.kind();
+        Self::new(
+            kind,
+            error.message().unwrap_or(match kind {
+                CallFailureKind::Connecting => "Connecting…",
+                CallFailureKind::Offline => "This computer is offline.",
+                CallFailureKind::Busy => "This computer is busy.",
+                CallFailureKind::DidNotAnswer => "This computer didn’t answer.",
+                CallFailureKind::AccessDenied => "Access denied.",
+                CallFailureKind::UpdateNeeded => "This computer needs an update.",
+                CallFailureKind::MayHaveHappened => "The action may have happened.",
+            }),
+        )
+    }
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct MobileModel {
+    pub id: String,
+    pub label: String,
+    pub provider: String,
+    pub instance: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, uniffi::Record)]
+pub struct MobileModels {
+    pub revision: Option<String>,
+    pub choices: Vec<MobileModel>,
+    pub failure: Option<MobileActionFailure>,
+}
+
+#[derive(uniffi::Object)]
+pub struct MobileThreadActions {
+    sessions: Arc<MobileSessions>,
+    computer: String,
+    thread: String,
+    state: watch::Receiver<MobileConversation>,
+    submitted: Mutex<HashSet<String>>,
+}
+
+impl MobileThreadActions {
+    pub(super) fn new(
+        sessions: Arc<MobileSessions>,
+        computer: String,
+        thread: String,
+        state: watch::Receiver<MobileConversation>,
+    ) -> Self {
+        Self {
+            sessions,
+            computer,
+            thread,
+            state,
+            submitted: Mutex::default(),
+        }
+    }
+
+    async fn write(
+        &self,
+        method: &'static str,
+        args: Value,
+        id: String,
+        answers_request: Option<String>,
+    ) -> Result<(), MobileActionFailure> {
+        let state = self.state.clone();
+        let result = self.sessions.call_app(&self.computer, true, |app| async move {
+            if answers_request.as_ref().is_some_and(|id| !state.borrow().requests.iter().any(|r| &r.id == id)) {
+                return Ok(Err(rpc::refusal(&json!({"code":"expired","message":"These questions were already answered or expired."}))));
+            }
+            match rpc::routed_call(&app.transport, method, args, Some(&id)).await {
+                Err(RpcError::App(super::AppError::Net(error))) => Err(error),
+                Err(RpcError::App(super::AppError::Protocol)) => Ok(Err(rpc::call_failure(CallFailureKind::MayHaveHappened))),
+                result => Ok(result),
+            }
+        }).await.map_err(|failure| rpc::call_failure(failure.kind))??;
+        if result["ok"] == false {
+            let reason = result["message"]
+                .as_str()
+                .or_else(|| result["error"].as_str())
+                .unwrap_or_else(|| match result["reason"].as_str() {
+                    Some("already_answered") => "Already answered on another device.",
+                    Some("cancelled") => "This request was closed.",
+                    _ if method == "routed.orchestrator.answerQuestions" => {
+                        "These questions were already answered or expired."
+                    }
+                    _ => "This computer refused the action.",
+                });
+            return Err(MobileActionFailure::new(
+                CallFailureKind::DidNotAnswer,
+                reason,
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[uniffi::export]
+impl MobileThreadActions {
+    pub fn watch_catalog(&self) -> Result<Arc<MobileLists>, PairingError> {
+        MobileLists::new(self.sessions.clone(), self.computer.clone())
+    }
+
+    pub async fn models(&self, revision: Option<String>) -> MobileModels {
+        let result = self
+            .sessions
+            .call_app(&self.computer, false, |app| async move {
+                Ok(rpc::routed(
+                    &app.transport,
+                    "routed.composer.options",
+                    json!({"threadId":self.thread}),
+                )
+                .await)
+            })
+            .await
+            .map_err(|failure| rpc::call_failure(failure.kind))
+            .and_then(|result| result);
+        match result {
+            Ok(value) => {
+                let choices = value["providers"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|provider| {
+                        provider["models"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(move |model| {
+                                let id = model["id"].as_str()?;
+                                Some(MobileModel {
+                                    id: id.into(),
+                                    label: format!(
+                                        "{} · {}",
+                                        provider["label"].as_str().unwrap_or_default(),
+                                        model["label"].as_str().unwrap_or(id)
+                                    ),
+                                    provider: provider["id"].as_str()?.into(),
+                                    instance: provider["instanceId"].as_str().map(str::to_owned),
+                                })
+                            })
+                    })
+                    .collect();
+                MobileModels {
+                    revision,
+                    choices,
+                    failure: None,
+                }
+            }
+            Err(error) => MobileModels {
+                revision,
+                failure: Some(error.into()),
+                ..Default::default()
+            },
+        }
+    }
+
+    pub async fn answer(
+        &self,
+        request: String,
+        selections: HashMap<String, Vec<String>>,
+    ) -> Option<MobileActionFailure> {
+        self.answer_once(request, selections).await.err()
+    }
+
+    pub async fn stop_turn(&self, run: String) -> Option<MobileActionFailure> {
+        self.run_action(run, None).await.err()
+    }
+
+    pub async fn steer(&self, run: String, text: String) -> Option<MobileActionFailure> {
+        self.run_action(run, Some(text)).await.err()
+    }
+
+    pub async fn set_model(
+        &self,
+        model: MobileModel,
+        revision: Option<u64>,
+    ) -> Option<MobileActionFailure> {
+        async {
+            let id = rpc::request_id()?;
+            let mut model_json = json!({"model": model.id, "llmProvider": model.provider});
+            if let Some(instance) = model.instance {
+                model_json["instanceId"] = json!(instance);
+            }
+            let mut args = json!({"threadId":self.thread, "model":model_json});
+            if let Some(revision) = revision {
+                args["ifRevision"] = json!(revision);
+            }
+            self.write("routed.threads.setModel", args, id, None).await
+        }
+        .await
+        .err()
+    }
+}
+
+impl MobileThreadActions {
+    async fn answer_once(
+        &self,
+        request: String,
+        selections: HashMap<String, Vec<String>>,
+    ) -> Result<(), MobileActionFailure> {
+        let current = self
+            .state
+            .borrow()
+            .requests
+            .iter()
+            .find(|row| row.id == request)
+            .cloned()
+            .ok_or_else(|| {
+                MobileActionFailure::new(
+                    CallFailureKind::DidNotAnswer,
+                    "These questions were already answered or expired.",
+                )
+            })?;
+        let answers = current.answers(selections).ok_or_else(|| {
+            MobileActionFailure::new(
+                CallFailureKind::DidNotAnswer,
+                "Choose an answer for each question.",
+            )
+        })?;
+        let id = rpc::request_id()?;
+        if !self.submitted.lock().unwrap().insert(request.clone()) {
+            return Err(MobileActionFailure::new(
+                CallFailureKind::MayHaveHappened,
+                "Your answer was already sent.",
+            ));
+        }
+        self.write(
+            "routed.orchestrator.answerQuestions",
+            json!({"threadId":self.thread,"requestId":request,"answers":answers}),
+            id,
+            Some(request),
+        )
+        .await
+    }
+
+    async fn run_action(
+        &self,
+        run: String,
+        text: Option<String>,
+    ) -> Result<(), MobileActionFailure> {
+        if !self.state.borrow().working || self.state.borrow().run_id.as_deref() != Some(&run) {
+            return Err(MobileActionFailure::new(
+                CallFailureKind::DidNotAnswer,
+                "This turn has ended.",
+            ));
+        }
+        let id = rpc::request_id()?;
+        let mut args = json!({"threadId":self.thread,"runId":run,"clientRequestId":id});
+        let method = match text {
+            Some(text) => {
+                let text = text.trim();
+                if text.is_empty() {
+                    return Err(MobileActionFailure::new(
+                        CallFailureKind::DidNotAnswer,
+                        "Write the guidance first.",
+                    ));
+                }
+                args["text"] = json!(text);
+                "routed.orchestrator.steer"
+            }
+            None => "routed.orchestrator.abort",
+        };
+        self.write(method, args, id, None).await
+    }
+}

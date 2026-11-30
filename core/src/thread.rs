@@ -2,7 +2,7 @@ use super::{
     lists::has_stream,
     records::{Assembler, Binding, Cursor},
     rpc::{self, RpcError},
-    Channel,
+    Channel, MobileRequest, MobileThreadActions,
 };
 use crate::{pairing::runtime, CallFailureKind, MobileSessions, PairingError};
 use serde_json::{json, Value};
@@ -34,6 +34,10 @@ pub struct MobileConversation {
     pub loaded: bool,
     pub messages: Vec<MobileMessage>,
     pub working: bool,
+    pub run_id: Option<String>,
+    pub requests: Vec<MobileRequest>,
+    pub settings_revision: Option<u64>,
+    pub model_id: Option<String>,
     pub has_earlier: bool,
     pub viewing_history: bool,
     pub failure: Option<CallFailureKind>,
@@ -48,6 +52,7 @@ enum Navigate {
 #[derive(uniffi::Object)]
 pub struct MobileThread {
     updates: watch::Receiver<MobileConversation>,
+    controls: Arc<MobileThreadActions>,
     navigation: mpsc::Sender<Navigate>,
     stop: watch::Sender<bool>,
 }
@@ -63,12 +68,23 @@ impl MobileThread {
         let (send, updates) = watch::channel(MobileConversation::default());
         let (navigation, actions) = mpsc::channel(1);
         let (stop, cancelled) = watch::channel(false);
+        let controls = Arc::new(MobileThreadActions::new(
+            sessions.clone(),
+            computer.clone(),
+            thread.clone(),
+            updates.clone(),
+        ));
         runtime()?.spawn(run(sessions, computer, thread, send, actions, cancelled));
         Ok(Arc::new(Self {
             updates,
+            controls,
             navigation,
             stop,
         }))
+    }
+
+    pub fn controls(&self) -> Arc<MobileThreadActions> {
+        self.controls.clone()
     }
 
     pub fn current(&self) -> MobileConversation {
@@ -212,6 +228,10 @@ struct Projection {
     volatile: Vec<MobileMessage>,
     loaded: bool,
     working: bool,
+    run_id: Option<String>,
+    requests: Vec<MobileRequest>,
+    settings_revision: Option<u64>,
+    model_id: Option<String>,
     failure: Option<CallFailureKind>,
     reason: Option<String>,
 }
@@ -225,9 +245,17 @@ impl Projection {
         self.volatile.clear();
         self.loaded = true;
         self.working = value["activeTurn"]["running"] == true;
+        self.run_id = value["turnState"]["turnId"].as_str().map(str::to_owned);
+        self.requests = MobileRequest::list(&value["pendingQuestions"], thread);
+        self.metadata(&value["thread"]);
         self.failure = None;
         self.reason = None;
         Ok(())
+    }
+
+    fn metadata(&mut self, row: &Value) {
+        self.settings_revision = Some(row["settingsRevision"].as_u64().unwrap_or(0));
+        self.model_id = row["modelOverride"]["model"].as_str().map(str::to_owned);
     }
 
     fn event(&mut self, value: &Value, thread: &str, volatile: bool) -> Result<(), RpcError> {
@@ -279,8 +307,33 @@ impl Projection {
                     }
                 }
             }
+            Some("questions.updated") => {
+                self.requests = MobileRequest::list(&data["pending"], thread)
+            }
+            Some("thread.metadata") if data["thread"]["id"] == thread => {
+                self.metadata(&data["thread"])
+            }
+            Some("turn.state") => {
+                self.run_id = data["turnId"].as_str().map(str::to_owned);
+                self.working = matches!(
+                    data["phase"].as_str(),
+                    Some(
+                        "queued"
+                            | "thinking"
+                            | "tool_running"
+                            | "streaming"
+                            | "finalizing"
+                            | "awaiting_input"
+                            | "steering"
+                            | "running"
+                    )
+                );
+            }
             Some("turn.started") => self.working = true,
-            Some("turn.completed" | "turn.interrupted" | "turn.aborted") => self.working = false,
+            Some("turn.completed" | "turn.interrupted" | "turn.aborted") => {
+                self.working = false;
+                self.run_id = None;
+            }
             _ => {}
         }
         Ok(())
@@ -318,6 +371,10 @@ impl Projection {
                 revision: old.revision,
                 loaded: self.loaded,
                 working: self.working,
+                run_id: self.run_id.clone(),
+                requests: self.requests.clone(),
+                settings_revision: self.settings_revision,
+                model_id: self.model_id.clone(),
                 messages: rows[start..]
                     .iter()
                     .copied()
@@ -351,6 +408,8 @@ impl Projection {
             *self = Self::default();
         }
         self.working = false;
+        self.run_id = None;
+        self.requests.clear();
         self.volatile.clear();
         self.failure = Some(kind);
         self.reason = reason.map(str::to_owned);
@@ -472,6 +531,9 @@ async fn run(
                     &thread,
                 )
                 .await;
+                state.requests.clear();
+                state.run_id = None;
+                state.publish(&send);
                 // The subscription ends before releasing its allocation. A disconnected host
                 // expires its lease itself.
                 let _ = time::timeout(
@@ -568,7 +630,7 @@ async fn follow(
                 return Ok(());
             }
             _ = &mut deadline, if !caught => return Err(rpc::call_failure(CallFailureKind::DidNotAnswer)),
-            _ = tick.tick(), if dirty => { state.publish(send); dirty = false; continue; }
+            _ = tick.tick(), if dirty && caught => { state.publish(send); dirty = false; continue; }
             Some(action) = actions.recv(), if caught => {
                 if let Err(error) = navigate(action, state, sessions, computer, thread).await {
                     if error.needs_snapshot() { state.history = None; return Err(error); }
@@ -592,6 +654,9 @@ async fn follow(
                 state.publish(send);
             }
             "snapshotRequired" if !recovering => {
+                state.requests.clear();
+                state.run_id = None;
+                state.publish(send);
                 Cursor::parse(&frame.header["head"])?;
                 recovering = true;
                 caught = false;
@@ -663,8 +728,14 @@ async fn follow(
                 }
             }
             "delta" if caught => {
-                state.event(&frame.header["data"], thread, true)?;
-                dirty = true;
+                let event = &frame.header["data"];
+                state.event(event, thread, true)?;
+                if event["type"] == "questions.updated" {
+                    state.publish(send);
+                    dirty = false;
+                } else {
+                    dirty = true;
+                }
             }
             "error" | "end" => return Err(rpc::refusal(&frame.header["error"])),
             _ => return Err(RpcError::protocol()),

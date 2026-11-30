@@ -5,7 +5,7 @@
 use base64ct::{Base64, Encoding};
 use mousse_mobile_core::{
     CallFailureKind, ComputerStatusKind, IdentityError, InvitationArrival, MobileComposer,
-    MobileIdentity, MobilePairing, MobileSessions, PairingAttempt, PairingError, PairingStep,
+    MobileIdentity, MobilePairing, MobileSessions, MobileThread, PairingAttempt, PairingError, PairingStep,
     PlatformIdentitySigner,
 };
 use mousse_net_core::{
@@ -80,6 +80,47 @@ impl Drop for Phone {
     }
 }
 
+#[derive(Clone)]
+enum RpcFixture {
+    Send(Arc<LostReply>),
+    Actions(Arc<dyn Fn(Value) -> Option<Value> + Send + Sync>),
+}
+
+impl RpcFixture {
+    async fn handle(&self, stream: mousse_net_io::MuxStream) {
+        if let Self::Send(fixture) = self {
+            fixture.handle(stream).await;
+            return;
+        }
+        let Self::Actions(fixture) = self else { unreachable!() };
+        let (mut reader, writer) = stream.split();
+        if let Some(reply) = fixture(read_rpc(&mut reader).await) {
+            write_rpc(&writer, reply).await;
+        }
+        writer.finish();
+    }
+}
+
+async fn read_rpc(reader: &mut mousse_net_io::StreamReader) -> Value {
+    let mut frame = Vec::new();
+    loop {
+        frame.extend(reader.read().await.unwrap().unwrap());
+        if frame.len() >= 4 {
+            let size = u32::from_be_bytes(frame[..4].try_into().unwrap()) as usize;
+            if frame.len() == size + 4 {
+                return serde_json::from_slice(&frame[4..]).unwrap();
+            }
+        }
+    }
+}
+
+async fn write_rpc(writer: &mousse_net_io::StreamWriter, reply: Value) {
+    let reply = serde_json::to_vec(&reply).unwrap();
+    let mut encoded = (reply.len() as u32).to_be_bytes().to_vec();
+    encoded.extend(reply);
+    writer.write(&encoded).await.unwrap();
+}
+
 struct Desktop {
     host: Host,
     address: SocketAddr,
@@ -100,7 +141,7 @@ impl Desktop {
         Self::with_rpc(answer, None).await
     }
 
-    async fn with_rpc(answer: &'static [u8], rpc: Option<Arc<LostReply>>) -> Self {
+    async fn with_rpc(answer: &'static [u8], rpc: Option<RpcFixture>) -> Self {
         let signer = Arc::new(SoftwareKey::generate(&mut os_rng()));
         let (host, events) = Host::new(
             signer,
@@ -225,16 +266,7 @@ impl LostReply {
     async fn handle(&self, stream: mousse_net_io::MuxStream) {
         assert_eq!(stream.label(), "mousse.rpc");
         let (mut reader, writer) = stream.split();
-        let mut frame = Vec::new();
-        let request: Value = loop {
-            frame.extend(reader.read().await.unwrap().unwrap());
-            if frame.len() >= 4 {
-                let size = u32::from_be_bytes(frame[..4].try_into().unwrap()) as usize;
-                if frame.len() == size + 4 {
-                    break serde_json::from_slice(&frame[4..]).unwrap();
-                }
-            }
-        };
+        let request = read_rpc(&mut reader).await;
         if request["method"] == "routed.orchestrator.send" {
             assert_eq!(request["id"], request["params"]["clientRequestId"]);
             assert!(request["idem"]
@@ -274,10 +306,7 @@ impl LostReply {
         } else {
             panic!("unexpected request");
         };
-        let reply = serde_json::to_vec(&reply).unwrap();
-        let mut encoded = (reply.len() as u32).to_be_bytes().to_vec();
-        encoded.extend(reply);
-        writer.write(&encoded).await.unwrap();
+        write_rpc(&writer, reply).await;
         writer.finish();
     }
 }
@@ -296,7 +325,7 @@ async fn lost_send_reply_is_recovered_after_cold_open_without_a_second_host_writ
     let rpc = Arc::new(LostReply::default());
     let mut desktop = Desktop::with_rpc(
         br#"{"t":"hello","proto":1,"name":"Desktop","features":["one-way"]}"#,
-        Some(rpc.clone()),
+        Some(RpcFixture::Send(rpc.clone())),
     )
     .await;
     let ticket = desktop.ticket(InvitationKind::InPerson, vec!["mdns:pair-instance".into()]);
@@ -795,4 +824,134 @@ async fn wait_for_kind(sessions: &MobileSessions, pin: &str, kind: ComputerStatu
     })
     .await
     .unwrap_or_else(|_| panic!("paired computer did not reach {kind:?}"));
+}
+
+#[tokio::test]
+async fn thread_answers_send_once_and_refusals_keep_the_desktop_reason() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+    let pending_approval = Arc::new(AtomicBool::new(true));
+    let answer_writes = Arc::new(AtomicUsize::new(0));
+    let mut desktop = Desktop::with_rpc(
+        br#"{"t":"hello","proto":1,"name":"Desktop","features":["one-way"],"role":"owner"}"#,
+        Some(RpcFixture::Actions(Arc::new({
+            let pending = pending_approval.clone();
+            let writes = answer_writes.clone();
+            move |call| {
+                let result = match call["method"].as_str().unwrap() {
+                    "net.info" => json!({"routed":{}}),
+                    "routed.thread.snapshot" => {
+                        let mut requests = vec![json!({
+                            "requestId":"question","questions":[{"id":"color","prompt":"Which color?",
+                                "options":[{"id":"blue","label":"Blue"}]}]
+                        })];
+                        if pending.load(SeqCst) {
+                            requests.push(json!({"requestId":"approval","approval":{"answerPath":"live"},
+                                "questions":[{"id":"permission","prompt":"Run the command?",
+                                    "options":[{"id":"allow","label":"Approve","decision":"allow"}]}]}));
+                        }
+                        json!({"ok":true,"result":{"thread":{"id":"test-thread"},
+                            "pendingQuestions":requests,"messages":[],"activeTurn":{"running":true},
+                            "turnState":{"turnId":"run-1","phase":"thinking"}}})
+                    }
+                    "routed.orchestrator.answerQuestions" => {
+                        writes.fetch_add(1, SeqCst);
+                        assert!(call["idem"].is_string());
+                        assert_eq!(call["params"], json!({"threadId":"test-thread",
+                            "requestId":"question","answers":{"color":"blue"}}));
+                        return None; // The host receives the write but its reply is lost.
+                    }
+                    "routed.orchestrator.abort" => {
+                        assert_eq!(call["params"]["runId"], "run-1");
+                        assert_eq!(call["params"]["clientRequestId"], call["idem"]);
+                        json!({"ok":false,"error":{"code":"forbidden","message":"This device has read access only."}})
+                    }
+                    method => panic!("unexpected RPC {method}"),
+                };
+                Some(json!({"t":"result","result":result}))
+            }
+        }))),
+    ).await;
+    let phone = Phone::new();
+    let identity = phone.identity();
+    let sessions = MobileSessions::new(identity.clone(), "Phone".into()).unwrap();
+    sessions.set_foreground(true).unwrap();
+    let engine = MobilePairing::new(identity).unwrap();
+    let qr = desktop.ticket(InvitationKind::InPerson, vec!["mdns:actions".into()]);
+    let attempt = engine
+        .start_invitation(qr, InvitationArrival::InAppScan, "Phone".into())
+        .unwrap();
+    attempt.update_discovery("actions".into(), vec![desktop.address.to_string()]);
+    let request = desktop
+        .event(|event| match event {
+            HostEvent::ApprovalRequested(request) => Some(request),
+            _ => None,
+        })
+        .await;
+    desktop.host.approve(&request).unwrap();
+    observe(&attempt, |step| {
+        matches!(
+            step,
+            PairingStep::Paired {
+                session_error: None,
+                ..
+            }
+        )
+    })
+    .await;
+    let pin = hex(desktop.host.identity().as_bytes());
+    wait_online(&sessions, &pin).await;
+    let thread = MobileThread::new(sessions.clone(), pin.clone(), "test-thread".into()).unwrap();
+    let view = timeout(WAIT, thread.next(0)).await.unwrap();
+    assert_eq!(view.requests.len(), 2);
+    let controls = thread.controls();
+    let answer = || {
+        [("color".into(), vec!["blue".into()])]
+            .into_iter()
+            .collect()
+    };
+    assert_eq!(
+        controls
+            .answer("question".into(), answer())
+            .await
+            .unwrap()
+            .kind,
+        CallFailureKind::MayHaveHappened
+    );
+    sessions.network_changed();
+    desktop.check_hello().await;
+    desktop.check_hello().await;
+    desktop.check_hello().await;
+    wait_online(&sessions, &pin).await;
+    assert_eq!(
+        controls
+            .answer("question".into(), answer())
+            .await
+            .unwrap()
+            .reason,
+        "Your answer was already sent."
+    );
+    assert_eq!(answer_writes.load(SeqCst), 1);
+
+    pending_approval.store(false, SeqCst);
+    let mut view = thread.current();
+    while view.requests.len() != 1 {
+        view = timeout(WAIT, thread.next(view.revision)).await.unwrap();
+    }
+    let failure = controls
+        .answer(
+            "approval".into(),
+            [("permission".into(), vec!["allow".into()])]
+                .into_iter()
+                .collect(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        failure.reason,
+        "These questions were already answered or expired."
+    );
+    assert_eq!(answer_writes.load(SeqCst), 1);
+    let refusal = controls.stop_turn("run-1".into()).await.unwrap();
+    assert_eq!(refusal.kind, CallFailureKind::AccessDenied);
+    assert_eq!(refusal.reason, "This device has read access only.");
 }
