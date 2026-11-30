@@ -102,7 +102,7 @@ impl Book {
 /// Foreground-only, caller-only sessions to saved computers.
 #[derive(uniffi::Object)]
 pub struct MobileSessions {
-    identity: Arc<MobileIdentity>,
+    pub(crate) identity: Arc<MobileIdentity>,
     caller: Arc<Caller>,
     name: String,
     book: Arc<Book>,
@@ -267,6 +267,21 @@ impl MobileSessions {
         F: FnOnce(Arc<AppConnection>) -> Fut,
         Fut: Future<Output = Result<T, NetError>>,
     {
+        self.call_app_for(identity, write, Duration::from_secs(15), invoke)
+            .await
+    }
+
+    pub(crate) async fn call_app_for<T, F, Fut>(
+        &self,
+        identity: &str,
+        write: bool,
+        deadline: Duration,
+        invoke: F,
+    ) -> Result<T, CallFailure>
+    where
+        F: FnOnce(Arc<AppConnection>) -> Fut,
+        Fut: Future<Output = Result<T, NetError>>,
+    {
         let (name, mut link) = {
             let state = self.book.state.lock().unwrap();
             let worker = state.workers.get(identity).ok_or_else(|| CallFailure {
@@ -297,7 +312,7 @@ impl MobileSessions {
         .await
         .map_err(|_| failed(CallFailureKind::Connecting))?
         .map_err(failed)?;
-        let result = time::timeout(Duration::from_secs(15), invoke(connection)).await;
+        let result = time::timeout(deadline, invoke(connection)).await;
         let kind = match result {
             Ok(Ok(value)) => return Ok(value),
             Ok(Err(error)) => CallFailureKind::from_net(&error),

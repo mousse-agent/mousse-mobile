@@ -11,8 +11,10 @@ cd "$root/core"
 cargo build --locked --release --features bindgen --bin uniffi-bindgen
 
 profile=release
+swift_optimization=(-O)
 if [[ "${1:-}" == --debug-simulator ]]; then
   profile=debug
+  swift_optimization=(-Onone)
   cargo build --locked --lib --target aarch64-apple-ios-sim
 else
   for target in aarch64-apple-ios aarch64-apple-ios-sim; do
@@ -40,7 +42,7 @@ fi
 xcrun -sdk iphonesimulator swiftc \
   -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
   -target arm64-apple-ios15.0-simulator -parse-as-library \
-  -module-name Mousse -I "$headers" \
+  -module-name Mousse -I "$headers" "${swift_optimization[@]}" \
   "$gen/mousse_mobile_core.swift" "$root"/ios/*.swift \
   "$sim" -o "$app/Mousse"
 cp "$root/ios/Info.plist" "$app/"

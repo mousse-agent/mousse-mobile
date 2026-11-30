@@ -8,6 +8,11 @@ struct ThreadView: View {
     @State private var watcher: MobileThread?
     @State private var failed = false
     @State private var positioned = false
+    @State private var composer: MobileComposer?
+    @State private var media: MobileThreadMedia?
+    @State private var expanded: String?
+    @State private var fullText: String?
+    @State private var fullTextMissing = false
 
     var body: some View {
         ScrollViewReader { scroll in
@@ -28,8 +33,9 @@ struct ThreadView: View {
                             }
                             .accessibilityHidden(true)
                     }
-                    ForEach(Array(state.messages.enumerated()), id: \.offset) { _, message in
-                        messageRow(message)
+                    ForEach(Array(state.messages.enumerated()), id: \.offset) { index, message in
+                        messageRow(message, index: index, rows: state.messages)
+                            .id(message.id + String(index))
                     }
                     Color.clear.frame(height: 1).id("latest-message")
                 } else if failed {
@@ -48,6 +54,11 @@ struct ThreadView: View {
                 if history == false { scroll.scrollTo("latest-message", anchor: .bottom) }
             }
         }
+        .safeAreaInset(edge: .bottom) {
+            if let composer, state?.loaded == true {
+                ThreadComposer(composer: composer, working: state?.working == true)
+            }
+        }
         .navigationTitle(thread.title)
         .toolbar {
             ToolbarItemGroup(placement: .bottomBar) {
@@ -61,6 +72,8 @@ struct ThreadView: View {
             }
         }
         .task(id: thread.id) {
+            composer = MobileComposer(sessions: sessions, computer: computer, thread: thread.id)
+            media = MobileThreadMedia(sessions: sessions, computer: computer, thread: thread.id)
             do {
                 let reader = try MobileThread(sessions: sessions, computer: computer, thread: thread.id)
                 watcher = reader
@@ -80,11 +93,11 @@ struct ThreadView: View {
         }
     }
 
-    private func messageRow(_ row: MobileMessage) -> some View {
+    private func messageRow(_ row: MobileMessage, index: Int, rows: [MobileMessage]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(row.step ?? (row.role == "user" ? "You" : row.role == "assistant" ? "Mousse" : "System"))
                 .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            ForEach(Array(row.text.components(separatedBy: "```").enumerated()), id: \.offset) { index, block in
+            ForEach(Array((expanded == row.id ? fullText ?? row.text : row.text).components(separatedBy: "```").enumerated()), id: \.offset) { index, block in
                 if !block.isEmpty {
                     if index.isMultiple(of: 2) {
                         let rendered = try? AttributedString(markdown: block, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
@@ -97,9 +110,35 @@ struct ThreadView: View {
                     }
                 }
             }
-            if row.attachments {
-                Label("Attachments can’t be opened on this version of the phone app.", systemImage: "paperclip")
-                    .font(.caption).foregroundStyle(.secondary)
+            if row.shortened, let media {
+                Button(expanded == row.id ? "Show less" : "Show more") {
+                    if expanded == row.id {
+                        expanded = nil
+                        fullText = nil
+                    } else {
+                        expanded = row.id
+                        fullText = nil
+                        fullTextMissing = false
+                    }
+                }
+                if expanded == row.id && fullText == nil {
+                    if fullTextMissing { Text("Couldn’t load the full message.").font(.caption) }
+                    else { ProgressView() }
+                }
+                Color.clear.frame(height: 0).task(id: expanded == row.id) {
+                    guard expanded == row.id, fullText == nil else { return }
+                    let text = await media.fullText(message: row.id,
+                        previous: index > 0 ? rows[index - 1].id : nil,
+                        next: index + 1 < rows.count ? rows[index + 1].id : nil)
+                    guard !Task.isCancelled, expanded == row.id else { return }
+                    fullText = text
+                    fullTextMissing = text == nil
+                }
+            }
+            if let media {
+                ForEach(Array(row.media.enumerated()), id: \.offset) { _, item in
+                    ThreadPicture(media: media, owner: computer, thread: thread.id, message: row.id, item: item)
+                }
             }
         }
         .padding(.vertical, 3)

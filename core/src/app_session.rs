@@ -4,7 +4,13 @@ mod bots;
 pub use bots::*;
 mod lists;
 mod records;
+#[path = "thread_media.rs"]
+mod thread_media;
+pub use thread_media::*;
 mod rpc;
+#[path = "send.rs"]
+mod send;
+pub use send::*;
 #[path = "thread.rs"]
 mod thread;
 pub use lists::*;
@@ -136,10 +142,15 @@ struct Channel {
 
 impl Channel {
     async fn open(connection: &Connection, label: &str) -> Result<Self, AppError> {
-        let (reader, writer) = connection
-            .open_stream(PriorityClass::Interactive, label)
-            .await?
-            .split();
+        Self::open_at(connection, label, PriorityClass::Interactive).await
+    }
+
+    async fn open_at(
+        connection: &Connection,
+        label: &str,
+        priority: PriorityClass,
+    ) -> Result<Self, AppError> {
+        let (reader, writer) = connection.open_stream(priority, label).await?.split();
         Ok(Self {
             reader,
             writer,
@@ -155,6 +166,19 @@ impl Channel {
 
     async fn send(&self, header: Value) -> Result<(), AppError> {
         self.writer.write(&Frame::encode_json(&header)?).await?;
+        Ok(())
+    }
+
+    async fn send_part(&self, part: &[u8]) -> Result<(), AppError> {
+        let header = serde_json::to_vec(&json!({"t":"bytes","parts":[part.len()]}))
+            .map_err(|_| AppError::Protocol)?;
+        if PREFIX + header.len() + part.len() > MAX_FRAME {
+            return Err(AppError::Protocol);
+        }
+        let mut frame = (header.len() as u32).to_be_bytes().to_vec();
+        frame.extend(header);
+        frame.extend(part);
+        self.writer.write(&frame).await?;
         Ok(())
     }
 
