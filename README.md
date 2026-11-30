@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="ios/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png" alt="Mousse app icon" width="96" />
+  <img src="design/mousse-logo.svg" alt="Mousse logo" width="120" />
 </p>
 
 <h1 align="center">Mousse Mobile</h1>

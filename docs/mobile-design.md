@@ -124,7 +124,11 @@ A face comes from, in order:
 
 ## Icons and launch
 
-The launcher and launch marks are from the MIT-licensed Mousse Client; see
+Every icon is the Mousse goblet logo from desktop Mousse.
+[`design/mousse-logo.svg`](../design/mousse-logo.svg) is a copy of desktop's
+`mousse_logo_icon.svg` and is the source for the README header and the iOS app
+icon (`AppIcon.png`: the logo on `#15121A`, 1024 px, no alpha). The Android
+launcher PNGs and the launch mark came from the MIT-licensed Mousse Client; see
 [mousse-client-asset-license.txt](mousse-client-asset-license.txt). Android's
 themed (monochrome) icon is drawn from desktop's outline logo. The launch
 background is the light canvas, `#F8F5FB`.
