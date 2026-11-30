@@ -1797,7 +1797,13 @@ async fn one_home_merges_two_computers_and_keeps_the_offline_ones_threads() {
                 .unwrap()
                 .file_name()
                 .to_string_lossy()
-                .starts_with("computer-")
+                .ends_with(".json")
+                && entry
+                    .as_ref()
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("computer-")
         })
         .count();
     assert_eq!(saved, 1, "only the laptop's copy is left");

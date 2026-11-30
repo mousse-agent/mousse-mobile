@@ -120,6 +120,45 @@ fn threads_from_every_computer_merge_newest_first_with_pins_on_top() {
 }
 
 #[test]
+fn a_computer_that_cant_be_reached_shows_no_status_on_its_rows() {
+    let mut busy = thread("t", None, 5);
+    busy.activity = Some("Working");
+    busy.since = Some(1);
+    busy.unread = true;
+    for (kind, live) in [
+        (Online, true),
+        (Connecting, true),
+        (Offline, false),
+        (UpdateNeeded, false),
+    ] {
+        let mut computer = source("a", kind, vec![busy.clone()], &[]);
+        let mut row = bot("scout", true, Some(3));
+        row.state = Some("working".into());
+        row.unread = 4;
+        row.face_layers = vec!["mouse-working-body-blue.webp".into()];
+        computer.bots = vec![row];
+        let view = merge(&[computer], &Recents::default());
+        let thread = &view.threads[0];
+        assert_eq!(
+            (
+                thread.activity.is_some(),
+                thread.since.is_some(),
+                thread.unread
+            ),
+            (live, live, live),
+            "{kind:?}"
+        );
+        let bot = &view.bots[0].bot;
+        assert_eq!(
+            (bot.state.is_some(), bot.needs_owner, bot.unread > 0),
+            (live, live, live),
+            "{kind:?}"
+        );
+        assert_eq!(bot.face_layers[0].contains("-idle-"), !live, "{kind:?}");
+    }
+}
+
+#[test]
 fn a_project_on_several_computers_is_one_entry_and_new_threads_go_where_they_should() {
     let mousse = |id| Some((id, "mousse-mobile"));
     let cases: &[PlaceCase] = &[

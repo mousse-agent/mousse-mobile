@@ -658,6 +658,45 @@ mod tests {
     }
 
     #[test]
+    fn desktop_times_read_as_unix_milliseconds() {
+        let cases = [
+            (json!("2026-11-30T12:00:00Z"), Some(1_796_040_000_000)),
+            (json!("2026-11-30T12:00:00.5Z"), Some(1_796_040_000_500)),
+            (json!("2026-11-30T13:30:00+01:30"), Some(1_796_040_000_000)),
+            (json!("2024-02-29T23:59:59.123Z"), Some(1_709_251_199_123)),
+            (json!("1970-01-02"), Some(86_400_000)),
+            (json!(1_796_040_000_000u64), Some(1_796_040_000_000)),
+            (json!("soon"), None),
+            (json!("2026-13-01"), None),
+            (Value::Null, None),
+        ];
+        for (value, expected) in cases {
+            assert_eq!(unix_ms(&value), expected, "{value}");
+        }
+    }
+
+    #[test]
+    fn a_computer_list_hides_archived_threads_but_the_home_keeps_them() {
+        let threads = json!([
+            {"id":"open","name":"Open","updatedAt":"2026-11-30T10:00:00Z"},
+            {"id":"gone","name":"Gone","updatedAt":"2026-11-30T11:00:00Z","archivedAt":"2026-11-30T12:00:00Z"}
+        ]);
+        let state = ListState {
+            loaded: true,
+            listed: Arc::new(listed(&json!([]), &threads, &Value::Null, &Value::Null).unwrap()),
+            ..ListState::default()
+        };
+        let shown: Vec<_> = state
+            .thread_list()
+            .threads
+            .into_iter()
+            .map(|row| row.id)
+            .collect();
+        assert_eq!(shown, vec!["open"]);
+        assert_eq!(state.listed.threads.len(), 2);
+    }
+
+    #[test]
     fn list_projection_replaces_by_id_and_hides_drafts() {
         let projects = json!([{"id":"p","name":"Project"}]);
         let threads = json!([

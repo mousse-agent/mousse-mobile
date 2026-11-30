@@ -71,7 +71,25 @@ fn computer_file(root: &Path, computer: &str) -> PathBuf {
     ))
 }
 
-/// A bot's face as it looks at rest: a saved copy says nothing about what it is doing now.
+/// A bot as it looks at rest: a saved copy, or a computer that can't be reached, says nothing about
+/// what it is doing now.
+pub(crate) fn at_rest(bot: &MobileBotRow) -> MobileBotRow {
+    MobileBotRow {
+        face_layers: bot
+            .face_layers
+            .iter()
+            .map(|layer| idle_layer(layer))
+            .collect(),
+        status: None,
+        state: None,
+        last_outcome: None,
+        unread: 0,
+        needs_owner: false,
+        usage: None,
+        ..bot.clone()
+    }
+}
+
 fn idle_layer(name: &str) -> String {
     let mut parts = name.splitn(3, '-');
     match (parts.next(), parts.next(), parts.next()) {
@@ -223,23 +241,25 @@ pub(crate) fn load(root: &Path, computer: &str) -> Option<(Listed, Vec<MobileBot
         .bots
         .into_iter()
         .take(MAX_BOTS)
-        .map(|bot| MobileBotRow {
-            id: bot.id,
-            name: bot.name,
-            colour: bot.colour,
-            appearance: bot.appearance,
-            face_layers: bot.face_layers,
-            description: bot.description,
-            status: None,
-            state: None,
-            last_outcome: None,
-            face_drawn: bot.face_drawn,
-            unread: 0,
-            last_text: bot.last_text,
-            last_at: bot.last_at,
-            last_from_owner: bot.last_from_owner,
-            needs_owner: false,
-            usage: None,
+        .map(|bot| {
+            at_rest(&MobileBotRow {
+                id: bot.id,
+                name: bot.name,
+                colour: bot.colour,
+                appearance: bot.appearance,
+                face_layers: bot.face_layers,
+                description: bot.description,
+                status: None,
+                state: None,
+                last_outcome: None,
+                face_drawn: bot.face_drawn,
+                unread: 0,
+                last_text: bot.last_text,
+                last_at: bot.last_at,
+                last_from_owner: bot.last_from_owner,
+                needs_owner: false,
+                usage: None,
+            })
         })
         .collect();
     Some((Listed { threads, projects }, bots, saved.saved_at))

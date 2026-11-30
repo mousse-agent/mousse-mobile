@@ -197,7 +197,9 @@ impl MobileHome {
         if force {
             args["force"] = json!(true);
         }
-        self.write(&computer, "routed.threads.archive", 3, args)
+        // Desktop added `force` in version 3 of the method.
+        let version = if force { 3 } else { 1 };
+        self.write(&computer, "routed.threads.archive", version, args)
             .await
     }
 
@@ -625,8 +627,12 @@ fn take(source: &mut Source, watched: &Watched) -> bool {
                 source.bots_reason = bots.reason;
             }
             None => {}
-            Some(CallFailureKind::Connecting | CallFailureKind::Offline) => {}
-            Some(CallFailureKind::AccessDenied | CallFailureKind::UpdateNeeded) => {
+            Some(
+                CallFailureKind::Connecting
+                | CallFailureKind::Offline
+                | CallFailureKind::UpdateNeeded,
+            ) => {}
+            Some(CallFailureKind::AccessDenied) => {
                 fresh |= !source.bots.is_empty();
                 source.bots.clear();
                 source.bots_live = true;
@@ -658,7 +664,14 @@ async fn run(
     let mut last_save: HashMap<String, Instant> = HashMap::new();
     loop {
         let paired = statuses.borrow_and_update().computers.clone();
-        sources.retain(|id, _| paired.iter().any(|computer| &computer.identity == id));
+        sources.retain(|id, _| {
+            let kept = paired.iter().any(|computer| &computer.identity == id);
+            if !kept {
+                // Forgotten: what the home remembers of it goes too (the file is cleaned by Forget).
+                shared.recents.lock().unwrap().forget(id);
+            }
+            kept
+        });
         watched.retain(|id, _| sources.contains_key(id));
         unsaved.retain(|id| sources.contains_key(id));
         for computer in &paired {

@@ -219,8 +219,10 @@ pub(crate) fn hue(key: &str) -> u8 {
     (hash % u32::from(HUES)) as u8
 }
 
+/// A row of a computer that can't be reached now shows no status: what it says may no longer be true.
 fn thread_row(source: &Source, row: &ListedThread) -> MobileHomeThread {
     let key = row.project.as_deref().map(project_key);
+    let live = source.available();
     MobileHomeThread {
         key: format!("{}:{}", source.id, row.id),
         computer: source.id.clone(),
@@ -231,12 +233,12 @@ fn thread_row(source: &Source, row: &ListedThread) -> MobileHomeThread {
         monogram: row.project.as_deref().map(monogram).unwrap_or_default(),
         hue: key.as_deref().map_or(0, hue),
         project_key: key,
-        activity: row.activity.map(str::to_owned),
-        since: row.since,
+        activity: row.activity.filter(|_| live).map(str::to_owned),
+        since: row.since.filter(|_| live),
         updated: row.updated,
         pinned: row.pinned,
-        unread: row.unread,
-        available: source.available(),
+        unread: row.unread && live,
+        available: live,
     }
 }
 
@@ -441,7 +443,11 @@ pub(crate) fn merge(sources: &[Source], recents: &Recents) -> MobileHomeView {
                 key: format!("{}:{}", source.id, bot.id),
                 computer: source.id.clone(),
                 computer_name: source.name.clone(),
-                bot: bot.clone(),
+                bot: if source.available() {
+                    bot.clone()
+                } else {
+                    super::home_cache::at_rest(bot)
+                },
                 available: source.available(),
             });
         }
