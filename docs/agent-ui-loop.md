@@ -74,7 +74,7 @@ Through mobile-mcp, launch the app with arguments `demo=1`, `route=…`, `theme=
 
 | Extra | Values |
 |---|---|
-| `route` | `components` (the UI library's gallery), `components/<section>` (one of `buttons`, `icons`, `fields`, `status`, `lists`, `states`, `progress`, `surfaces`, `sheet`, `panel`, `faces`, `type`; `sheet` opens the sheet), `home`, `home/bots`, `home/usage`, `home/archived`, `home/select`, `home/filter/<unread\|needs\|working>`, `home/project/<project>`, `new`, `new/<project>`, `settings`, `settings/<computer>`, `pairing`, `pairing/invite`, `pairing/code`, `pairing/wrong-code`, `pairing/waiting`, `pairing/paired`, `pairing/failed`, `<computer>/thread/<id>`, `<computer>/bot/<id>`, `<computer>/bot/<id>/<now\|browser\|limits\|settings\|about>` (the bot's panel open there), `<computer>/bot/<id>/mini` (its browser's small window) |
+| `route` | `components` (the UI library's gallery), `components/<section>` (one of `buttons`, `icons`, `fields`, `status`, `lists`, `states`, `progress`, `surfaces`, `sheet`, `panel`, `faces`, `type`, `home`; `sheet` opens the sheet), `home`, `home/bots`, `home/usage`, `home/archived`, `home/select`, `home/filter/<unread\|needs\|working>`, `home/project/<project>`, `new`, `new/<project>`, `settings`, `settings/<computer>`, `pairing`, `pairing/invite`, `pairing/code`, `pairing/wrong-code`, `pairing/waiting`, `pairing/paired`, `pairing/failed`, `<computer>/thread/<id>`, `<computer>/bot/<id>`, `<computer>/bot/<id>/<now\|browser\|limits\|settings\|about>` (the bot's panel open there), `<computer>/bot/<id>/mini` (its browser's small window) |
 | `theme` | `light`, `dark` (default: the system's) |
 | `font` | text scale, such as `1.6` |
 | `world` | `empty` for no paired computers (the home's empty state) |

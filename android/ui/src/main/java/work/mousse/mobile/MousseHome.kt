@@ -71,7 +71,7 @@ import kotlinx.coroutines.delay
 
 /** The home's top bar: the app's name large on the left, actions on the right (Settings last, at the top right). */
 @Composable
-internal fun HomeTitleBar(title: String, modifier: Modifier = Modifier, actions: @Composable RowScope.() -> Unit = {}) {
+fun HomeTitleBar(title: String, modifier: Modifier = Modifier, actions: @Composable RowScope.() -> Unit = {}) {
     Row(
         modifier.fillMaxWidth().background(Mousse.colors.canvas)
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
@@ -89,11 +89,11 @@ internal fun HomeTitleBar(title: String, modifier: Modifier = Modifier, actions:
 }
 
 /** One filter: a label, an optional count, and whether it is the one applied. */
-internal data class FilterChip(val key: String, val label: String, val count: Int? = null)
+data class FilterChip(val key: String, val label: String, val count: Int? = null)
 
 /** A row of filter chips that scrolls sideways; the applied one is filled with the accent tint. */
 @Composable
-internal fun FilterChipRow(chips: List<FilterChip>, selected: String, onSelect: (String) -> Unit, modifier: Modifier = Modifier) {
+fun FilterChipRow(chips: List<FilterChip>, selected: String, onSelect: (String) -> Unit, modifier: Modifier = Modifier) {
     val c = Mousse.colors
     val state = rememberLazyListState()
     // A filter chosen off screen (a project from search, or a deep link) scrolls into view, so the row shows what's on.
@@ -133,11 +133,11 @@ internal fun FilterChipRow(chips: List<FilterChip>, selected: String, onSelect: 
     }
 }
 
-internal fun compactCount(count: Int): String = if (count > 999) "999+" else count.toString()
+fun compactCount(count: Int): String = if (count > 999) "999+" else count.toString()
 
 /** One of desktop's six project hues. */
 @Composable
-internal fun projectHue(hue: Int): Color {
+fun projectHue(hue: Int): Color {
     val c = Mousse.colors
     return when (hue.mod(6)) {
         0 -> c.hue1
@@ -154,7 +154,7 @@ internal fun projectHue(hue: Int): Color {
  * folder, as desktop marks threads outside any project.
  */
 @Composable
-internal fun ProjectAvatar(monogram: String, hue: Int?, size: Dp = 48.dp, modifier: Modifier = Modifier) {
+fun ProjectAvatar(monogram: String, hue: Int?, size: Dp = 48.dp, modifier: Modifier = Modifier) {
     val c = Mousse.colors
     if (hue == null || monogram.isEmpty()) {
         val ring = c.lineStrong
@@ -175,7 +175,7 @@ internal fun ProjectAvatar(monogram: String, hue: Int?, size: Dp = 48.dp, modifi
 
 /** An unread count in the accent, or a dot when there is no number to show. */
 @Composable
-internal fun UnreadBadge(count: Int?, modifier: Modifier = Modifier) {
+fun UnreadBadge(count: Int?, modifier: Modifier = Modifier) {
     val c = Mousse.colors
     if (count == null || count <= 0) {
         Box(modifier.size(10.dp).clip(CircleShape).background(c.accent).semantics { contentDescription = "Unread" })
@@ -196,7 +196,7 @@ internal fun UnreadBadge(count: Int?, modifier: Modifier = Modifier) {
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun ChatRow(
+fun ChatRow(
     title: String,
     avatar: @Composable () -> Unit,
     modifier: Modifier = Modifier,
@@ -265,13 +265,13 @@ internal fun ChatRow(
 
 /** The quiet second line of a row: muted text that ends in an ellipsis. */
 @Composable
-internal fun RowScope.RowLine(text: String, color: Color = Mousse.colors.textSecondary, modifier: Modifier = Modifier) {
+fun RowScope.RowLine(text: String, color: Color = Mousse.colors.textSecondary, modifier: Modifier = Modifier) {
     Text(text, style = Mousse.type.callout, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier.weight(1f, fill = false))
 }
 
 /** WhatsApp's Archived row: a box icon, the word, and how many are in it. */
 @Composable
-internal fun ArchivedRow(count: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun ArchivedRow(count: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val c = Mousse.colors
     Row(
         modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(role = Role.Button, onClick = onClick)
@@ -287,7 +287,7 @@ internal fun ArchivedRow(count: Int, onClick: () -> Unit, modifier: Modifier = M
 
 /** The floating New button: the one accent-filled action on the screen, lit like the send button. */
 @Composable
-internal fun MousseFab(icon: MousseIcon, label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun MousseFab(icon: MousseIcon, label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val c = Mousse.colors
     val brush = sendBrush()
     val shape = RoundedCornerShape(18.dp)
@@ -310,11 +310,11 @@ internal fun MousseFab(icon: MousseIcon, label: String, onClick: () -> Unit, mod
 }
 
 /** One bottom tab: its icon, its word, and an optional count. */
-internal data class HomeTab(val key: String, val label: String, val icon: MousseIcon, val badge: Int = 0)
+data class HomeTab(val key: String, val label: String, val icon: MousseIcon, val badge: Int = 0)
 
 /** The bottom tabs: icon over word, the current tab's icon in a lit pill, counts as small accent badges. */
 @Composable
-internal fun BottomTabs(tabs: List<HomeTab>, selected: String, onSelect: (String) -> Unit, modifier: Modifier = Modifier) {
+fun BottomTabs(tabs: List<HomeTab>, selected: String, onSelect: (String) -> Unit, modifier: Modifier = Modifier) {
     val c = Mousse.colors
     Column(modifier.fillMaxWidth().background(c.chrome)) {
         Hairline()
@@ -356,7 +356,7 @@ internal fun BottomTabs(tabs: List<HomeTab>, selected: String, onSelect: (String
 
 /** The bar that replaces the title while rows are selected: close, how many, and the actions. */
 @Composable
-internal fun SelectionBar(count: Int, onClose: () -> Unit, modifier: Modifier = Modifier, actions: @Composable RowScope.() -> Unit) {
+fun SelectionBar(count: Int, onClose: () -> Unit, modifier: Modifier = Modifier, actions: @Composable RowScope.() -> Unit) {
     val c = Mousse.colors
     Row(
         modifier.fillMaxWidth().background(c.chrome)
@@ -372,7 +372,7 @@ internal fun SelectionBar(count: Int, onClose: () -> Unit, modifier: Modifier = 
 
 /** A thin meter for a share left (0 to 100): the accent while there is room, amber when low, red when nearly out. */
 @Composable
-internal fun ShareMeter(left: Double, modifier: Modifier = Modifier) {
+fun ShareMeter(left: Double, modifier: Modifier = Modifier) {
     val c = Mousse.colors
     val ink = when {
         left <= 10 -> c.danger
@@ -390,7 +390,7 @@ internal fun ShareMeter(left: Double, modifier: Modifier = Modifier) {
 
 /** A branded empty state: the Mousse mark on a soft accent glow, a title, one line and one action. */
 @Composable
-internal fun BrandEmpty(title: String, message: String?, modifier: Modifier = Modifier, action: String? = null, onAction: () -> Unit = {}, art: (@Composable () -> Unit)? = null) {
+fun BrandEmpty(title: String, message: String?, modifier: Modifier = Modifier, action: String? = null, onAction: () -> Unit = {}, art: (@Composable () -> Unit)? = null) {
     val c = Mousse.colors
     StateView(MousseIcons.mousse, title, message, modifier, action = action, onAction = onAction, art = {
         Box(
@@ -404,7 +404,7 @@ internal fun BrandEmpty(title: String, message: String?, modifier: Modifier = Mo
 
 /** Now, ticking every [everyMs] so relative times and "Working 5m" stay right while the screen is open. */
 @Composable
-internal fun rememberNow(everyMs: Long = 30_000): Long {
+fun rememberNow(everyMs: Long = 30_000): Long {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(everyMs) {
         while (true) {
@@ -416,7 +416,7 @@ internal fun rememberNow(everyMs: Long = 30_000): Long {
 }
 
 /** Desktop's ages from Unix milliseconds: "now", "5m", "3h", "2d", then a short date. */
-internal fun ageOf(ms: Long, now: Long): String? {
+fun ageOf(ms: Long, now: Long): String? {
     if (ms <= 0) return null
     val minutes = (now - ms) / 60_000
     return when {
@@ -429,7 +429,7 @@ internal fun ageOf(ms: Long, now: Long): String? {
 }
 
 /** "just now", "5m ago", "3h ago", "2d ago", or "on 3 Dec". */
-internal fun agoWords(ms: Long, now: Long): String {
+fun agoWords(ms: Long, now: Long): String {
     val age = ageOf(ms, now) ?: return "earlier"
     return when {
         age == "now" -> "just now"
@@ -439,7 +439,7 @@ internal fun agoWords(ms: Long, now: Long): String {
 }
 
 /** When something happens next, from now: "in 40m", "in 3h", "Mon 09:00". */
-internal fun untilWords(ms: Long, now: Long): String {
+fun untilWords(ms: Long, now: Long): String {
     val minutes = (ms - now) / 60_000
     return when {
         minutes < 1 -> "now"
@@ -450,7 +450,7 @@ internal fun untilWords(ms: Long, now: Long): String {
 }
 
 /** A duration as desktop words it on a working row: "now", "5m", "1h 20m". */
-internal fun spanOf(fromMs: Long, now: Long): String {
+fun spanOf(fromMs: Long, now: Long): String {
     val minutes = ((now - fromMs) / 60_000).coerceAtLeast(0)
     return when {
         minutes < 1 -> "now"

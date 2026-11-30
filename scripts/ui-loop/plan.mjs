@@ -14,6 +14,7 @@ export const plan = [
   { name: "components-sheet", route: "components/sheet" },
   { name: "components-suggestions", route: "components/suggestions" },
   { name: "components-composer", route: "components/composer" },
+  { name: "components-home", route: "components/home", steps: [{ shot: "1" }, { swipe: "up" }, { swipe: "up" }, { swipe: "up" }] },
   { name: "home", route: "home", steps: [{ record: { name: "working", seconds: 3 } }] },
   { name: "home-project", route: "home/project/mousse-mobile" },
   { name: "home-unread", route: "home/filter/unread" },
