@@ -2,6 +2,7 @@ import SwiftUI
 
 struct PairingView: View {
     let engine: MobilePairing
+    let invitationURL: URL?
 
     private enum Entry { case choices, link, ip }
     @State private var entry = Entry.choices
@@ -77,9 +78,8 @@ struct PairingView: View {
             }
             .padding()
         }
-        .onOpenURL { url in
-            guard url.scheme?.lowercased() == "mousse", url.host?.lowercased() == "pair",
-                  attempt == nil, !pending else { return }
+        .task(id: invitationURL) {
+            guard let url = invitationURL, attempt == nil, !pending else { return }
             reset()
             scanner = false
             entry = .link

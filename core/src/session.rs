@@ -1,4 +1,5 @@
 use crate::{
+    app_session::{AppConnection, Hello},
     pairing::{hello, runtime},
     routes::RelayState,
     CallFailure, CallFailureKind, ComputerStatus, ComputerStatusKind, MobileIdentity, PairingError,
@@ -30,7 +31,7 @@ pub struct SessionStatuses {
 #[derive(Clone)]
 struct Link {
     kind: ComputerStatusKind,
-    connection: Option<Arc<Connection>>,
+    connection: Option<Arc<AppConnection>>,
 }
 
 impl Link {
@@ -56,7 +57,7 @@ struct State {
 impl Worker {
     fn stop(&self) {
         if let Some(connection) = &self.link.borrow().connection {
-            connection.close(ErrorCode::Cancelled);
+            connection.transport.close(ErrorCode::Cancelled);
         }
         self.link
             .send_replace(Link::down(ComputerStatusKind::Offline));
@@ -234,6 +235,10 @@ impl MobileSessions {
         Ok(())
     }
 
+    pub(crate) fn status_receiver(&self) -> watch::Receiver<SessionStatuses> {
+        self.book.statuses.subscribe()
+    }
+
     /// The single gate for app calls. One invocation issues the supplied operation at
     /// most once. A write whose result is lost is never replayed on the next path.
     pub async fn call<T, F, Fut>(
@@ -244,6 +249,22 @@ impl MobileSessions {
     ) -> Result<T, CallFailure>
     where
         F: FnOnce(Arc<Connection>) -> Fut,
+        Fut: Future<Output = Result<T, NetError>>,
+    {
+        self.call_app(identity, write, |connection| {
+            invoke(connection.transport.clone())
+        })
+        .await
+    }
+
+    pub(crate) async fn call_app<T, F, Fut>(
+        &self,
+        identity: &str,
+        write: bool,
+        invoke: F,
+    ) -> Result<T, CallFailure>
+    where
+        F: FnOnce(Arc<AppConnection>) -> Fut,
         Fut: Future<Output = Result<T, NetError>>,
     {
         let (name, mut link) = {
@@ -366,15 +387,16 @@ async fn run_peer(
             result = open(&caller, &relay, &record, pin, &name) => result,
         };
         let kind = match opened {
-            Ok(connection) => {
+            Ok((transport, hello)) => {
                 retry = Duration::from_secs(1);
-                let connection = Arc::new(connection);
+                let app = Arc::new(AppConnection::new(transport, hello));
+                let connection = &app.transport;
                 update(
                     &book,
                     &link,
                     Link {
                         kind: Online,
-                        connection: Some(connection.clone()),
+                        connection: Some(app.clone()),
                     },
                 );
                 let reason = tokio::select! {
@@ -386,9 +408,9 @@ async fn run_peer(
                         continue;
                     }
                     reason = connection.closed() => reason,
-                    _ = relay.receive_manifests(&connection) => connection.closed().await,
+                    _ = relay.receive_manifests(connection) => connection.closed().await,
                     _ = async {
-                        relay.exchange_key(&connection).await;
+                        relay.exchange_key(connection).await;
                         std::future::pending::<()>().await;
                     } => unreachable!(),
                 };
@@ -415,7 +437,7 @@ async fn open(
     record: &PeerRecord,
     pin: PublicKey,
     name: &str,
-) -> Result<Connection, CallFailureKind> {
+) -> Result<(Connection, Hello), CallFailureKind> {
     let connection = match caller.search(candidates(record), pin).await {
         Ok((connection, _)) => connection,
         Err(error) => {
@@ -427,7 +449,7 @@ async fn open(
                 .map_err(|error| CallFailureKind::from_net(&error))?
         }
     };
-    hello::exchange(&connection, name)
+    let app_hello = hello::exchange(&connection, name)
         .await
         .map_err(|error| match error {
             PairingError::NeedsUpdate => CallFailureKind::UpdateNeeded,
@@ -440,5 +462,5 @@ async fn open(
             .reopened(&connection)
             .map_err(|error| CallFailureKind::from_net(&error))?;
     }
-    Ok(connection)
+    Ok((connection, app_hello))
 }

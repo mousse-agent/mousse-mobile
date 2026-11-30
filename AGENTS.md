@@ -11,7 +11,7 @@ Keep each slice in one independently mergeable PR. Use
 3. Pairing text matches the desktop wording for the same step.
 4. All calls use one path. Status is the only gate. Errors use fixed kinds.
 5. A write goes out at most once per request ID.
-6. Caches hold only signed state and are bounded by count and size.
+6. Caches are bounded by count and size. Read state directly over the owning computer’s pinned, authenticated connection. Bind stream records to the stream and owner advertised on that connection.
 7. Use mousse-net by pinned tag, or full commit until a tag exists. Never copy engine code.
 8. Keep codes, ticket secrets, and keys out of logs. Drop codes when their screen closes.
 9. Each new check has a must-fail control.

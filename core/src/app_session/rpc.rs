@@ -1,0 +1,178 @@
+use super::{AppError, Channel, Frame};
+use crate::CallFailureKind;
+use serde_json::{json, Value};
+use std::fmt::Write;
+
+const DEADLINE: u32 = 5000;
+const MAX_REPLY: usize = 32 * 1024 * 1024;
+
+#[derive(Debug)]
+pub(super) enum RpcError {
+    App(AppError),
+    Refused {
+        code: String,
+        reason: Option<String>,
+    },
+}
+
+impl From<AppError> for RpcError {
+    fn from(error: AppError) -> Self {
+        Self::App(error)
+    }
+}
+
+impl RpcError {
+    pub(super) fn protocol() -> Self {
+        AppError::Protocol.into()
+    }
+
+    pub(super) fn kind(&self) -> CallFailureKind {
+        use CallFailureKind::*;
+        match self {
+            Self::App(AppError::Net(error)) => CallFailureKind::from_net(error),
+            Self::App(AppError::Version) => UpdateNeeded,
+            Self::App(AppError::Protocol) => DidNotAnswer,
+            Self::Refused { code, .. } => match code.as_str() {
+                "forbidden" | "computer_forbidden" | "not_authorized" => AccessDenied,
+                "rate_limited" | "busy" | "computer_busy" => Busy,
+                "peer_offline" | "computer_offline" => Offline,
+                "not_supported" | "unsupported_version" | "computer_outdated" => UpdateNeeded,
+                "outcome_uncertain" | "computer_outcome_uncertain" => MayHaveHappened,
+                _ => DidNotAnswer,
+            },
+        }
+    }
+
+    pub(super) fn reason(&self) -> Option<&'static str> {
+        match self {
+            Self::Refused { reason, .. } => match reason.as_deref() {
+                Some("blocked") => Some("This computer blocked this device."),
+                Some("setting_off") => Some("Sharing is turned off on this computer."),
+                Some("not_connected") => Some("This computer hasn’t connected this device."),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+}
+
+fn request_id() -> Result<String, RpcError> {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes).map_err(|_| RpcError::protocol())?;
+    let mut number = u128::from_be_bytes(bytes);
+    let mut body = [b'0'; 26];
+    let alphabet = b"0123456789abcdefghjkmnpqrstvwxyz";
+    for digit in body.iter_mut().rev() {
+        *digit = alphabet[(number & 31) as usize];
+        number >>= 5;
+    }
+    Ok(format!("rpc_{}", std::str::from_utf8(&body).unwrap()))
+}
+
+pub(super) fn call_header(id: &str, method: &str, params: Value, deadline: u32) -> Value {
+    json!({"t":"call","id":id,"method":method,"params":params,"deadline":deadline})
+}
+
+pub(super) fn refusal(error: &Value) -> RpcError {
+    let Some(code) = error["code"].as_str() else {
+        return RpcError::protocol();
+    };
+    RpcError::Refused {
+        code: code.to_owned(),
+        reason: error["reason"]
+            .as_str()
+            .or_else(|| error["details"]["reason"].as_str())
+            .map(str::to_owned),
+    }
+}
+
+pub(super) fn reply(frame: Frame) -> Result<Option<Value>, RpcError> {
+    if !frame.parts.is_empty() {
+        return Err(RpcError::protocol());
+    }
+    let header = frame.header;
+    match header["t"].as_str() {
+        Some("progress") => Ok(None),
+        Some("error") => Err(refusal(&header["error"])),
+        Some("result") => header
+            .get("result")
+            .cloned()
+            .map(Some)
+            .ok_or_else(RpcError::protocol),
+        _ => Err(RpcError::protocol()),
+    }
+}
+
+async fn call(
+    connection: &mousse_net_io::Connection,
+    method: &str,
+    params: Value,
+) -> Result<Value, RpcError> {
+    let mut channel = Channel::open(connection, "mousse.rpc").await?;
+    channel
+        .send(call_header(&request_id()?, method, params, DEADLINE))
+        .await?;
+    loop {
+        if let Some(result) = reply(channel.read().await?)? {
+            channel.finish();
+            return Ok(result);
+        }
+    }
+}
+
+pub(super) async fn info(connection: &mousse_net_io::Connection) -> Result<Value, RpcError> {
+    call(connection, "net.info", json!({})).await
+}
+
+fn unwrap_routed(value: Value) -> Result<Value, RpcError> {
+    match value["ok"].as_bool() {
+        Some(true) => value.get("result").cloned().ok_or_else(RpcError::protocol),
+        Some(false) => Err(refusal(&value["error"])),
+        None => Err(RpcError::protocol()),
+    }
+}
+
+pub(super) async fn routed(
+    connection: &mousse_net_io::Connection,
+    method: &str,
+    params: Value,
+) -> Result<Value, RpcError> {
+    use base64ct::{Base64, Encoding};
+    use sha2::{Digest, Sha256};
+
+    let value = call(connection, method, params).await?;
+    let Some(paged) = value.get("paged").filter(|_| value["ok"] == true) else {
+        return unwrap_routed(value);
+    };
+    let id = paged["id"].as_str().ok_or_else(RpcError::protocol)?;
+    let bytes = paged["bytes"]
+        .as_u64()
+        .filter(|&n| n <= MAX_REPLY as u64)
+        .ok_or_else(RpcError::protocol)? as usize;
+    let pages = paged["pages"]
+        .as_u64()
+        .filter(|&n| n > 0 && n <= 2048)
+        .ok_or_else(RpcError::protocol)?;
+    let mut body = Vec::with_capacity(bytes);
+    for index in 0..pages {
+        let page = unwrap_routed(
+            call(connection, "routed.page", json!({ "id":id, "index":index })).await?,
+        )?;
+        let data = Base64::decode_vec(page["data"].as_str().ok_or_else(RpcError::protocol)?)
+            .map_err(|_| RpcError::protocol())?;
+        if data.len() > bytes - body.len() {
+            return Err(RpcError::protocol());
+        }
+        body.extend(data);
+    }
+    let digest = Sha256::digest(&body)
+        .iter()
+        .fold(String::new(), |mut out, byte| {
+            write!(&mut out, "{byte:02x}").unwrap();
+            out
+        });
+    if body.len() != bytes || paged["sha256"] != digest {
+        return Err(RpcError::protocol());
+    }
+    unwrap_routed(serde_json::from_slice(&body).map_err(|_| RpcError::protocol())?)
+}

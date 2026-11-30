@@ -1282,11 +1282,14 @@ dependencies = [
 name = "mousse-mobile-core"
 version = "0.1.0"
 dependencies = [
+ "base64ct",
+ "getrandom 0.4.3",
  "jni",
  "mousse-net-core",
  "mousse-net-io",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "tokio",
  "uniffi",
  "zeroize",
