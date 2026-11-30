@@ -1,6 +1,9 @@
 pub(crate) mod hello;
 
-use crate::MobileIdentity;
+use crate::{
+    routes::{InvitationRoute, RelayState},
+    MobileIdentity,
+};
 use mousse_net_core::{
     control::DIRECT_MINOR_VERSION,
     pairing::{
@@ -120,6 +123,7 @@ pub struct InvitationDetails {
     pub discovery_service_type: String,
     pub tcp_candidates: Vec<String>,
     pub has_tailnet_route: bool,
+    pub has_alternative_route: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -335,6 +339,15 @@ impl MobilePairing {
                 .into_iter()
                 .filter_map(|route| route.to_route().map(|route| route_uri(&route)))
                 .collect(),
+            has_alternative_route: ticket.routes.iter().any(|hint| {
+                Route::parse(hint)
+                    .ok()
+                    .and_then(LocalRoute::from_route)
+                    .is_some()
+                    || RelayState::ticket_routes(std::slice::from_ref(hint))
+                        .next()
+                        .is_some()
+            }),
             has_tailnet_route: tcp_routes(&ticket).iter().any(|route| {
                 route.ip().zip(route.port()).is_some_and(|(ip, port)| {
                     self.policy.class_of(SocketAddr::new(ip, port)) == AddrClass::Tailnet
@@ -477,13 +490,18 @@ impl MobilePairing {
             .load()?
             .into_iter()
             .find(|peer| peer.identity == pin);
-        let tcp = tcp_routes(&ticket);
+        let direct_routes: Vec<_> = ticket
+            .routes
+            .iter()
+            .filter_map(|hint| LocalRoute::from_route(Route::parse(hint).ok()?))
+            .collect();
         let needs_discovery = !instances(&ticket).is_empty();
         let browse_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
         let mut tried = Vec::new();
+        let mut relays = RelayState::ticket_routes(&ticket.routes);
         let mut last_error = PairingError::NoRoute;
         while tried.len() < MAX_DISCOVERY_ADDRESSES {
-            let mut candidates = tcp.clone();
+            let mut candidates = direct_routes.clone();
             // Read the latest feed after each failed route. A disappearing host
             // drops out until native discovery sees its instance again.
             let found_lan = {
@@ -514,10 +532,18 @@ impl MobilePairing {
             {
                 continue;
             }
-            let Some(route) = route else { break };
-            tried.push(route.clone());
-            let (pipe, _) = match self.caller.open_route(&route).await {
-                Ok(opened) => opened,
+            let candidate = match route {
+                Some(route) => {
+                    tried.push(route.clone());
+                    InvitationRoute::Direct(route)
+                }
+                None => match relays.next() {
+                    Some(route) => InvitationRoute::Relay(route),
+                    None => break,
+                },
+            };
+            let pipe = match candidate.open(&self.caller, &ticket).await {
+                Ok(pipe) => pipe,
                 Err(error) => {
                     last_error = error.into();
                     continue;
@@ -531,7 +557,7 @@ impl MobilePairing {
                     },
                 );
             }
-            let redial = || async { self.caller.open_route(&route).await.map(|(pipe, _)| pipe) };
+            let redial = || candidate.open(&self.caller, &ticket);
             let result = self
                 .caller
                 .join_with_redial(
@@ -560,12 +586,17 @@ impl MobilePairing {
                         host.name,
                         host.role.as_str().to_owned(),
                         ticket.routes.clone(),
-                        route.to_route().map(|route| route_uri(&route)),
+                        Some(candidate.hint()),
                         existing
                             .as_ref()
                             .map_or_else(Vec::new, |peer| peer.addresses.clone()),
                         self.caller.now().0,
                     );
+                    if candidate.is_relay() {
+                        self.identity
+                            .relay()
+                            .remember_tag(ticket.host_identity, &ticket)?;
+                    }
                     self.identity.peers().upsert(peer.clone())?;
                     peer
                 }

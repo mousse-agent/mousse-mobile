@@ -17,3 +17,7 @@ uniffi::setup_scaffolding!();
 pub fn engine_protocol() -> String {
     format!("{PROTOCOL_VERSION}.{PROTOCOL_MINOR_VERSION}")
 }
+
+#[cfg(target_os = "android")]
+mod android_tls;
+mod routes;
