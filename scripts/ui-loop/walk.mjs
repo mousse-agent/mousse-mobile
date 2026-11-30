@@ -88,6 +88,7 @@ const device = simctlSet ? {
   type: async () => touchless("typing"),
   swipe: async () => touchless("swiping"),
   back: async () => touchless("going back"),
+  ready: () => sleep(2500),
 } : {
   install: (path) => tool("mobile_install_app", { path }),
   terminate: () => tool("mobile_terminate_app", { packageName: args.app }).catch(() => {}),
@@ -100,6 +101,13 @@ const device = simctlSet ? {
   type: (text) => tool("mobile_type_keys", { text }),
   swipe: (direction) => tool("mobile_swipe_on_screen", { direction }),
   back: () => tool("mobile_press_button", { button: args.platform === "ios" ? "HOME" : "BACK" }),
+  // The launch splash has no text; wait until the app shows some.
+  ready: async () => {
+    for (let attempt = 0; attempt < 30; attempt++) {
+      if ((await elements()).some((item) => item.text || item.label)) return;
+      await sleep(300);
+    }
+  },
 };
 
 if (child) {
@@ -192,7 +200,8 @@ for (const theme of args.paired ? ["system"] : themes) {
         ...(args.font ? { font: args.font } : {}),
       };
       await launch(extras);
-      await sleep(screen.settle ?? 2000);
+      await device.ready();
+      await sleep(screen.settle ?? 1000);
       for (const step of screen.steps ?? []) await run(step, base);
       await shot(`${base}.png`);
     } catch (error) {
