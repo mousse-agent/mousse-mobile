@@ -13,7 +13,7 @@ phones. It is a dev tool only and nothing from it ships in the app.
 
 ```bash
 scripts/ui-loop.sh android                  # every screen, light and dark
-scripts/ui-loop.sh ios                      # the same on the iPhone simulator
+scripts/ui-loop.sh ios                      # the iPhone simulator (see below)
 scripts/ui-loop.sh android --only 'bot|thread-markdown' --themes dark
 scripts/ui-loop.sh android --font 1.6       # large text
 scripts/ui-loop.sh android --no-build       # reuse the installed build
@@ -25,6 +25,12 @@ It writes `build/ui-loop/<platform>/<screen>__<theme>.png`, the `*.mp4` recordin
 `index.html` contact sheet, and prints how long the build and the walk took. The emulator
 (`mousse-ui-loop`, adb `emulator-5580`) keeps running afterwards so the next run and an agent's
 mobile-mcp session start at once. Stop it with `adb -s emulator-5580 emu kill`.
+
+On iOS the script keeps its own simulator (`Mousse UI loop`) in a device set under
+`/Volumes/xt1/plusy/simulators`, so nothing lands in the home folder. mobile-mcp only sees the
+default device set, so that simulator is driven with `xcrun simctl`: launch, screenshots and
+recordings work, and the screens that need a tap or typing are skipped and listed. To walk those too,
+pass `--device <udid>` of a simulator in the default set, which mobile-mcp drives.
 
 Copy the results to the Windows PC (from Windows):
 
