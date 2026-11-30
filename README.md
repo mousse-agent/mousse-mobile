@@ -1,109 +1,51 @@
+<p align="center">
+  <img src="ios/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png" alt="Mousse app icon" width="96" />
+</p>
+
 <h1 align="center">Mousse Mobile</h1>
 
 <p align="center">
-  <strong>Reach the Mousse computers you already use from your phone.</strong>
+  <strong>Your Mousse computers, in your pocket.</strong>
 </p>
 
 <p align="center">
-  <a href="https://github.com/mousse-agent/mousse/releases"><strong>Download Desktop</strong></a> ·
-  <a href="#build-from-source"><strong>Build from source</strong></a> ·
+  <a href="https://github.com/mousse-agent/mousse-mobile/releases"><strong>Download for Android</strong></a> ·
+  <a href="https://github.com/mousse-agent/mousse"><strong>Mousse Desktop</strong></a> ·
   <a href="https://github.com/mousse-agent/mousse-net"><strong>Networking</strong></a> ·
-  <a href="https://mousse.work">Website</a>
+  <a href="https://mousse.work">Website</a> ·
+  <a href="docs/">Docs</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/mousse-agent/mousse-mobile/pull/1"><img src="https://img.shields.io/badge/status-M0%20skeleton-8a66b6" alt="Status: M0 skeleton" /></a>
-  <a href="https://github.com/mousse-agent/mousse-mobile/commits/main"><img src="https://img.shields.io/github/commit-activity/m/mousse-agent/mousse-mobile" alt="Commit Activity" /></a>
+  <a href="https://github.com/mousse-agent/mousse-mobile/actions/workflows/ci.yml"><img src="https://github.com/mousse-agent/mousse-mobile/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" /></a>
+  <a href="https://github.com/mousse-agent/mousse-mobile/releases"><img src="https://img.shields.io/github/v/release/mousse-agent/mousse-mobile?include_prereleases&label=test%20build" alt="Latest test build" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/mousse-agent/mousse-mobile" alt="MIT License" /></a>
 </p>
 
-Mousse Mobile is the open-source native phone app for [Mousse](https://github.com/mousse-agent/mousse). It's a portal to the computers where you run your AI agents. Your computers run the work, and your phone lets you check in and send requests once those features ship.
+Mousse Mobile is the free, open-source phone app for [Mousse](https://github.com/mousse-agent/mousse), for Android and iPhone. It's a portal to the computers where you run Mousse: your computers do the work, and the phone only connects to them. It never hosts anything.
 
-<p align="center">
-  <img src="docs/images/m0-ios.png" alt="M0 on the iPhone simulator showing engine protocol 1.3" width="240" />
-  <img src="docs/images/m0-android.png" alt="M0 on the Android emulator showing engine protocol 1.3" width="240" />
-</p>
+- **Your computers and threads** — See each paired computer and its threads live, read history and watch replies arrive.
+- **Talk to your agents** — Send text and pictures, answer questions and approvals, steer or stop a run, and pick the model, effort and access.
+- **Bots and files** — Chat with bots your computer shares with you, and browse workspace files with text and picture previews.
+- **Anywhere** — Same Wi-Fi works with no internet. Away from home, use the routes your desktop sets up: Cloudflare Tunnel, your own relay, or the optional paid Mousse Plus relay. Everything works without Plus, and there is no account.
 
-## Status
+> **Early test builds.** Not in any app store yet. No terminal, voice dictation or Pair with IP yet. [Issues and PRs](https://github.com/mousse-agent/mousse-mobile/issues) are welcome.
 
-- **Available today.** Build the SwiftUI and Compose apps from source. Both launch and display **engine protocol 1.3** from the shared Rust core. The Android release build supports upload-key signing.
-- **Planned.** Pair with your computers, browse threads, work with agents and bots, and browse workspace files. Pairing is still in development.
-- **Using Mousse on your phone today?** See the existing [Mousse mobile and web client](https://github.com/mousse-agent/mousse-client).
+## Get started
 
-## How pairing will work
-
-On the desktop, open **Let a device in**. On the phone, scan the QR code or open the pairing link and enter the code when prompted. For **Pair with IP**, enter the address and code shown on the desktop.
-
-The goal is one desktop pairing flow across connection methods. Planned routes include same Wi-Fi, direct IP, Tailscale, port forwarding, Cloudflare Tunnel, and your own relay. **Mousse Plus relay** is optional and configured on the desktop. Direct SSH from the phone is deferred.
-
-The phone only joins and calls your computers. It never hosts connections, creates invitations, or registers with relays. Pairing requires no account or Mousse ID.
+1. **Android:** download the latest test build (`.apk`) from [Releases](https://github.com/mousse-agent/mousse-mobile/releases) and sideload it. It needs a 64-bit ARM phone on Android 7.0 or later. **iPhone:** no test build yet; [build from source](docs/development.md#build-from-source).
+2. On your computer, open **Let a device in** in desktop [Mousse](https://github.com/mousse-agent/mousse).
+3. On the phone, scan the QR code, or open or paste the link and enter the code. Approve on the desktop if it asks.
 
 ## For developers
 
-The iOS app uses **SwiftUI** and the Android app uses **Kotlin and Jetpack Compose**. Both call the same Rust core through **UniFFI**. The core uses [mousse-net](https://github.com/mousse-agent/mousse-net) as a pinned dependency. The current pin is [an exact upstream commit](https://github.com/mousse-agent/mousse-net/commit/3bdb2163594426aeeb563f65528c78c327497b25) until a version tag is available.
+SwiftUI (iOS) and Kotlin with Jetpack Compose (Android) on one shared Rust core built on [mousse-net](https://github.com/mousse-agent/mousse-net). Building needs a Mac with Rust; see [Development](docs/development.md) for the full setup:
 
-### Build from source
+```bash
+git clone https://github.com/mousse-agent/mousse-mobile.git && cd mousse-mobile
+./scripts/build-android.sh   # or ./scripts/build-ios.sh
+```
 
-Clone the repo on macOS with Git and Rust installed.
-
-~~~bash
-git clone https://github.com/mousse-agent/mousse-mobile.git
-cd mousse-mobile
-~~~
-
-**iOS** requires Xcode and an Apple silicon Mac. The build produces an arm64 device and simulator XCFramework and an iPhone simulator app targeting iOS 15 or later. Boot an iPhone simulator in Xcode, then run:
-
-~~~bash
-rustup target add aarch64-apple-ios aarch64-apple-ios-sim
-./scripts/build-ios.sh
-xcrun simctl install booted build/ios/Mousse.app
-xcrun simctl launch booted work.mousse.mobile
-~~~
-
-**Android** requires JDK 17 or newer, Android SDK 36, and NDK 28.2.13676358. The APK supports Android 7.0 (API 24) and later and includes arm64-v8a and x86_64. Boot an emulator, then run:
-
-~~~bash
-export ANDROID_HOME="$HOME/Library/Android/sdk"
-export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
-rustup target add aarch64-linux-android x86_64-linux-android
-./scripts/build-android.sh
-"$ANDROID_HOME/platform-tools/adb" install -r android/app/build/outputs/apk/debug/app-debug.apk
-"$ANDROID_HOME/platform-tools/adb" shell am start -n work.mousse.mobile/.MainActivity
-~~~
-
-On the project Mac, use the NDK at **/Volumes/xt1/plusy/android-sdk/ndk/28.2.13676358** and set **CARGO_HOME** to **/Volumes/xt1/plusy/cargo-home**.
-
-For a signed APK, run **./scripts/build-android.sh release**. On the project Mac, signing defaults to **/Volumes/xt1/plusy/keys/mousse-mobile-upload.properties**. Set **MOUSSE_ANDROID_SIGNING_PROPERTIES** to use another file with **storeFile**, **storePassword**, **keyAlias**, and **keyPassword**. Keep that file and the keystore outside the repo. Find the signed APK at **android/app/build/outputs/apk/release/app-release.apk**.
-
-### Project layout
-
-| Path | What lives there |
-| --- | --- |
-| [core/](core/) | Shared Rust core and UniFFI binding generator |
-| [ios/](ios/) | SwiftUI app |
-| [android/](android/) | Kotlin and Compose app |
-| [scripts/](scripts/) | iOS and Android build scripts |
-
-## Roadmap
-
-- [x] **M0** Native app skeleton and engine version screen
-- [ ] **M1** Wire protocol contract tests
-- [ ] **M2** Device identity and secure key storage
-- [ ] **M3** Pairing over LAN, IP, Tailscale, and port forwarding
-- [ ] **M4** Connection status and reconnect
-- [ ] **M5** Cloudflare Tunnel, self-hosted relay, and Mousse Plus relay
-- [ ] **M6** Computers and threads list
-- [ ] **M7** Thread view and transcript history
-- [ ] **M8** Sending messages, attachments, and pictures
-- [ ] **M9** Bots
-- [ ] **M10** Questions, approvals, run controls, and model picker
-- [x] **M11** Browse workspace files and preview text and images. Mobile terminals are deferred.
-- [ ] **M12** Physical-device checks and release builds
-
-## Contributing
-
-Follow [MooStack](https://github.com/mousse-agent/mousse/tree/master/moostack/skills) and the [mobile slice rules](AGENTS.md). Keep each slice independently mergeable in one PR. Verify what changed where people will see it and include evidence in the PR.
-
-## License
-
-[MIT](LICENSE).
+- **More:** [Development](docs/development.md) (architecture, build, CI, tests) · [Wire contracts](contracts/README.md) · [Release and real-phone checks](docs/e2e-test.md) · [Roadmap](docs/roadmap.md) · [Design](docs/mobile-design.md) · [Thread controls](docs/phone-controls.md)
+- **Contributing:** Follow [MooStack](https://github.com/mousse-agent/mousse/tree/master/moostack/skills) and the [mobile rules](AGENTS.md). One small, self-contained PR at a time.
+- **License:** [MIT](LICENSE)
