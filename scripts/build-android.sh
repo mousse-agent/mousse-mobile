@@ -5,6 +5,7 @@ kind=${1:-debug}
 case "$kind" in
   debug) task=assembleDebug ;;
   release)
+    set +x
     task=assembleRelease
     export MOUSSE_ANDROID_SIGNING_PROPERTIES="${MOUSSE_ANDROID_SIGNING_PROPERTIES:-/Volumes/xt1/plusy/keys/mousse-mobile-upload.properties}"
     if [[ ! -r "$MOUSSE_ANDROID_SIGNING_PROPERTIES" ]]; then
@@ -17,7 +18,7 @@ esac
 
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/28.2.13676358}"
-export CARGO_TARGET_DIR="$root/build/cargo"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/build/cargo}"
 case "$(uname -s)" in
   Darwin) ndk_host=darwin-x86_64 ;;
   Linux) ndk_host=linux-x86_64 ;;
@@ -50,10 +51,22 @@ build_abi() {
   cp "$CARGO_TARGET_DIR/$target/$rust_profile/$lib" "$out/jniLibs/$abi/"
 }
 build_abi aarch64-linux-android arm64-v8a
-build_abi x86_64-linux-android x86_64
+if [[ "$kind" == debug ]]; then
+  build_abi x86_64-linux-android x86_64
+fi
 "$CARGO_TARGET_DIR/release/uniffi-bindgen" generate --library "$out/jniLibs/arm64-v8a/$lib" \
   --language kotlin --out-dir "$out/kotlin" --no-format
 
 cd "$root/android"
-./gradlew ":app:$task"
+if [[ "$kind" == release ]]; then
+  "$toolchain/llvm-strip" --strip-unneeded "$out/jniLibs/arm64-v8a/$lib"
+  # A signing failure may expose private Gradle configuration in its diagnostics.
+  if ! ./gradlew --quiet "-Dorg.gradle.jvmargs=-Xmx3g" ":app:$task" :app:bundleRelease >/dev/null 2>&1; then
+    echo "Android Gradle release failed. Check the toolchain and signing setup." >&2
+    exit 1
+  fi
+else
+  unset MOUSSE_ANDROID_SIGNING_PROPERTIES
+  ./gradlew ":app:$task"
+fi
 echo "$root/android/app/build/outputs/apk/$kind/app-$kind.apk"

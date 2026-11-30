@@ -7,6 +7,10 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose") version "2.2.21"
 }
 
+val releaseVersion = Properties().apply {
+    file("../../version.properties").inputStream().use { load(it) }
+}
+
 val signingFile = providers.environmentVariable("MOUSSE_ANDROID_SIGNING_PROPERTIES")
     .map { file(it) }
 val uploadProperties = Properties().apply {
@@ -23,9 +27,12 @@ android {
         applicationId = "work.mousse.mobile"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
-        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+        versionCode = releaseVersion.getProperty("build").toInt()
+        versionName = releaseVersion.getProperty("version")
+        ndk {
+            abiFilters += "arm64-v8a"
+            if (!signingFile.isPresent) abiFilters += "x86_64"
+        }
     }
 
     if (signingFile.isPresent) {
@@ -37,6 +44,11 @@ android {
             keyPassword = uploadProperties.getProperty("keyPassword")
         }
         buildTypes.getByName("release").signingConfig = signingConfigs.getByName("upload")
+    }
+
+    buildTypes.getByName("release").apply {
+        isMinifyEnabled = true
+        proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
 
     buildTypes.getByName("debug").applicationIdSuffix =
