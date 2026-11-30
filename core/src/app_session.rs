@@ -11,6 +11,12 @@ mod rpc;
 #[path = "send.rs"]
 mod send;
 pub use send::*;
+#[path = "workspace.rs"]
+mod workspace;
+pub use workspace::*;
+#[path = "terminal.rs"]
+mod terminal;
+pub use terminal::*;
 #[path = "thread.rs"]
 mod thread;
 #[path = "thread_actions.rs"]

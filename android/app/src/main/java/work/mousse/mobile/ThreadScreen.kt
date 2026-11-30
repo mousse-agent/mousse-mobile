@@ -19,6 +19,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import uniffi.mousse_mobile_core.MobileWorkspace
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -36,6 +38,12 @@ import uniffi.mousse_mobile_core.MobileThread
 
 @Composable
 internal fun ThreadScreen(sessions: MobileSessions, computer: String, thread: String) {
+    val workspace = remember(sessions, computer, thread) { MobileWorkspace(sessions, computer, thread) }
+    var section by rememberSaveable(computer, thread) { mutableStateOf<String?>(null) }
+    when (section) {
+        "files" -> { WorkspaceFilesScreen(workspace) { section = null }; return }
+        "terminals" -> { WorkspaceTerminalsScreen(workspace) { section = null }; return }
+    }
     var state by remember(computer, thread) { mutableStateOf<MobileConversation?>(null) }
     var watcher by remember(computer, thread) { mutableStateOf<MobileThread?>(null) }
     var failed by remember(computer, thread) { mutableStateOf(false) }
@@ -68,6 +76,10 @@ internal fun ThreadScreen(sessions: MobileSessions, computer: String, thread: St
     val current = state
     val controls = remember(watcher) { watcher?.controls() }
     Column(Modifier.fillMaxWidth()) {
+        Row {
+            TextButton(onClick = { section = "files" }) { Text("Files") }
+            TextButton(onClick = { section = "terminals" }) { Text("Terminals") }
+        }
         current?.failure?.let { Text(current.reason ?: it.label, Modifier.padding(16.dp)) }
         if (current?.working == true) Text("Working…", Modifier.padding(16.dp))
         if (current?.hasEarlier == true || current?.viewingHistory == true) {

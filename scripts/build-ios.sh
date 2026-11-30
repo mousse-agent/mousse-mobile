@@ -39,11 +39,24 @@ if [[ "$profile" == release ]]; then
     -library "$sim" -headers "$headers" -output "$framework"
 fi
 
+terminal="$out/terminal"
+bash "$root/scripts/fetch-terminal.sh" ios "$terminal"
+term_sources=()
+while IFS= read -r file; do term_sources+=("$file"); done < <(
+  find "$terminal/SwiftTerm" -name '*.swift'
+)
+cp "$terminal/SwiftTerm-LICENSE.txt" "$app/"
 xcrun -sdk iphonesimulator swiftc \
   -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
   -target arm64-apple-ios15.0-simulator -parse-as-library \
-  -module-name Mousse -I "$headers" "${swift_optimization[@]}" \
-  "$gen/mousse_mobile_core.swift" "$root"/ios/*.swift \
+  -module-name SwiftTerm -emit-module -emit-module-path "$terminal/SwiftTerm.swiftmodule" \
+  -emit-library -static "${term_sources[@]}" -o "$terminal/libSwiftTerm.a"
+
+xcrun -sdk iphonesimulator swiftc \
+  -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
+  -target arm64-apple-ios15.0-simulator -parse-as-library \
+  -module-name Mousse -I "$headers" -I "$terminal" "${swift_optimization[@]}" \
+  "$gen/mousse_mobile_core.swift" "$root"/ios/*.swift "$terminal/libSwiftTerm.a" \
   "$sim" -o "$app/Mousse"
 cp "$root/ios/Info.plist" "$app/"
 if [[ "${MOUSSE_IOS_SKIP_CODESIGN:-0}" != 1 ]]; then
