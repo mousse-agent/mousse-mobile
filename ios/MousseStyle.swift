@@ -15,6 +15,15 @@ enum MousseStyle {
 }
 
 extension View {
+    func mousseKeyboardAnchor(enabled: Bool, scroll: @escaping () -> Void) -> some View {
+        onChange(of: enabled) { focused in
+            if focused { scroll() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
+            if enabled { scroll() }
+        }
+    }
+
     func mousseList() -> some View {
         modifier(MousseListStyle())
     }

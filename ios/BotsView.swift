@@ -9,6 +9,7 @@ struct BotsView: View {
     @State private var watcher: MobileBots?
     @State private var fault = false
     @State private var composer: MobileComposer?
+    @State private var composing = false
     @State private var chatFace: UIImage?
 
     private var chatProfile: MobileBotRow? {
@@ -73,6 +74,9 @@ struct BotsView: View {
                 }
             }
             .mousseList()
+            .mousseKeyboardAnchor(enabled: composing) {
+                scroll.scrollTo("latest-bot-message", anchor: .bottom)
+            }
             .onChange(of: state?.messages.last?.id) { _ in
                 if bot != nil { scroll.scrollTo("latest-bot-message", anchor: .bottom) }
             }
@@ -84,7 +88,8 @@ struct BotsView: View {
             if let composer {
                 ThreadComposer(composer: composer, working: false,
                                enabled: state?.canSend == true && !fault,
-                               photoLimit: state?.canAttach == true ? 10 : 0)
+                               photoLimit: state?.canAttach == true ? 10 : 0,
+                               onFocusChange: { composing = $0 })
                 if state?.loaded == true && state?.canSend != true {
                     Text("Update needed").font(.caption).foregroundStyle(.secondary)
                 }

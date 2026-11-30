@@ -9,6 +9,7 @@ struct ThreadView: View {
     @State private var failed = false
     @State private var positioned = false
     @State private var composer: MobileComposer?
+    @State private var composing = false
     @State private var media: MobileThreadMedia?
     @State private var expanded: String?
     @State private var fullText: String?
@@ -54,6 +55,9 @@ struct ThreadView: View {
                 }
             }
             .mousseList()
+            .mousseKeyboardAnchor(enabled: composing && state?.viewingHistory != true) {
+                scroll.scrollTo("latest-message", anchor: .bottom)
+            }
             .onChange(of: state?.loaded) { loaded in
                 if loaded == true {
                     scroll.scrollTo("latest-message", anchor: .bottom)
@@ -70,7 +74,8 @@ struct ThreadView: View {
                     composer: composer,
                     working: state?.working == true,
                     controls: watcher?.controls(),
-                    runId: state?.runId
+                    runId: state?.runId,
+                    onFocusChange: { composing = $0 }
                 )
             }
         }

@@ -9,6 +9,8 @@ struct ThreadComposer: View {
     var runId: String? = nil
     var enabled = true
     var photoLimit = 16
+    var onFocusChange: (Bool) -> Void = { _ in }
+    @FocusState private var messageFocused: Bool
     @State private var text = ""
     @State private var photos: [MobilePhoto] = []
     @State private var picking = false
@@ -39,6 +41,7 @@ struct ThreadComposer: View {
                         .disabled(sending || pending || photos.count >= photoLimit)
                 }
                 TextField("Message", text: $text)
+                    .focused($messageFocused)
                     .textFieldStyle(.plain)
                     .padding(MousseTokens.gap)
                     .background(MousseTokens.bubble, in: RoundedRectangle(cornerRadius: MousseTokens.cardRadius))
@@ -81,6 +84,7 @@ struct ThreadComposer: View {
                 .disabled(sending || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
+        .onChange(of: messageFocused, perform: onFocusChange)
         .disabled(!enabled)
         .padding(MousseTokens.gap)
         .background(MousseTokens.raised, in: RoundedRectangle(cornerRadius: MousseTokens.bubbleRadius))
