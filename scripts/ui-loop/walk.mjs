@@ -2,8 +2,11 @@
 // Walks the app's screens on one device through mobile-mcp and saves screenshots and short
 // recordings. Run it through scripts/ui-loop.sh, which boots the device and installs the build.
 // Usage: node scripts/ui-loop/walk.mjs --device ID --app PACKAGE --platform android|ios --out DIR
-//        [--only REGEX] [--themes light,dark] [--font 1.6] [--paired]
-import { spawn } from "node:child_process";
+//        [--only REGEX] [--themes light,dark] [--font 1.6] [--paired] [--simctl DEVICE_SET]
+// With --simctl the walk drives an iPhone simulator in that device set through xcrun simctl instead
+// of mobile-mcp: it launches, screenshots and records, but can't tap or type, so it skips screens
+// that need a touch.
+import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { plan } from "./plan.mjs";
@@ -15,8 +18,9 @@ const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, value, inde
 for (const name of ["device", "app", "platform", "out"]) {
   if (!args[name]) throw new Error(`Missing --${name}`);
 }
+const simctlSet = args.simctl;
 const server = process.env.MOBILE_MCP;
-if (!server) throw new Error("Set MOBILE_MCP to mobile-mcp's mcp-server-mobile (scripts/ui-loop.sh does this).");
+if (!server && !simctlSet) throw new Error("Set MOBILE_MCP to mobile-mcp's lib/index.js (scripts/ui-loop.sh does this).");
 const out = resolve(args.out);
 mkdirSync(out, { recursive: true });
 const themes = (args.themes ?? "light,dark").split(",");
@@ -24,7 +28,7 @@ const only = args.only ? new RegExp(args.only) : null;
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 // A minimal MCP client over stdio (newline-delimited JSON-RPC).
-const child = spawn(process.execPath, [server], {
+const child = simctlSet ? null : spawn(process.execPath, [server], {
   cwd: process.cwd(),
   stdio: ["pipe", "pipe", "inherit"],
   env: { ...process.env, MOBILEMCP_DISABLE_TELEMETRY: "1" },
@@ -32,7 +36,7 @@ const child = spawn(process.execPath, [server], {
 const waiting = new Map();
 let nextId = 1;
 let buffer = "";
-child.stdout.on("data", (chunk) => {
+child?.stdout.on("data", (chunk) => {
   buffer += chunk;
   let end;
   while ((end = buffer.indexOf("\n")) >= 0) {
@@ -47,7 +51,7 @@ child.stdout.on("data", (chunk) => {
     else pending.done(message.result);
   }
 });
-child.on("exit", (code) => {
+child?.on("exit", (code) => {
   for (const pending of waiting.values()) pending.fail(new Error(`mobile-mcp exited (${code})`));
 });
 function request(method, params) {
@@ -62,14 +66,51 @@ async function tool(name, input = {}) {
   return text;
 }
 
-await request("initialize", {
-  protocolVersion: "2025-06-18",
-  capabilities: {},
-  clientInfo: { name: "mousse-ui-loop", version: "1" },
-});
-child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
+const simctl = (...rest) => execFileSync("xcrun", ["simctl", "--set", simctlSet, ...rest], { stdio: ["ignore", "pipe", "pipe"] });
+let recording = null;
+const touchless = (what) => { throw new Error(`${what} needs mobile-mcp`); };
+// What the walk needs from a device: mobile-mcp tools, or xcrun simctl for a simulator outside the default set.
+const device = simctlSet ? {
+  install: async (path) => simctl("install", args.device, path),
+  terminate: async () => { try { simctl("terminate", args.device, args.app); } catch {} },
+  launch: async (list) => simctl("launch", args.device, args.app, ...list),
+  shot: async (file) => simctl("io", args.device, "screenshot", file),
+  record: async (file) => {
+    recording = spawn("xcrun", ["simctl", "--set", simctlSet, "io", args.device, "recordVideo", "--codec=h264", "--force", file], { stdio: "ignore" });
+    await sleep(800);
+  },
+  stopRecording: async () => {
+    const done = new Promise((ready) => recording.on("exit", ready));
+    recording.kill("SIGINT");
+    await done;
+  },
+  tap: async () => touchless("tapping"),
+  type: async () => touchless("typing"),
+  swipe: async () => touchless("swiping"),
+  back: async () => touchless("going back"),
+} : {
+  install: (path) => tool("mobile_install_app", { path }),
+  terminate: () => tool("mobile_terminate_app", { packageName: args.app }).catch(() => {}),
+  launch: (list) => tool("mobile_launch_app", { packageName: args.app, ...(list.length ? { arguments: list } : {}) }),
+  shot: (file) => tool("mobile_save_screenshot", { saveTo: file }),
+  record: (file, seconds) => tool("mobile_start_screen_recording", { output: file, timeLimit: seconds + 5 }),
+  stopRecording: () => tool("mobile_stop_screen_recording"),
+  tap: (pattern) => tap(pattern),
+  type: (text) => tool("mobile_type_keys", { text }),
+  swipe: (direction) => tool("mobile_swipe_on_screen", { direction }),
+  back: () => tool("mobile_press_button", { button: args.platform === "ios" ? "HOME" : "BACK" }),
+};
+
+if (child) {
+  await request("initialize", {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "mousse-ui-loop", version: "1" },
+  });
+  child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
+}
 if (args.install) {
-  await tool("mobile_install_app", { path: resolve(args.install) });
+  await device.install(resolve(args.install));
   console.log(`Installed ${relative(process.cwd(), resolve(args.install))}`);
 }
 
@@ -93,30 +134,32 @@ async function tap(pattern) {
   throw new Error(`Nothing on screen matches ${pattern}`);
 }
 async function shot(file) {
-  await tool("mobile_save_screenshot", { saveTo: join(out, file) });
+  await device.shot(join(out, file));
   console.log(`  ${file}`);
 }
 async function launch(extras) {
-  await tool("mobile_terminate_app", { packageName: args.app }).catch(() => {});
-  const launchArguments = args.platform === "ios"
+  await device.terminate();
+  await device.launch(args.platform === "ios"
     ? Object.entries(extras).flatMap(([key, value]) => [`-${key}`, value])
-    : Object.entries(extras).map(([key, value]) => `${key}=${value}`);
-  await tool("mobile_launch_app", { packageName: args.app, ...(launchArguments.length ? { arguments: launchArguments } : {}) });
+    : Object.entries(extras).map(([key, value]) => `${key}=${value}`));
 }
 
 async function run(step, base) {
-  if (step.tap) await tap(step.tap);
-  else if (step.type) await tool("mobile_type_keys", { text: step.type });
+  if (step.tap) await device.tap(step.tap);
+  else if (step.type) await device.type(step.type);
   else if (step.wait) await sleep(step.wait);
-  else if (step.swipe) await tool("mobile_swipe_on_screen", { direction: step.swipe });
-  else if (step.back) await tool("mobile_press_button", { button: args.platform === "ios" ? "HOME" : "BACK" });
+  else if (step.swipe) await device.swipe(step.swipe);
+  else if (step.back) await device.back();
   else if (step.shot) await shot(`${base}-${step.shot}.png`);
   else if (step.record) {
     const file = join(out, `${base}-${step.record.name}.mp4`);
-    await tool("mobile_start_screen_recording", { output: file, timeLimit: step.record.seconds + 5 });
-    for (const inner of step.record.steps ?? []) await run(inner, base);
-    await sleep(step.record.seconds * 1000);
-    await tool("mobile_stop_screen_recording");
+    await device.record(file, step.record.seconds);
+    try {
+      for (const inner of step.record.steps ?? []) await run(inner, base);
+      await sleep(step.record.seconds * 1000);
+    } finally {
+      await device.stopRecording();
+    }
     console.log(`  ${relative(out, file)}`);
   }
   await sleep(step.settle ?? 400);
@@ -124,6 +167,9 @@ async function run(step, base) {
 
 const started = Date.now();
 const failures = [];
+const skipped = [];
+const touches = (steps = []) => steps.some((step) =>
+  step.tap || step.type || step.swipe || step.back || touches(step.record?.steps));
 const font = args.font ? `__font${args.font}` : "";
 const screens = args.paired
   ? [{ name: "paired-home", paired: true, steps: [] }]
@@ -133,6 +179,11 @@ for (const theme of args.paired ? ["system"] : themes) {
     if (screen.themes && !screen.themes.includes(theme)) continue;
     const base = `${screen.name}__${theme}${font}`;
     console.log(base);
+    if (simctlSet && touches(screen.steps)) {
+      skipped.push(`${base} (needs a tap, so mobile-mcp)`);
+      console.log("  skipped: needs a tap");
+      continue;
+    }
     try {
       const extras = screen.paired ? {} : {
         demo: "1", route: screen.route ?? "computers", theme,
@@ -149,7 +200,7 @@ for (const theme of args.paired ? ["system"] : themes) {
     }
   }
 }
-child.kill();
+child?.kill();
 
 const files = readdirSync(out).filter((file) => /\.(png|mp4)$/.test(file)).sort();
 const cards = files.map((file) => file.endsWith(".mp4")
@@ -159,9 +210,10 @@ writeFileSync(join(out, "index.html"), `<!doctype html><meta charset="utf-8"><ti
 <style>body{font:14px system-ui;margin:16px;background:#222;color:#eee}main{display:flex;flex-wrap:wrap;gap:12px}
 figure{margin:0;width:270px}figcaption{font-size:12px;word-break:break-all}img,video{border:1px solid #555}</style>
 <h1>Mousse ${args.platform}: ${files.length} files, ${new Date().toISOString()}</h1>
-${failures.length ? `<pre>${failures.join("\n")}</pre>` : ""}<main>${cards.join("\n")}</main>\n`);
+${failures.length ? `<pre>Failed:\n${failures.join("\n")}</pre>` : ""}${skipped.length ? `<pre>Skipped:\n${skipped.join("\n")}</pre>` : ""}<main>${cards.join("\n")}</main>\n`);
 const bytes = files.reduce((sum, file) => sum + statSync(join(out, file)).size, 0);
 console.log(`\n${files.length} files (${Math.round(bytes / 1e6)} MB) in ${relative(process.cwd(), out)} in ${Math.round((Date.now() - started) / 1000)} s`);
+if (skipped.length) console.log(`${skipped.length} skipped:\n${skipped.join("\n")}`);
 if (failures.length) {
   console.log(`${failures.length} failed:\n${failures.join("\n")}`);
   process.exit(1);

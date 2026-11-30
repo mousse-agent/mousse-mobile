@@ -72,14 +72,21 @@ if [[ "$platform" == android ]]; then
   install="$root/android/app/build/outputs/apk/debug/app-debug.apk"
 else
   if [[ -z "$device" ]]; then
+    # Our own simulator, kept in a device set under /Volumes/xt1 rather than the home folder.
+    # mobile-mcp only sees the default set, so this one is driven through xcrun simctl: screenshots
+    # and recordings, no taps. Pass --device <udid> to use a default-set simulator through mobile-mcp.
+    set_dir="${MOUSSE_SIMULATOR_SET:-/Volumes/xt1/plusy/simulators}"
+    mkdir -p "$set_dir"
+    sim=(xcrun simctl --set "$set_dir")
     name="${MOUSSE_SIMULATOR:-Mousse UI loop}"
-    device=$(xcrun simctl list devices available | sed -n "s/^ *$name (\([0-9A-F-]*\)).*/\1/p" | head -1)
+    device=$("${sim[@]}" list devices available | sed -n "s/^ *$name (\([0-9A-F-]*\)).*/\1/p" | head -1)
     if [[ -z "$device" ]]; then
       type=$(xcrun simctl list devicetypes | sed -n 's/^iPhone 1[0-9] (\(com\.apple[^)]*\)).*/\1/p' | tail -1)
-      device=$(xcrun simctl create "$name" "$type")
+      device=$("${sim[@]}" create "$name" "$type")
     fi
-    xcrun simctl boot "$device" 2>/dev/null || true
-    xcrun simctl bootstatus "$device" -b >/dev/null
+    "${sim[@]}" boot "$device" 2>/dev/null || true
+    "${sim[@]}" bootstatus "$device" -b >/dev/null
+    walk_args+=(--simctl "$set_dir")
   fi
   if [[ "$build" == 1 ]]; then
     MOUSSE_IOS_DEMO=1 "$root/scripts/build-ios.sh" --debug-simulator >"$root/build/ui-loop/build.log" 2>&1 \
