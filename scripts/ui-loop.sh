@@ -43,9 +43,10 @@ if [[ "$platform" == android ]]; then
   app=work.mousse.mobile
   if [[ -z "$device" ]]; then
     port="${UI_LOOP_PORT:-5580}"
-    device="emulator-$port"
+    serial="emulator-$port"
     avd="${MOUSSE_AVD:-mousse-ui-loop}"
-    if ! "$adb" devices | grep -q "^$device[[:space:]]*device"; then
+    device="$avd" # mobile-mcp names emulators by their AVD
+    if ! "$adb" devices | grep -q "^$serial[[:space:]]*device"; then
       abi=x86_64; [[ "$(uname -m)" == arm64 ]] && abi=arm64-v8a
       if [[ ! -d "$ANDROID_AVD_HOME/$avd.avd" ]]; then
         avdmanager=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/avdmanager | head -1)
@@ -54,13 +55,13 @@ if [[ "$platform" == android ]]; then
         # A soft keyboard, so screenshots show the keyboard over the composer.
         printf 'hw.keyboard=no\nhw.gpu.enabled=yes\n' >> "$ANDROID_AVD_HOME/$avd.avd/config.ini"
       fi
-      echo "Booting $avd on $device (headless)…"
+      echo "Booting $avd on $serial (headless)…"
       "$ANDROID_HOME/emulator/emulator" -avd "$avd" -port "$port" -no-window -no-audio -no-boot-anim \
         -no-snapshot-save -gpu swiftshader_indirect >"$root/build/ui-loop/emulator.log" 2>&1 &
-      "$adb" -s "$device" wait-for-device
-      until [[ "$("$adb" -s "$device" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; do sleep 2; done
-      "$adb" -s "$device" shell settings put global window_animation_scale 0
-      "$adb" -s "$device" shell settings put global transition_animation_scale 0
+      "$adb" -s "$serial" wait-for-device
+      until [[ "$("$adb" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; do sleep 2; done
+      "$adb" -s "$serial" shell settings put global window_animation_scale 0
+      "$adb" -s "$serial" shell settings put global transition_animation_scale 0
     fi
   fi
   if [[ "$build" == 1 ]]; then
