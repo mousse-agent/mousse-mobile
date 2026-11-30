@@ -11,6 +11,22 @@
       ],
       "claimedAt": "2026-11-30T07:42:44.099Z",
       "expiresAt": "2026-11-30T09:42:44.099Z"
+    },
+    {
+      "task": "mobile-terminal-files",
+      "session": "mobile-m11",
+      "machine": "Avarnics-Mac-mini.local",
+      "branch": "mobile-terminal-files",
+      "paths": [
+        "core/src/terminal.rs",
+        "core/src/workspace.rs",
+        "ios/RemoteTerminalView.swift",
+        "ios/WorkspaceViews.swift",
+        "android/app/src/main/java/work/mousse/mobile/RemoteTerminalScreen.kt",
+        "android/app/src/main/java/work/mousse/mobile/WorkspaceScreens.kt"
+      ],
+      "claimedAt": "2026-11-30T10:57:53.089Z",
+      "expiresAt": "2026-11-30T12:57:53.089Z"
     }
   ]
 }
