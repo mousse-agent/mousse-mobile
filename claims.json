@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "claims": [
+    {
+      "task": "m3-android",
+      "session": "Avarnics-Mac-mini.local-30e86e",
+      "machine": "Avarnics-Mac-mini.local",
+      "branch": "m3-android",
+      "paths": [
+        "android"
+      ],
+      "claimedAt": "2026-11-30T07:42:44.099Z",
+      "expiresAt": "2026-11-30T09:42:44.099Z"
+    }
+  ]
+}
