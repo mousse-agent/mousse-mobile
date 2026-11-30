@@ -20,5 +20,8 @@ bindgen = ["uniffi/cli"]
 mousse-net-core = { git = "https://github.com/mousse-agent/mousse-net", rev = "3bdb2163594426aeeb563f65528c78c327497b25" }
 uniffi = "=0.32.2"
 
+[dev-dependencies]
+serde_json = "=1.0.154"
+
 [profile.release]
 strip = "debuginfo"
