@@ -299,7 +299,7 @@ async fn keep(
         } else if shown.failure.is_some() {
             // A computer that refuses this phone keeps nothing on it.
             if shown.failure == Some(CallFailureKind::AccessDenied) {
-                let _ = cache::forget(&computer);
+                let _ = cache::clear(&computer);
             }
             continue;
         }
@@ -900,7 +900,7 @@ pub(super) async fn run(
             CallFailureKind::Connecting | CallFailureKind::Offline
         ) && error.reason().is_none();
         if shown.loaded && transient {
-            // Keep what is shown through a dropped or slow connection; the computer's
+            // Keep what is shown through a dropped connection; the computer's
             // status says it is reconnecting. Nothing can be sent until it is back.
             publish(
                 &send,

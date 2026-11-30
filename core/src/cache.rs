@@ -96,14 +96,24 @@ pub(crate) fn write<T: Serialize>(computer: &str, kind: &str, id: &str, value: &
     }
 }
 
-/// Drop everything kept for one computer: on forget, on removal, and when the
-/// computer refuses this phone.
+/// Drop everything kept for a forgotten computer, and keep screens still closing
+/// from writing it back until it is paired again.
 pub(crate) fn forget(computer: &str) -> std::io::Result<()> {
+    remove(computer, true)
+}
+
+/// Drop everything kept for a computer that refused this phone. It stays paired, so
+/// what it shows later may be kept again.
+pub(crate) fn clear(computer: &str) -> std::io::Result<()> {
+    remove(computer, false)
+}
+
+fn remove(computer: &str, forgotten_now: bool) -> std::io::Result<()> {
     let Some(folder) = folder(computer) else {
         return Ok(());
     };
     let mut forgotten = FILES.lock().unwrap();
-    if !forgotten.iter().any(|gone| gone == computer) {
+    if forgotten_now && !forgotten.iter().any(|gone| gone == computer) {
         forgotten.push(computer.to_owned());
     }
     match fs::remove_dir_all(folder) {

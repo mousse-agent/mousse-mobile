@@ -529,7 +529,7 @@ async fn watch_lists_with(
                         resume.cursor = Cursor::default();
                     }
                     if error.kind() == CallFailureKind::AccessDenied {
-                        let _ = cache::forget(&computer);
+                        let _ = cache::clear(&computer);
                     }
                     show_failure(&send, error.kind(), error.reason());
                 }
@@ -542,7 +542,7 @@ async fn watch_lists_with(
             Err(error) => {
                 let error = rpc::call_failure(error.kind);
                 if error.kind() == CallFailureKind::AccessDenied {
-                    let _ = cache::forget(&computer);
+                    let _ = cache::clear(&computer);
                 }
                 show_failure(&send, error.kind(), error.reason());
                 Duration::from_secs(3)

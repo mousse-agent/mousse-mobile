@@ -956,7 +956,7 @@ async fn run(
             }
             // A computer that refuses this phone keeps nothing on it.
             if error.kind() == CallFailureKind::AccessDenied {
-                let _ = cache::forget(&computer);
+                let _ = cache::clear(&computer);
             }
         }
         let recover = result.as_ref().err().is_some_and(RpcError::needs_snapshot);
@@ -1095,7 +1095,18 @@ async fn follow(
                         json!({"threadId":thread,"transcript":false}),
                     )
                     .await
-                    .map_err(|_| rpc::refusal(&json!({"code":"snapshot_required"})))?;
+                    .map_err(|error| {
+                        // A dropped connection keeps the position; anything else reads
+                        // the thread again from the start.
+                        if matches!(
+                            error.kind(),
+                            CallFailureKind::Offline | CallFailureKind::Connecting
+                        ) {
+                            error
+                        } else {
+                            rpc::refusal(&json!({"code":"snapshot_required"}))
+                        }
+                    })?;
                     if now["thread"]["id"] != thread {
                         return Err(rpc::refusal(&json!({"code":"snapshot_required"})));
                     }
