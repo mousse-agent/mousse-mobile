@@ -27,6 +27,12 @@ class CoreObjects: @unchecked Sendable {
     func threadStart(_ sessions: MobileSessions, computer: String) -> MobileThreadStart {
         MobileThreadStart(sessions: sessions, computer: computer)
     }
+    func home(_ sessions: MobileSessions) throws -> MobileHome {
+        try MobileHome(sessions: sessions)
+    }
+    func reach(_ sessions: MobileSessions, computer: String) -> [MobileReach] {
+        sessions.reach(computer: computer)
+    }
 }
 
 private struct CoreObjectsKey: EnvironmentKey {
