@@ -251,6 +251,10 @@ async fn run(
                 let _ = events.send(TerminalEvent::Exited).await;
                 break;
             }
+            Err(error) if error.is_missing_terminal() => {
+                let _ = events.send(TerminalEvent::Exited).await;
+                break;
+            }
             Err(error) => error,
         };
         let WorkspaceError::Call {

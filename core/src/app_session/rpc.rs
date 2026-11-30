@@ -57,6 +57,10 @@ impl RpcError {
         }
     }
 
+    pub(super) fn is_missing_terminal(&self) -> bool {
+        matches!(self, Self::Refused { code, .. } if code == "pty_not_found")
+    }
+
     pub(super) fn reason_code(&self) -> Option<&str> {
         match self {
             Self::Refused { reason, .. } => reason.as_deref(),
@@ -77,7 +81,7 @@ impl RpcError {
                         | "thread_has_no_folder"
                         | "terminal_not_allowed"
                         | "thread_not_found"
-                        | "terminal_not_found"
+                        | "pty_not_found"
                 ) =>
             {
                 message.as_deref().filter(|text| text.len() <= 1024)
@@ -312,7 +316,7 @@ pub(super) async fn routed_call(
             )
             .await?,
         )?;
-        if page["index"].as_u64() != Some(index) {
+        if method == "routed.files.readAsset" && page["index"].as_u64() != Some(index) {
             return Err(RpcError::protocol());
         }
         Base64::decode_vec(page["data"].as_str().ok_or_else(RpcError::protocol)?)
