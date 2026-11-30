@@ -48,18 +48,23 @@ it rather than by restyling platform defaults one by one:
   `work.mousse.mobile`, so screens use it without imports. It holds the tokens,
   the theme (`MousseTheme.kt`), controls (`MousseUi.kt`), top bars
   (`MousseBars.kt`), sheets (`MousseSheets.kt`), list helpers
-  (`MousseLists.kt`), lit surfaces (`Specular.kt`), the copy button and bot
-  faces (`FaceView.kt`), and it owns `assets/` (fonts and faces).
+  (`MousseLists.kt`), lit surfaces (`Specular.kt`), the detail panel
+  (`DetailPanel.kt`), the zoomable picture and floating window
+  (`PictureWindow.kt`), the copy button and bot faces (`FaceView.kt`), and it
+  owns `assets/` (fonts and faces).
 - iOS: the `MousseUI` Swift package in `ios/MousseUI` with the same set
   (`MousseStyle.swift`, `Specular.swift`, `MousseLists.swift`,
-  `CopyButton.swift`, `FaceView.swift`). `scripts/build-ios.sh` builds it as its
+  `DetailPanel.swift`, `PictureWindow.swift`, `CopyButton.swift`,
+  `FaceView.swift`). `scripts/build-ios.sh` builds it as its
   own module before the app, and `MousseApp.swift` re-exports it to every app
   file.
 
 That covers icon buttons with a 48dp/44pt target, neutral and primary buttons,
 text and search fields, status chips and marks, grouped list surfaces, sheets
 with choice rows and notes, empty and error states, skeleton rows, the working
-indicator, lit surfaces and bot faces. Neither library uses the core's
+indicator, lit surfaces, the detail panel (its swipe, section tabs, share bars
+and tree rows), a zoomable picture, a picture-in-picture window and bot faces.
+Neither library uses the core's
 bindings: the app turns core types into the library's plain data (for example
 `BotFace(row:…)` draws the library's `FaceView` from a bot row, and
 `threadStatus(activity)` maps the core's words to a `ThreadStatus`).

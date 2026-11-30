@@ -1,12 +1,11 @@
 package work.mousse.mobile
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.MutatePriority
-import androidx.compose.foundation.MutatorMutex
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.MutatePriority
+import androidx.compose.foundation.MutatorMutex
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -68,7 +67,7 @@ import kotlinx.coroutines.launch
  * edge on purpose: with gesture navigation both edges are system Back.
  */
 @Stable
-internal class DetailPanelState(open: Boolean = false) {
+class DetailPanelState(open: Boolean = false) {
     /** 0 closed, 1 open; it follows the finger while a swipe moves it. */
     var progress by mutableFloatStateOf(if (open) 1f else 0f)
         private set
@@ -98,13 +97,13 @@ internal class DetailPanelState(open: Boolean = false) {
 }
 
 @Composable
-internal fun rememberDetailPanelState(open: Boolean = false) = remember { DetailPanelState(open) }
+fun rememberDetailPanelState(open: Boolean = false) = remember { DetailPanelState(open) }
 
 /**
  * Where a let-go swipe settles: a flick decides (faster than 1.2 panel widths a second), else the nearer side.
  * `speed` is in panel widths a second, positive toward open.
  */
-internal fun detailPanelTarget(progress: Float, speed: Float): Float = when {
+fun detailPanelTarget(progress: Float, speed: Float): Float = when {
     speed > 1.2f -> 1f
     speed < -1.2f -> 0f
     progress >= 0.5f -> 1f
@@ -116,7 +115,7 @@ internal fun detailPanelTarget(progress: Float, speed: Float): Float = when {
  * swipe to the right. It starts once the finger moved sideways past the touch slop, mostly sideways, and nothing under
  * it (a sideways scroll, the list's own scroll, text selection) consumed the touch first.
  */
-internal fun Modifier.detailPanelSwipe(
+fun Modifier.detailPanelSwipe(
     state: DetailPanelState,
     scope: CoroutineScope,
     opens: Boolean,
@@ -152,7 +151,7 @@ internal fun Modifier.detailPanelSwipe(
  * panel comes in, as a pushed page does; once the panel is fully open the content leaves the accessibility tree.
  */
 @Composable
-internal fun DetailPanelHost(
+fun DetailPanelHost(
     state: DetailPanelState,
     modifier: Modifier = Modifier,
     panel: @Composable BoxScope.() -> Unit,
@@ -191,7 +190,7 @@ internal fun DetailPanelHost(
 
 /** A section switcher under a panel's bar: text tabs, each a full 48dp target, scrolling sideways when they don't fit. */
 @Composable
-internal fun SectionTabs(sections: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+fun SectionTabs(sections: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
     val c = Mousse.colors
     Row(
         modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
@@ -224,7 +223,7 @@ internal fun SectionTabs(sections: List<String>, selected: Int, onSelect: (Int) 
  * it falls; a share used ([rising]) warns as it climbs.
  */
 @Composable
-internal fun UsageBar(
+fun UsageBar(
     label: String,
     left: Int,
     modifier: Modifier = Modifier,
@@ -264,7 +263,7 @@ internal fun UsageBar(
  * open-close button when it may have children, and the row itself opens it. Every target is at least 48dp.
  */
 @Composable
-internal fun TreeRow(
+fun TreeRow(
     title: String,
     depth: Int,
     modifier: Modifier = Modifier,

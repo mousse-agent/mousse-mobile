@@ -5,12 +5,17 @@ import UIKit
 /// the system's Back and edge swipe close it. It opens from the screen's top bar and by a swipe to the left that starts
 /// anywhere on the screen's swipe area; a swipe to the right on the panel closes it. Anything that scrolls sideways
 /// (code blocks, tables, the section tabs, a zoomed picture) keeps its touches, and an up-or-down drag stays a scroll.
-struct DetailPanelSwipe: UIViewRepresentable {
-    enum Way { case opens, closes }
+public struct DetailPanelSwipe: UIViewRepresentable {
+    public enum Way { case opens, closes }
     let way: Way
     let action: () -> Void
 
-    func makeUIView(context: Context) -> SwipeAnchorView {
+    public init(way: Way, action: @escaping () -> Void) {
+        self.way = way
+        self.action = action
+    }
+
+    public func makeUIView(context: Context) -> SwipeAnchorView {
         let view = SwipeAnchorView()
         view.isUserInteractionEnabled = false
         view.backgroundColor = .clear
@@ -19,19 +24,19 @@ struct DetailPanelSwipe: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ view: SwipeAnchorView, context: Context) {
+    public func updateUIView(_ view: SwipeAnchorView, context: Context) {
         view.leftward = way == .opens
         view.onSwipe = action
     }
 
-    static func dismantleUIView(_ view: SwipeAnchorView, coordinator: ()) {
+    public static func dismantleUIView(_ view: SwipeAnchorView, coordinator: ()) {
         view.detach()
     }
 }
 
 /// Marks the area a detail-panel swipe may start in, and owns the swipe's recognizer. The recognizer sits on the window
 /// (a view behind the content gets no touches) and takes only touches inside this view's frame.
-final class SwipeAnchorView: UIView, UIGestureRecognizerDelegate {
+public final class SwipeAnchorView: UIView, UIGestureRecognizerDelegate {
     var leftward = true
     var onSwipe: () -> Void = {}
     private lazy var pan: UIPanGestureRecognizer = {
@@ -44,7 +49,7 @@ final class SwipeAnchorView: UIView, UIGestureRecognizerDelegate {
     }()
     private weak var host: UIWindow?
 
-    override func didMoveToWindow() {
+    override public func didMoveToWindow() {
         super.didMoveToWindow()
         if host !== window {
             detach()
@@ -58,7 +63,7 @@ final class SwipeAnchorView: UIView, UIGestureRecognizerDelegate {
         host = nil
     }
 
-    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+    public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard window != nil, !isHidden else { return false }
         let point = touch.location(in: self)
         guard bounds.contains(point) else { return false }
@@ -73,14 +78,14 @@ final class SwipeAnchorView: UIView, UIGestureRecognizerDelegate {
         return true
     }
 
-    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+    override public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard gestureRecognizer === pan else { return true }
         let velocity = pan.velocity(in: window)
         return abs(velocity.x) > abs(velocity.y) * 1.5 && (leftward ? velocity.x < 0 : velocity.x > 0)
     }
 
-    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
-                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+    public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                                  shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 
     @objc private func panned(_ recognizer: UIPanGestureRecognizer) {
         guard recognizer.state == .ended else { return }
@@ -93,17 +98,22 @@ final class SwipeAnchorView: UIView, UIGestureRecognizerDelegate {
 
 extension View {
     /// The area a detail panel's swipe starts in: a swipe to the left here calls `open`.
-    func detailPanelSwipe(_ way: DetailPanelSwipe.Way, perform action: @escaping () -> Void) -> some View {
+    public func detailPanelSwipe(_ way: DetailPanelSwipe.Way, perform action: @escaping () -> Void) -> some View {
         background(DetailPanelSwipe(way: way, action: action))
     }
 }
 
 /// A section switcher under a panel's bar: text tabs, each a full 44pt target, scrolling sideways when they don't fit.
-struct SectionTabs: View {
+public struct SectionTabs: View {
     let sections: [String]
     @Binding var selected: Int
 
-    var body: some View {
+    public init(sections: [String], selected: Binding<Int>) {
+        self.sections = sections
+        _selected = selected
+    }
+
+    public var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 2) {
                 ForEach(Array(sections.enumerated()), id: \.offset) { index, title in
@@ -132,14 +142,22 @@ struct SectionTabs: View {
 
 /// A share of something: its name, "62% left", a bar, and a quiet line under it (when it resets). A share left warns as
 /// it falls; a share used (`rising`) warns as it climbs.
-struct UsageBar: View {
+public struct UsageBar: View {
     let label: String
     let share: Int
-    var detail: String? = nil
-    var word = "left"
-    var rising = false
+    var detail: String?
+    var word: String
+    var rising: Bool
 
-    var body: some View {
+    public init(label: String, share: Int, detail: String? = nil, word: String = "left", rising: Bool = false) {
+        self.label = label
+        self.share = share
+        self.detail = detail
+        self.word = word
+        self.rising = rising
+    }
+
+    public var body: some View {
         let value = min(max(share, 0), 100)
         let low = rising ? 100 - value : value
         let ink = low <= 10 ? MousseColor.danger : low <= 30 ? MousseColor.warning : MousseColor.accent
@@ -169,17 +187,30 @@ struct UsageBar: View {
 
 /// A row in a tree (a thread and its children): indented by its depth, the indent stops growing after four levels; an
 /// open-close button when it may have children, and the row itself opens it. Every target is at least 44pt.
-struct TreeRow<Detail: View, Trailing: View>: View {
+public struct TreeRow<Detail: View, Trailing: View>: View {
     let title: String
     let depth: Int
-    var dot: Color? = nil
-    var expanded: Bool? = nil
-    var onExpand: (() -> Void)? = nil
-    var onOpen: (() -> Void)? = nil
-    @ViewBuilder var detail: () -> Detail
-    @ViewBuilder var trailing: () -> Trailing
+    var dot: Color?
+    var expanded: Bool?
+    var onExpand: (() -> Void)?
+    var onOpen: (() -> Void)?
+    var detail: () -> Detail
+    var trailing: () -> Trailing
 
-    var body: some View {
+    public init(title: String, depth: Int, dot: Color? = nil, expanded: Bool? = nil, onExpand: (() -> Void)? = nil,
+                onOpen: (() -> Void)? = nil, @ViewBuilder detail: @escaping () -> Detail,
+                @ViewBuilder trailing: @escaping () -> Trailing) {
+        self.title = title
+        self.depth = depth
+        self.dot = dot
+        self.expanded = expanded
+        self.onExpand = onExpand
+        self.onOpen = onOpen
+        self.detail = detail
+        self.trailing = trailing
+    }
+
+    public var body: some View {
         HStack(spacing: 0) {
             if let expanded, let onExpand {
                 IconButton(icon: expanded ? MousseIcons.chevronDown : MousseIcons.chevronRight,
@@ -213,7 +244,7 @@ struct TreeRow<Detail: View, Trailing: View>: View {
 }
 
 extension TreeRow where Trailing == EmptyView {
-    init(title: String, depth: Int, dot: Color? = nil, expanded: Bool? = nil, onExpand: (() -> Void)? = nil,
+    public init(title: String, depth: Int, dot: Color? = nil, expanded: Bool? = nil, onExpand: (() -> Void)? = nil,
          onOpen: (() -> Void)? = nil, @ViewBuilder detail: @escaping () -> Detail) {
         self.init(title: title, depth: depth, dot: dot, expanded: expanded, onExpand: onExpand, onOpen: onOpen,
                   detail: detail, trailing: { EmptyView() })
@@ -221,9 +252,14 @@ extension TreeRow where Trailing == EmptyView {
 }
 
 /// A hairline between rows of one group.
-struct RowHairline: View {
-    var inset: CGFloat = MousseTokens.space4
-    var body: some View {
+public struct RowHairline: View {
+    var inset: CGFloat
+
+    public init(inset: CGFloat = MousseTokens.space4) {
+        self.inset = inset
+    }
+
+    public var body: some View {
         Rectangle().fill(MousseColor.line).frame(height: 1).padding(.leading, inset)
     }
 }

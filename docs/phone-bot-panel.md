@@ -74,8 +74,10 @@ Settings → Devices. Every call is checked on the desktop again (`RemoteBots.ts
   up-or-down drag stays a scroll. On Android the panel's drag starts only after a child that scrolls has not claimed
   the touch; on iPhone the panel is a pushed page (so the system's edge swipe and Back close it), opened by a left
   swipe the recognizer refuses inside a view that scrolls sideways.
-- **Reusable:** the swipe, the sliding page and the section switcher are one detail-panel component
-  (`DetailPanel.kt`, `DetailPanel.swift`), so a thread's info (model, project, computer, child threads) uses it next.
+- **Reusable:** the swipe, the sliding page, the section switcher, share bars and tree rows are one detail-panel
+  component in the UI library (`android/ui/.../DetailPanel.kt`, `ios/MousseUI/.../DetailPanel.swift`), so a thread's
+  info (model, project, computer, child threads) uses it next. The zoomable picture and the floating window are
+  library components too (`PictureWindow.kt`, `PictureWindow.swift`).
 
 ### Sections, most useful first
 
@@ -104,6 +106,8 @@ computers (`mousse://thread/<node>:<id>`) says it can't open on the phone yet (g
 
 - Rust core: `links.rs` (one link parser, as desktop's), `bot_panel.rs` (the panel's projection of the bot row,
   `bots.get`, child threads, pause/resume, stop) and `bot_browser.rs` (the live view: one frame in memory at a time).
-- Android `DetailPanel.kt`, `ThreadLinks.kt`, `BotPanel.kt`, `BrowserView.kt`; iOS the same names in Swift.
+- UI library (no core types): `DetailPanel` and `PictureWindow`, shown in the `components/panel` gallery.
+- App: `ThreadLinks`, `BotPanel` and `BrowserView` (which turns the core's browser view into the library's window), on
+  Android in Kotlin and on iOS in Swift.
 - Demo mode: `studio/bot/b-plusie` has work, nested child threads, usage, settings and a browser that plays three
   frames; the walk opens each section, the mini player, a thread link and records the swipe.

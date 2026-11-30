@@ -14,7 +14,8 @@ struct ComponentGallery: View {
         Part(id: "fields", title: "Text and search fields"), Part(id: "status", title: "Status chips and marks"),
         Part(id: "lists", title: "Lists"), Part(id: "states", title: "States and loading"),
         Part(id: "progress", title: "Progress"), Part(id: "surfaces", title: "Lit surfaces"),
-        Part(id: "sheet", title: "Sheet"), Part(id: "faces", title: "Bot faces"), Part(id: "type", title: "Type"),
+        Part(id: "sheet", title: "Sheet"), Part(id: "panel", title: "Detail panel"), Part(id: "faces", title: "Bot faces"),
+        Part(id: "type", title: "Type"),
     ]
     private static let faceStates = ["idle", "working", "needs_you", "stuck", "paused", "happy"]
     private static let mousse = FaceLook(appearance: #"{"kind":"mousse","colour":"purple","accessory":"headphones","eyeColour":"white"}"#, state: "idle")
@@ -27,6 +28,12 @@ struct ComponentGallery: View {
     @State private var search = ""
     @State private var searching = "bots"
     @State private var choice = "Fast"
+    @State private var tab = 0
+    @State private var open: Set<String> = ["one"]
+    @State private var swiped = 0
+    private static let picture = Bundle.main.resourceURL.flatMap {
+        UIImage(contentsOfFile: $0.appendingPathComponent("demo/browser/browser-1.jpg").path)
+    }
 
     init(section: String?) {
         self.section = section
@@ -72,6 +79,7 @@ struct ComponentGallery: View {
             }
             .buttonStyle(MousseButtonStyle())
             .plainRow()
+        case "panel": panel
         case "faces": faces
         case "type": typeScale
         default: EmptyView()
@@ -243,6 +251,49 @@ struct ComponentGallery: View {
         }
         .plainRow()
         ShimmerText(text: "Working…").plainRow()
+    }
+
+    /// The detail panel's parts: the swipe area, section tabs, share bars, a tree, the zoomable picture and the window.
+    @ViewBuilder private var panel: some View {
+        let sections = ["Now", "Browser", "Limits", "Settings", "About"]
+        VStack(alignment: .leading, spacing: MousseTokens.space2) {
+            caption("detailPanelSwipe: swipe left on the box (pushes the panel in the app)")
+            Text(swiped == 0 ? "Swipe left here" : "Swiped \(swiped)×").font(MousseType.body).foregroundStyle(MousseColor.text)
+                .frame(maxWidth: .infinity, minHeight: 88).background(MousseColor.sunken)
+                .clipShape(RoundedRectangle(cornerRadius: MousseTokens.radiusCard, style: .continuous))
+                .detailPanelSwipe(.opens) { swiped += 1 }
+            caption("SectionTabs")
+            SectionTabs(sections: sections, selected: $tab)
+        }
+        .plainRow()
+        caption("UsageBar: left, low, nearly out, and a share used").plainRow()
+        UsageBar(label: "5-hour", share: 62, detail: "Resets in 2 h").plainRow()
+        UsageBar(label: "Weekly", share: 24, detail: "Resets Monday").plainRow()
+        UsageBar(label: "Opus weekly", share: 6).plainRow()
+        UsageBar(label: "Context", share: 45, detail: "90,000 of 200,000", word: "used", rising: true).plainRow()
+        caption("TreeRow: nested four deep, then the indent stops").plainRow()
+        ForEach(Array([("one", "Write the release notes"), ("two", "Check the changelog"), ("three", "Read the diff"),
+                       ("four", "Count the commits"), ("five", "List the authors"), ("six", "Sort them")].enumerated()),
+                id: \.offset) { depth, row in
+            TreeRow(title: row.1, depth: depth, dot: depth % 2 == 0 ? MousseColor.running : MousseColor.success,
+                    expanded: open.contains(row.0), onExpand: { open.formSymmetricDifference([row.0]) }, onOpen: {}) {
+                Text("Working · 4 min").font(MousseType.footnote).foregroundStyle(MousseColor.textSecondary)
+            }
+            .plainRow()
+        }
+        if let picture = Self.picture {
+            VStack(alignment: .leading, spacing: MousseTokens.space2) {
+                caption("ZoomableFrame: pinch or double-tap")
+                ZoomableFrame(picture: picture, label: "A browser picture")
+                    .aspectRatio(picture.size.width / max(picture.size.height, 1), contentMode: .fit)
+                caption("PictureWindow: drag it to a corner")
+                PictureWindow(title: "Release notes · GitHub", picture: picture, live: true, description: "A browser, live",
+                              openLabel: "Open", closeLabel: "Close", open: {}, close: {})
+                    .frame(height: 240).background(MousseColor.sunken)
+                    .clipShape(RoundedRectangle(cornerRadius: MousseTokens.radiusCard, style: .continuous))
+            }
+            .plainRow()
+        }
     }
 
     @ViewBuilder private var surfaces: some View {
