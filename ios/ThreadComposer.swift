@@ -44,7 +44,11 @@ struct ThreadComposer: View {
     private var canSteer: Bool {
         working && controls != nil && runId != nil && !pending && photos.isEmpty && !blank && commands?.command(text) == nil
     }
-    private var ready: Bool { enabled && !savingSettings && !sending && (pending || !blank || !photos.isEmpty) }
+    /// As on desktop, a picked skill needs words to go with it.
+    private var noWords: Bool {
+        (commands?.skill(in: text)?.text ?? text).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    private var ready: Bool { enabled && !savingSettings && !sending && (pending || !noWords || !photos.isEmpty) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {

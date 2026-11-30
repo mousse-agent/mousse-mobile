@@ -157,7 +157,9 @@ internal fun ThreadComposer(
     val stopping = working && controls != null && runId != null && !pending && text.isBlank() && photos.isEmpty()
     val canSteer = working && controls != null && runId != null && !pending && photos.isEmpty() && text.isNotBlank() &&
         commands?.command(text) == null
-    val ready = enabled && !savingSettings && !sending && (pending || text.isNotBlank() || photos.isNotEmpty())
+    // As on desktop, a picked skill needs words to go with it.
+    val words = commands?.skillIn(text)?.second ?: text
+    val ready = enabled && !savingSettings && !sending && (pending || words.isNotBlank() || photos.isNotEmpty())
 
     fun steer(draft: String = text) {
         val run = runId ?: return
