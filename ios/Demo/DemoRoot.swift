@@ -33,7 +33,9 @@ struct DemoRoot: View {
     @ViewBuilder private var screen: some View {
         let first = route.first ?? "computers"
         let id = route.count > 2 ? route[2] : nil
-        if first == "computers" {
+        if first == "components" {
+            ComponentGallery(section: route.count > 1 ? route[1] : nil)
+        } else if first == "computers" {
             ComputerListsView(sessions: world.sessions, pairing: DemoPairing(first: .connecting))
         } else if first == "pairing" {
             let step = route.count > 1 ? DemoPairing.step(route[1]) : nil

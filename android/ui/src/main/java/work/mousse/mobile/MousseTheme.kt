@@ -36,11 +36,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.sp
 
-internal data class MousseTypeSpec(val size: Float, val weight: Int, val lineHeight: Float, val tracking: Float)
+data class MousseTypeSpec(val size: Float, val weight: Int, val lineHeight: Float, val tracking: Float)
 
 /** Desktop's type, in Geist and Geist Mono, on the phone scale. Sizes are sp so they follow the font scale. */
 @Immutable
-internal class MousseType(private val sans: FontFamily, val mono: FontFamily) {
+class MousseType(private val sans: FontFamily, val mono: FontFamily) {
     private fun style(spec: MousseTypeSpec, family: FontFamily = sans) = TextStyle(
         fontFamily = family,
         fontWeight = FontWeight(spec.weight),
@@ -64,12 +64,12 @@ internal class MousseType(private val sans: FontFamily, val mono: FontFamily) {
     val codeSmall = style(MousseTypeSpecs.codeSmall, mono)
 }
 
-internal val LocalMousseColors = staticCompositionLocalOf { mousseColors(dark = true) }
-internal val LocalMousseType = staticCompositionLocalOf<MousseType> { error("MousseTheme is missing") }
-internal val LocalReduceMotion = staticCompositionLocalOf { false }
-internal val LocalStill = staticCompositionLocalOf { false }
+val LocalMousseColors = staticCompositionLocalOf { mousseColors(dark = true) }
+val LocalMousseType = staticCompositionLocalOf<MousseType> { error("MousseTheme is missing") }
+val LocalReduceMotion = staticCompositionLocalOf { false }
+val LocalStill = staticCompositionLocalOf { false }
 
-internal object Mousse {
+object Mousse {
     val colors: MousseColors
         @Composable @ReadOnlyComposable get() = LocalMousseColors.current
     val type: MousseType
@@ -85,7 +85,7 @@ internal object Mousse {
         @Composable @ReadOnlyComposable get() = LocalStill.current
 }
 
-internal object MousseShapes {
+object MousseShapes {
     val control = RoundedCornerShape(MousseTokens.radiusControl)
     val card = RoundedCornerShape(MousseTokens.radiusCard)
     val bubble = RoundedCornerShape(MousseTokens.radiusBubble)
@@ -96,7 +96,7 @@ internal object MousseShapes {
 }
 
 @Composable
-internal fun MousseTheme(content: @Composable () -> Unit) {
+fun MousseTheme(content: @Composable () -> Unit) {
     val context = LocalContext.current
     val colors = mousseColors(isSystemInDarkTheme())
     val type = remember(context) {

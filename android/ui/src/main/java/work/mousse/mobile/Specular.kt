@@ -43,10 +43,10 @@ import androidx.compose.ui.unit.dp
  * - on light, no glint or sheen: a white surface with a hairline and desktop's soft two-layer shadow.
  * Everything is drawn in one pass behind the content, so it costs no extra layers while a list scrolls.
  */
-internal enum class LitKind { Card, Composer, Sheet, Pill }
+enum class LitKind { Card, Composer, Sheet, Pill }
 
 @Composable
-internal fun Modifier.lit(
+fun Modifier.lit(
     shape: Shape,
     fill: Color = Mousse.colors.raised,
     kind: LitKind = LitKind.Card,
@@ -92,7 +92,7 @@ internal fun Modifier.lit(
 
 /** The usual raised card: [lit] on the card shape. */
 @Composable
-internal fun Modifier.litCard(): Modifier = lit(MousseShapes.card)
+fun Modifier.litCard(): Modifier = lit(MousseShapes.card)
 
 /**
  * specular.css's selected row: a soft horizontal band of light (a shade on light) and a 1dp edge with the same band,
@@ -100,7 +100,7 @@ internal fun Modifier.litCard(): Modifier = lit(MousseShapes.card)
  * it holds still when motion is reduced or battery saver is on.
  */
 @Composable
-internal fun Modifier.selectedBand(shape: Shape): Modifier {
+fun Modifier.selectedBand(shape: Shape): Modifier {
     val c = Mousse.colors
     val drift = if (Mousse.still) remember { mutableFloatStateOf(0.5f) } else {
         val motion = rememberInfiniteTransition(label = "Selected band")
@@ -139,7 +139,7 @@ internal fun Modifier.selectedBand(shape: Shape): Modifier {
  * motion is reduced or battery saver is on. Only the drawing changes as it moves, so nothing recomposes.
  */
 @Composable
-internal fun ShimmerText(text: String, style: TextStyle, color: Color, modifier: Modifier = Modifier) {
+fun ShimmerText(text: String, style: TextStyle, color: Color, modifier: Modifier = Modifier) {
     val still = Mousse.still
     val phase = if (still) null else {
         val motion = rememberInfiniteTransition(label = "Shimmer")

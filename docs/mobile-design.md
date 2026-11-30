@@ -41,17 +41,37 @@ sp and Dynamic Type sizes, so they follow the system font scale.
 
 ## Components
 
-Android keeps them in `MousseUi.kt` and `MousseTheme.kt`, iOS in
-`MousseStyle.swift`: icon buttons with a 48dp/44pt target, neutral and primary
-buttons, fields, status chips, grouped list surfaces, sheets, empty and error
-states, skeleton rows and the working indicator. Screens build from these
-instead of restyling platform defaults one by one.
+The components live in one UI library per platform, and new UI is built from
+it rather than by restyling platform defaults one by one:
+
+- Android: the `:ui` module in `android/ui`. Its Kotlin package is still
+  `work.mousse.mobile`, so screens use it without imports. It holds the tokens,
+  the theme (`MousseTheme.kt`), controls (`MousseUi.kt`), top bars
+  (`MousseBars.kt`), sheets (`MousseSheets.kt`), list helpers
+  (`MousseLists.kt`), lit surfaces (`Specular.kt`), the copy button and bot
+  faces (`FaceView.kt`), and it owns `assets/` (fonts and faces).
+- iOS: the `MousseUI` Swift package in `ios/MousseUI` with the same set
+  (`MousseStyle.swift`, `Specular.swift`, `MousseLists.swift`,
+  `CopyButton.swift`, `FaceView.swift`). `scripts/build-ios.sh` builds it as its
+  own module before the app, and `MousseApp.swift` re-exports it to every app
+  file.
+
+That covers icon buttons with a 48dp/44pt target, neutral and primary buttons,
+text and search fields, status chips and marks, grouped list surfaces, sheets
+with choice rows and notes, empty and error states, skeleton rows, the working
+indicator, lit surfaces and bot faces. Neither library uses the core's
+bindings: the app turns core types into the library's plain data (for example
+`BotFace(row:…)` draws the library's `FaceView` from a bot row, and
+`threadStatus(activity)` maps the core's words to a `ThreadStatus`).
+
+The debug demo route `components` shows every component in its states, light
+and dark ([agent-ui-loop.md](agent-ui-loop.md)). Add a new component there too.
 
 ## Lit surfaces
 
 Desktop lights its raised surfaces from directly above (`polish.css` "Specular
 lighting" and `specular.css`), and the phone draws the same light natively
-(`Specular.kt`, `MousseStyle.swift`) in one pass behind the content:
+(`Specular.kt`, `Specular.swift`) in one pass behind the content:
 
 - the specular ring: a 1dp edge brightest along the top, faint halfway down and
   gone at the bottom, in place of a border (composer, cards, sheets, raised
@@ -106,7 +126,7 @@ met before the background pass reached it is parsed in place.
 Desktop draws every bot live from its look. The phone does the same, the way
 desktop's hybrid face does: the clay body baked per state (the MIT-licensed
 Mousse Client's layers from the desktop shader, in `assets/bot-faces`) with the
-eyes moving on top. `BotFace.kt` and `BotFace.swift` port desktop's
+eyes moving on top. `FaceView.kt` and `FaceView.swift` port desktop's
 `FaceMotion` (`facePoses.ts`): blinks every 2.2 to 5 s (sometimes twice), idle
 glances, a slow sway and breathing, eyes reading the laptop while working, two
 hops when it needs you, a shake when stuck, a floating z when paused, and

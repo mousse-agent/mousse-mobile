@@ -1,3 +1,5 @@
+// The UI library, for every file of the app.
+@_exported import MousseUI
 import SwiftUI
 
 @main

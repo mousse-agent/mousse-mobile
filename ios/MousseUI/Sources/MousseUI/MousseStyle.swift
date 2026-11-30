@@ -1,13 +1,13 @@
 import SwiftUI
 import UIKit
 
-enum MousseStyle {
+public enum MousseStyle {
     /// A colour that follows light and dark mode, from 0xAARRGGBB values.
-    static func adaptive(light: UInt32, dark: UInt32) -> Color {
+    public static func adaptive(light: UInt32, dark: UInt32) -> Color {
         Color(uiColor: uiColor(light: light, dark: dark))
     }
 
-    static func uiColor(light: UInt32, dark: UInt32) -> UIColor {
+    public static func uiColor(light: UInt32, dark: UInt32) -> UIColor {
         UIColor { traits in
             let argb = traits.userInterfaceStyle == .dark ? dark : light
             return UIColor(
@@ -21,7 +21,7 @@ enum MousseStyle {
 
     /// Desktop's navigation chrome: Geist titles on the canvas, a quiet hairline once content scrolls under it,
     /// and an icon-only back button (the previous title stays for VoiceOver).
-    static func applyChrome() {
+    public static func applyChrome() {
         let chrome = uiColor(light: 0xFFF2EDF7, dark: 0xFF000000)
         let text = uiColor(light: 0xFF1A1A1A, dark: 0xFFE6E6E6)
         let line = uiColor(light: 0x141A1A1A, dark: 0x21FFFFFF)
@@ -56,57 +56,64 @@ enum MousseStyle {
     }
 }
 
-struct MousseTypeSpec {
-    let size: CGFloat
-    let weight: Int
-    let lineHeight: CGFloat
-    let tracking: CGFloat
+public struct MousseTypeSpec {
+    public let size: CGFloat
+    public let weight: Int
+    public let lineHeight: CGFloat
+    public let tracking: CGFloat
+
+    public init(size: CGFloat, weight: Int, lineHeight: CGFloat, tracking: CGFloat) {
+        self.size = size
+        self.weight = weight
+        self.lineHeight = lineHeight
+        self.tracking = tracking
+    }
 }
 
 /// Desktop's Geist on the phone scale; every size follows Dynamic Type.
 extension Font {
-    static func mousse(_ spec: MousseTypeSpec, relativeTo style: Font.TextStyle = .body) -> Font {
+    public static func mousse(_ spec: MousseTypeSpec, relativeTo style: Font.TextStyle = .body) -> Font {
         let name = spec.weight >= 600 ? "Geist-SemiBold" : spec.weight >= 500 ? "Geist-Medium" : "Geist-Regular"
         return .custom(name, size: spec.size, relativeTo: style)
     }
 
-    static func mousseMono(_ spec: MousseTypeSpec) -> Font {
+    public static func mousseMono(_ spec: MousseTypeSpec) -> Font {
         .custom("GeistMono-Regular", size: spec.size, relativeTo: .body)
     }
 }
 
-enum MousseType {
-    static let largeTitle = Font.mousse(MousseTypeSpecs.largeTitle, relativeTo: .largeTitle)
-    static let title = Font.mousse(MousseTypeSpecs.title, relativeTo: .title2)
-    static let headline = Font.mousse(MousseTypeSpecs.headline, relativeTo: .headline)
-    static let rowTitle = Font.mousse(MousseTypeSpecs.rowTitle, relativeTo: .headline)
-    static let body = Font.mousse(MousseTypeSpecs.body)
-    static let bodyStrong = Font.mousse(MousseTypeSpecs.bodyStrong)
-    static let callout = Font.mousse(MousseTypeSpecs.callout, relativeTo: .callout)
-    static let subhead = Font.mousse(MousseTypeSpecs.subhead, relativeTo: .subheadline)
-    static let footnote = Font.mousse(MousseTypeSpecs.footnote, relativeTo: .footnote)
-    static let caption = Font.mousse(MousseTypeSpecs.caption, relativeTo: .caption)
-    static let code = Font.mousseMono(MousseTypeSpecs.code)
-    static let codeSmall = Font.mousseMono(MousseTypeSpecs.codeSmall)
+public enum MousseType {
+    public static let largeTitle = Font.mousse(MousseTypeSpecs.largeTitle, relativeTo: .largeTitle)
+    public static let title = Font.mousse(MousseTypeSpecs.title, relativeTo: .title2)
+    public static let headline = Font.mousse(MousseTypeSpecs.headline, relativeTo: .headline)
+    public static let rowTitle = Font.mousse(MousseTypeSpecs.rowTitle, relativeTo: .headline)
+    public static let body = Font.mousse(MousseTypeSpecs.body)
+    public static let bodyStrong = Font.mousse(MousseTypeSpecs.bodyStrong)
+    public static let callout = Font.mousse(MousseTypeSpecs.callout, relativeTo: .callout)
+    public static let subhead = Font.mousse(MousseTypeSpecs.subhead, relativeTo: .subheadline)
+    public static let footnote = Font.mousse(MousseTypeSpecs.footnote, relativeTo: .footnote)
+    public static let caption = Font.mousse(MousseTypeSpecs.caption, relativeTo: .caption)
+    public static let code = Font.mousseMono(MousseTypeSpecs.code)
+    public static let codeSmall = Font.mousseMono(MousseTypeSpecs.codeSmall)
 }
 
 extension View {
     /// The type and line height of a token, with desktop's tracking.
-    func mousseText(_ spec: MousseTypeSpec, relativeTo style: Font.TextStyle = .body) -> some View {
+    public func mousseText(_ spec: MousseTypeSpec, relativeTo style: Font.TextStyle = .body) -> some View {
         font(.mousse(spec, relativeTo: style)).lineSpacing(max(0, spec.lineHeight - spec.size * 1.25))
     }
 
-    func mousseList() -> some View {
+    public func mousseList() -> some View {
         modifier(MousseListStyle())
     }
 
     /// A detail screen's bar: desktop's chrome with a hairline, always shown and always in the app's light or dark look.
     /// Without it iOS 26 lets the transcript show through and darkens the bar over a dark photo.
-    func mousseDetailBar() -> some View {
+    public func mousseDetailBar() -> some View {
         modifier(MousseDetailBar())
     }
 
-    func mousseKeyboardAnchor(enabled: Bool, scroll: @escaping () -> Void) -> some View {
+    public func mousseKeyboardAnchor(enabled: Bool, scroll: @escaping () -> Void) -> some View {
         onChange(of: enabled) { focused in
             if focused { scroll() }
         }
@@ -116,13 +123,13 @@ extension View {
     }
 
     /// One quiet raised surface with a hairline, as desktop's grouped rows.
-    func mousseCard(padding: CGFloat = MousseTokens.space4, radius: CGFloat = MousseTokens.radiusCard) -> some View {
+    public func mousseCard(padding: CGFloat = MousseTokens.space4, radius: CGFloat = MousseTokens.radiusCard) -> some View {
         self.padding(padding)
             .background(MousseColor.raised, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).stroke(MousseColor.lineStrong, lineWidth: 1))
     }
 
-    func plainRow(top: CGFloat = 4, bottom: CGFloat = 4) -> some View {
+    public func plainRow(top: CGFloat = 4, bottom: CGFloat = 4) -> some View {
         listRowInsets(EdgeInsets(top: top, leading: MousseTokens.space4, bottom: bottom, trailing: MousseTokens.space4))
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
@@ -157,16 +164,27 @@ private struct MousseListStyle: ViewModifier {
 }
 
 /// A line icon from design/mobile-icons.json, drawn on its 24-unit grid.
-struct MousseIcon {
-    let name: String
-    var stroke: [CGFloat] = []
-    var fill: [CGFloat] = []
-    var circles: [CGFloat] = []
-    var fillCircles: [CGFloat] = []
-    var rects: [CGFloat] = []
-    var fillRects: [CGFloat] = []
+public struct MousseIcon {
+    public let name: String
+    public var stroke: [CGFloat] = []
+    public var fill: [CGFloat] = []
+    public var circles: [CGFloat] = []
+    public var fillCircles: [CGFloat] = []
+    public var rects: [CGFloat] = []
+    public var fillRects: [CGFloat] = []
 
-    static func path(_ ops: [CGFloat]) -> Path {
+    public init(name: String, stroke: [CGFloat] = [], fill: [CGFloat] = [], circles: [CGFloat] = [],
+                fillCircles: [CGFloat] = [], rects: [CGFloat] = [], fillRects: [CGFloat] = []) {
+        self.name = name
+        self.stroke = stroke
+        self.fill = fill
+        self.circles = circles
+        self.fillCircles = fillCircles
+        self.rects = rects
+        self.fillRects = fillRects
+    }
+
+    public static func path(_ ops: [CGFloat]) -> Path {
         var path = Path()
         var i = 0
         while i < ops.count {
@@ -185,13 +203,20 @@ struct MousseIcon {
     }
 }
 
-struct IconView: View {
-    let icon: MousseIcon
-    var size: CGFloat = 20
-    var color: Color = MousseColor.textSecondary
-    var weight: CGFloat = 1.75
+public struct IconView: View {
+    public let icon: MousseIcon
+    public var size: CGFloat = 20
+    public var color: Color = MousseColor.textSecondary
+    public var weight: CGFloat = 1.75
 
-    var body: some View {
+    public init(icon: MousseIcon, size: CGFloat = 20, color: Color = MousseColor.textSecondary, weight: CGFloat = 1.75) {
+        self.icon = icon
+        self.size = size
+        self.color = color
+        self.weight = weight
+    }
+
+    public var body: some View {
         Canvas { context, canvas in
             let unit = min(canvas.width, canvas.height) / 24
             context.scaleBy(x: unit, y: unit)
@@ -225,14 +250,23 @@ struct IconView: View {
 }
 
 /// An icon-only button with a 44pt target and a spoken label.
-struct IconButton: View {
-    let icon: MousseIcon
-    let label: String
-    var color: Color = MousseColor.textSecondary
-    var size: CGFloat = 22
-    let action: () -> Void
+public struct IconButton: View {
+    public let icon: MousseIcon
+    public let label: String
+    public var color: Color = MousseColor.textSecondary
+    public var size: CGFloat = 22
+    public let action: () -> Void
 
-    var body: some View {
+    public init(icon: MousseIcon, label: String, color: Color = MousseColor.textSecondary, size: CGFloat = 22,
+                action: @escaping () -> Void) {
+        self.icon = icon
+        self.label = label
+        self.color = color
+        self.size = size
+        self.action = action
+    }
+
+    public var body: some View {
         Button(action: action) {
             IconView(icon: icon, size: size, color: color)
                 .frame(width: 44, height: 44)
@@ -243,15 +277,20 @@ struct IconButton: View {
     }
 }
 
-enum ButtonKind { case primary, neutral, quiet, danger }
+public enum ButtonKind { case primary, neutral, quiet, danger }
 
 /// Desktop's buttons: neutral by default, at most one accent-tinted primary.
-struct MousseButtonStyle: ButtonStyle {
-    var kind: ButtonKind = .neutral
-    var full = false
+public struct MousseButtonStyle: ButtonStyle {
+    public var kind: ButtonKind = .neutral
+    public var full = false
     @Environment(\.isEnabled) private var enabled
 
-    func makeBody(configuration: Configuration) -> some View {
+    public init(kind: ButtonKind = .neutral, full: Bool = false) {
+        self.kind = kind
+        self.full = full
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
         let (fill, border, ink): (Color, Color, Color) = {
             switch kind {
             case .primary: return (MousseColor.accentTint, MousseColor.accent.opacity(0.55), MousseColor.accentText)
@@ -274,11 +313,16 @@ struct MousseButtonStyle: ButtonStyle {
 }
 
 /// A soft-filled field with a hairline and its label above.
-struct MousseField<Field: View>: View {
-    let label: String
-    @ViewBuilder let field: () -> Field
+public struct MousseField<Field: View>: View {
+    public let label: String
+    @ViewBuilder public let field: () -> Field
 
-    var body: some View {
+    public init(label: String, @ViewBuilder field: @escaping () -> Field) {
+        self.label = label
+        self.field = field
+    }
+
+    public var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(label).font(MousseType.caption).foregroundStyle(MousseColor.textSecondary).padding(.leading, 4)
             field()
@@ -292,10 +336,33 @@ struct MousseField<Field: View>: View {
     }
 }
 
-enum Tone {
+/// A soft-filled, borderless search field with a leading icon.
+public struct SearchField: View {
+    public let label: String
+    @Binding public var text: String
+
+    public init(label: String, text: Binding<String>) {
+        self.label = label
+        _text = text
+    }
+
+    public var body: some View {
+        HStack(spacing: 8) {
+            IconView(icon: MousseIcons.search, size: 17, color: MousseColor.textMuted)
+            TextField(label, text: $text)
+                .font(MousseType.body).foregroundStyle(MousseColor.text).tint(MousseColor.accent)
+                .accessibilityLabel(label)
+        }
+        .padding(.horizontal, 12)
+        .frame(minHeight: 44)
+        .background(MousseColor.pressed, in: RoundedRectangle(cornerRadius: MousseTokens.radiusControl, style: .continuous))
+    }
+}
+
+public enum Tone: CaseIterable {
     case neutral, running, success, warning, danger, needsYou, accent
 
-    var color: Color {
+    public var color: Color {
         switch self {
         case .neutral: return MousseColor.textSecondary
         case .running: return MousseColor.running
@@ -308,11 +375,16 @@ enum Tone {
     }
 }
 
-struct StatusChip: View {
-    let text: String
-    let tone: Tone
+public struct StatusChip: View {
+    public let text: String
+    public let tone: Tone
 
-    var body: some View {
+    public init(text: String, tone: Tone) {
+        self.text = text
+        self.tone = tone
+    }
+
+    public var body: some View {
         HStack(spacing: 5) {
             Circle().fill(tone.color).frame(width: 6, height: 6)
             Text(text).font(MousseType.caption).foregroundStyle(tone.color).lineLimit(1)
@@ -323,33 +395,52 @@ struct StatusChip: View {
     }
 }
 
-struct IconTile: View {
-    let icon: MousseIcon
-    var color: Color = MousseColor.accentText
-    var size: CGFloat = 36
+public struct IconTile: View {
+    public let icon: MousseIcon
+    public var color: Color = MousseColor.accentText
+    public var size: CGFloat = 36
 
-    var body: some View {
+    public init(icon: MousseIcon, color: Color = MousseColor.accentText, size: CGFloat = 36) {
+        self.icon = icon
+        self.color = color
+        self.size = size
+    }
+
+    public var body: some View {
         IconView(icon: icon, size: size * 0.55, color: color)
             .frame(width: size, height: size)
             .background(color.opacity(0.13), in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
     }
 }
 
-struct Chevron: View {
-    var body: some View { IconView(icon: MousseIcons.chevronRight, size: 17, color: MousseColor.textMuted.opacity(0.7)) }
+public struct Chevron: View {
+    public init() {}
+
+    public var body: some View { IconView(icon: MousseIcons.chevronRight, size: 17, color: MousseColor.textMuted.opacity(0.7)) }
 }
 
 /// Empty, offline and error states: an icon tile, a title, one line, and at most one action.
-struct StateView<Art: View>: View {
-    let icon: MousseIcon
-    let title: String
-    var message: String? = nil
-    var tone: Tone = .neutral
-    var action: String? = nil
-    var perform: () -> Void = {}
-    @ViewBuilder var art: () -> Art
+public struct StateView<Art: View>: View {
+    public let icon: MousseIcon
+    public let title: String
+    public var message: String? = nil
+    public var tone: Tone = .neutral
+    public var action: String? = nil
+    public var perform: () -> Void = {}
+    @ViewBuilder public var art: () -> Art
 
-    var body: some View {
+    public init(icon: MousseIcon, title: String, message: String? = nil, tone: Tone = .neutral, action: String? = nil,
+                perform: @escaping () -> Void = {}, @ViewBuilder art: @escaping () -> Art) {
+        self.icon = icon
+        self.title = title
+        self.message = message
+        self.tone = tone
+        self.action = action
+        self.perform = perform
+        self.art = art
+    }
+
+    public var body: some View {
         VStack(spacing: 0) {
             if Art.self == EmptyView.self {
                 IconView(icon: icon, size: 24, color: tone.color)
@@ -374,19 +465,24 @@ struct StateView<Art: View>: View {
 }
 
 extension StateView where Art == EmptyView {
-    init(icon: MousseIcon, title: String, message: String? = nil, tone: Tone = .neutral, action: String? = nil, perform: @escaping () -> Void = {}) {
+    public init(icon: MousseIcon, title: String, message: String? = nil, tone: Tone = .neutral, action: String? = nil, perform: @escaping () -> Void = {}) {
         self.init(icon: icon, title: title, message: message, tone: tone, action: action, perform: perform) { EmptyView() }
     }
 }
 
 /// Placeholder rows while a list loads; still when Reduce Motion is on.
-struct SkeletonRows: View {
-    var count = 6
-    var leading = true
+public struct SkeletonRows: View {
+    public var count = 6
+    public var leading = true
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dim = false
 
-    var body: some View {
+    public init(count: Int = 6, leading: Bool = true) {
+        self.count = count
+        self.leading = leading
+    }
+
+    public var body: some View {
         VStack(spacing: 0) {
             ForEach(0..<count, id: \.self) { index in
                 HStack(spacing: 12) {
@@ -410,12 +506,17 @@ struct SkeletonRows: View {
 }
 
 /// A small spinner, still when Reduce Motion is on.
-struct Spinner: View {
-    var size: CGFloat = 14
-    var color: Color = MousseColor.running
+public struct Spinner: View {
+    public var size: CGFloat = 14
+    public var color: Color = MousseColor.running
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    var body: some View {
+    public init(size: CGFloat = 14, color: Color = MousseColor.running) {
+        self.size = size
+        self.color = color
+    }
+
+    public var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 60, paused: reduceMotion)) { context in
             let angle = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.9) / 0.9 * 360
             ZStack {
@@ -430,11 +531,15 @@ struct Spinner: View {
 }
 
 /// Desktop's live-step dots: three dots on a 1.2s cycle.
-struct WorkingDots: View {
-    var color: Color = MousseColor.accent
+public struct WorkingDots: View {
+    public var color: Color = MousseColor.accent
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    var body: some View {
+    public init(color: Color = MousseColor.accent) {
+        self.color = color
+    }
+
+    public var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 12, paused: reduceMotion)) { context in
             let phase = Int(context.date.timeIntervalSinceReferenceDate / 0.4) % 3
             HStack(spacing: 3) {
@@ -448,13 +553,18 @@ struct WorkingDots: View {
     }
 }
 
-struct SectionLabel: View {
-    let text: String
-    var body: some View {
+public struct SectionLabel: View {
+    public let text: String
+
+    public init(text: String) {
+        self.text = text
+    }
+
+    public var body: some View {
         Text(text).font(MousseType.caption).foregroundStyle(MousseColor.textSecondary)
             .padding(.leading, 4).accessibilityAddTraits(.isHeader)
     }
 }
 
 /// The accent gradient behind a ready send button, as desktop's --gradient-accent.
-let sendGradient = LinearGradient(colors: [MousseColor.sendStart, MousseColor.sendEnd], startPoint: .topLeading, endPoint: .bottomTrailing)
+public let sendGradient = LinearGradient(colors: [MousseColor.sendStart, MousseColor.sendEnd], startPoint: .topLeading, endPoint: .bottomTrailing)

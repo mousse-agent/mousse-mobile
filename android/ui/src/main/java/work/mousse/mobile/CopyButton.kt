@@ -38,7 +38,7 @@ import kotlinx.coroutines.launch
  * icon in a 48dp target.
  */
 @Composable
-internal fun CopyButton(label: String = "Copy", modifier: Modifier = Modifier, text: suspend () -> String?) {
+fun CopyButton(label: String = "Copy", modifier: Modifier = Modifier, text: suspend () -> String?) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     // Each copy restarts the two seconds.

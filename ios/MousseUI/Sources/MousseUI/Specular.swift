@@ -3,9 +3,9 @@ import SwiftUI
 import UIKit
 
 /// Whether Low Power Mode is on, kept current from the system's power notifications.
-final class PowerState: ObservableObject {
-    static let shared = PowerState()
-    @Published private(set) var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+public final class PowerState: ObservableObject {
+    public static let shared = PowerState()
+    @Published public private(set) var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     private var observer: NSObjectProtocol?
 
     private init() {
@@ -18,13 +18,13 @@ final class PowerState: ObservableObject {
 /// Whether decorative motion holds still: faces, sheens, shimmers and drifting bands. True when Reduce Motion or Low
 /// Power Mode is on. Progress (spinners, working dots) keeps moving in Low Power Mode and follows Reduce Motion only.
 @propertyWrapper
-struct MotionStill: DynamicProperty {
+public struct MotionStill: DynamicProperty {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var power = PowerState.shared
 
-    init() {}
+    public init() {}
 
-    var wrappedValue: Bool { reduceMotion || power.lowPower }
+    public var wrappedValue: Bool { reduceMotion || power.lowPower }
 }
 
 /// Desktop's lit surfaces (polish.css "Specular lighting" and specular.css), as Specular.kt draws them:
@@ -33,22 +33,29 @@ struct MotionStill: DynamicProperty {
 /// - a hairline glint along the top edge, 46% wide, fading out before the corners;
 /// - on light, no glint or sheen: a white surface with a hairline and desktop's soft shadow.
 /// Everything is drawn in one pass behind the content, so it costs no extra layers while a list scrolls.
-enum LitKind { case card, composer, sheet, pill }
+public enum LitKind { case card, composer, sheet, pill }
 
-struct LitSurface<S: Shape>: View, Animatable {
-    let shape: S
-    var fill: Color = MousseColor.raised
-    var kind: LitKind = .card
+public struct LitSurface<S: Shape>: View, Animatable {
+    public let shape: S
+    public var fill: Color = MousseColor.raised
+    public var kind: LitKind = .card
     /// Where the glint's middle sits along the top edge, as a fraction of the width.
-    var glintAt: CGFloat = 0.5
+    public var glintAt: CGFloat = 0.5
     @Environment(\.colorScheme) private var scheme
 
-    var animatableData: CGFloat {
+    public init(shape: S, fill: Color = MousseColor.raised, kind: LitKind = .card, glintAt: CGFloat = 0.5) {
+        self.shape = shape
+        self.fill = fill
+        self.kind = kind
+        self.glintAt = glintAt
+    }
+
+    public var animatableData: CGFloat {
         get { glintAt }
         set { glintAt = newValue }
     }
 
-    var body: some View {
+    public var body: some View {
         let dark = scheme == .dark
         ZStack {
             if !dark && kind != .sheet {
@@ -111,26 +118,30 @@ struct LitSurface<S: Shape>: View, Animatable {
 
 extension View {
     /// A lit surface behind the view: see [LitSurface].
-    func lit<S: Shape>(_ shape: S, fill: Color = MousseColor.raised, kind: LitKind = .card, glintAt: CGFloat = 0.5) -> some View {
+    public func lit<S: Shape>(_ shape: S, fill: Color = MousseColor.raised, kind: LitKind = .card, glintAt: CGFloat = 0.5) -> some View {
         background(LitSurface(shape: shape, fill: fill, kind: kind, glintAt: glintAt))
     }
 
     /// The usual raised card: lit on the card shape.
-    func litCard(padding: CGFloat = MousseTokens.space4) -> some View {
+    public func litCard(padding: CGFloat = MousseTokens.space4) -> some View {
         self.padding(padding).lit(RoundedRectangle(cornerRadius: MousseTokens.radiusCard, style: .continuous))
     }
 
     /// specular.css's selected row behind the view.
-    func selectedBand<S: Shape>(_ shape: S, _ selected: Bool = true) -> some View {
+    public func selectedBand<S: Shape>(_ shape: S, _ selected: Bool = true) -> some View {
         background(Group { if selected { SelectedBand(shape: shape) } })
     }
 }
 
 /// One lit surface for a group of rows, with hairlines between them (never nested).
-struct GroupCard<Content: View>: View {
-    @ViewBuilder let content: () -> Content
+public struct GroupCard<Content: View>: View {
+    @ViewBuilder public let content: () -> Content
 
-    var body: some View {
+    public init(@ViewBuilder content: @escaping () -> Content) {
+        self.content = content
+    }
+
+    public var body: some View {
         VStack(spacing: 0, content: content)
             .frame(maxWidth: .infinity)
             .clipShape(RoundedRectangle(cornerRadius: MousseTokens.radiusCard, style: .continuous))
@@ -141,11 +152,15 @@ struct GroupCard<Content: View>: View {
 /// specular.css's selected row: a soft horizontal band of light (a shade on light) and a 1pt edge with the same band,
 /// fading towards the bottom. The band's middle drifts slowly left and right over five seconds, a few steps a second; it
 /// holds still when motion is held.
-struct SelectedBand<S: Shape>: View {
-    let shape: S
+public struct SelectedBand<S: Shape>: View {
+    public let shape: S
     @MotionStill private var still
 
-    var body: some View {
+    public init(shape: S) {
+        self.shape = shape
+    }
+
+    public var body: some View {
         if still {
             BandCanvas(shape: shape, drift: 0.5)
         } else {
@@ -156,7 +171,7 @@ struct SelectedBand<S: Shape>: View {
     }
 
     /// 0.3 → 0.7 over five seconds and back, in 75 steps each way.
-    static func drift(at seconds: TimeInterval) -> CGFloat {
+    public static func drift(at seconds: TimeInterval) -> CGFloat {
         let phase = seconds.truncatingRemainder(dividingBy: 10)
         let u = phase < 5 ? phase / 5 : (10 - phase) / 5
         return 0.3 + 0.4 * CGFloat((u * 75).rounded(.down) / 75)
@@ -199,14 +214,20 @@ private struct BandCanvas<S: Shape>: View {
 
 /// Desktop's working shimmer: the words in their colour with a soft light passing across them every 1.2 s. Plain when
 /// motion is held. The light is part of the text's own fill, so it needs no extra layer.
-struct ShimmerText: View {
-    let text: String
-    var font: Font = MousseType.callout
-    var color: Color = MousseColor.textSecondary
+public struct ShimmerText: View {
+    public let text: String
+    public var font: Font = MousseType.callout
+    public var color: Color = MousseColor.textSecondary
     @MotionStill private var still
     @Environment(\.colorScheme) private var scheme
 
-    var body: some View {
+    public init(text: String, font: Font = MousseType.callout, color: Color = MousseColor.textSecondary) {
+        self.text = text
+        self.font = font
+        self.color = color
+    }
+
+    public var body: some View {
         if still {
             label.foregroundStyle(color)
         } else {
@@ -247,7 +268,7 @@ struct ShimmerText: View {
 
 extension View {
     /// A sheet's page on desktop's lit elevated surface: the sheen and edge from the top, rows straight on it.
-    func mousseSheetSurface() -> some View {
+    public func mousseSheetSurface() -> some View {
         modifier(MousseSheetSurface())
     }
 }
@@ -267,15 +288,24 @@ private struct MousseSheetSurface: ViewModifier {
 
 /// One choice in a sheet: its name, an optional line under it, and a check when it is the current one, which sits in
 /// specular.css's band of light.
-struct ChoiceRow: View {
-    let title: String
-    var detail: String? = nil
-    var selected = false
-    var icon: MousseIcon? = nil
-    let action: () -> Void
+public struct ChoiceRow: View {
+    public let title: String
+    public var detail: String? = nil
+    public var selected = false
+    public var icon: MousseIcon? = nil
+    public let action: () -> Void
     @Environment(\.isEnabled) private var enabled
 
-    var body: some View {
+    public init(title: String, detail: String? = nil, selected: Bool = false, icon: MousseIcon? = nil,
+                action: @escaping () -> Void) {
+        self.title = title
+        self.detail = detail
+        self.selected = selected
+        self.icon = icon
+        self.action = action
+    }
+
+    public var body: some View {
         let shape = RoundedRectangle(cornerRadius: MousseTokens.radiusControl, style: .continuous)
         Button(action: action) {
             HStack(spacing: 0) {
@@ -300,5 +330,22 @@ struct ChoiceRow: View {
         .buttonStyle(.plain)
         .padding(.horizontal, MousseTokens.space2)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// A quiet line inside a sheet: a note, an empty result, or a refusal.
+public struct SheetNote: View {
+    public let text: String
+    public var tone: Tone = .neutral
+
+    public init(text: String, tone: Tone = .neutral) {
+        self.text = text
+        self.tone = tone
+    }
+
+    public var body: some View {
+        Text(text).font(MousseType.callout).foregroundStyle(tone.color)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, MousseTokens.space5).padding(.vertical, MousseTokens.space3)
     }
 }

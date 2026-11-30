@@ -1,0 +1,335 @@
+package work.mousse.mobile
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberTopAppBarState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.dp
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+
+/** The gallery's sections in order: `components/<id>` shows one of them; `components/sheet` also opens the sheet. */
+private val gallerySections = listOf(
+    "buttons" to "Buttons", "icons" to "Icon buttons and icons", "fields" to "Text and search fields",
+    "status" to "Status chips and marks", "lists" to "Lists", "states" to "States and loading",
+    "progress" to "Progress", "surfaces" to "Lit surfaces", "sheet" to "Sheet", "faces" to "Bot faces", "type" to "Type",
+)
+
+private val faceStates = listOf("idle", "working", "needs_you", "stuck", "paused", "happy")
+
+/**
+ * Debug-only: every component of the UI library (android/ui) in its states, grouped by section, on demo route
+ * `components` (docs/agent-ui-loop.md). Nothing here talks to the core.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ComponentGallery(section: String?) {
+    var sheetOpen by remember { mutableStateOf(section == "sheet") }
+    val shown = gallerySections.filter { section == null || it.first == section }.ifEmpty { gallerySections }
+    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    Screen(Modifier.nestedScroll(scroll.nestedScrollConnection)) {
+        LargeTitleBar("Components", scroll)
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = listPadding()) {
+            for ((id, title) in shown) {
+                item(key = "label-$id") { SectionLabel(title) }
+                when (id) {
+                    "buttons" -> item(key = id) { Buttons() }
+                    "icons" -> item(key = id) { IconButtons() }
+                    "fields" -> item(key = id) { Fields() }
+                    "status" -> item(key = id) { Statuses() }
+                    "lists" -> lists()
+                    "states" -> item(key = id) { States() }
+                    "progress" -> item(key = id) { Progress() }
+                    "surfaces" -> item(key = id) { Surfaces() }
+                    "sheet" -> item(key = id) {
+                        Padded { MousseButton("Show sheet", { sheetOpen = true }, icon = MousseIcons.more) }
+                    }
+                    "faces" -> item(key = id) { Faces() }
+                    "type" -> item(key = id) { TypeScale() }
+                }
+            }
+        }
+    }
+    if (sheetOpen) GallerySheet { sheetOpen = false }
+}
+
+@Composable
+private fun Padded(content: @Composable () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = MousseTokens.space4),
+        verticalArrangement = Arrangement.spacedBy(MousseTokens.space2),
+    ) { content() }
+}
+
+@Composable
+private fun Caption(text: String, modifier: Modifier = Modifier) {
+    Text(text, style = Mousse.type.caption, color = Mousse.colors.textMuted, modifier = modifier)
+}
+
+@Composable
+private fun Buttons() = Padded {
+    for ((kind, name) in listOf(
+        ButtonKind.Primary to "Primary", ButtonKind.Neutral to "Neutral",
+        ButtonKind.Quiet to "Quiet", ButtonKind.Danger to "Danger",
+    )) {
+        Row(horizontalArrangement = Arrangement.spacedBy(MousseTokens.space2)) {
+            MousseButton(name, {}, Modifier.weight(1f), kind = kind)
+            MousseButton("$name, disabled", {}, Modifier.weight(1f), kind = kind, enabled = false)
+        }
+    }
+    MousseButton("With an icon", {}, Modifier.fillMaxWidth(), icon = MousseIcons.plus)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun IconButtons() = Padded {
+    val c = Mousse.colors
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton(MousseIcons.plus, "Add", {}, tint = c.accentText)
+        IconButton(MousseIcons.back, "Back", {}, tint = c.text)
+        IconButton(MousseIcons.search, "Search", {})
+        IconButton(MousseIcons.more, "More", {})
+        IconButton(MousseIcons.close, "Close, disabled", {}, enabled = false)
+        CopyButton("Copy") { "Copied from the component gallery" }
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(MousseTokens.space2), verticalArrangement = Arrangement.spacedBy(MousseTokens.space2)) {
+        for (icon in MousseIcons.all) {
+            Column(Modifier.width(76.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                IconTile(icon, c.textSecondary)
+                Caption(icon.name, Modifier.padding(top = 2.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun Fields() = Padded {
+    var empty by remember { mutableStateOf("") }
+    var filled by remember { mutableStateOf("Studio Mac") }
+    var search by remember { mutableStateOf("") }
+    var searching by remember { mutableStateOf("bots") }
+    MousseTextField(empty, { empty = it }, "Empty", placeholder = "A placeholder")
+    MousseTextField(filled, { filled = it }, "Filled")
+    MousseTextField("Can’t change this", {}, "Disabled", enabled = false)
+    SearchField(search, { search = it }, "Search threads")
+    SearchField(searching, { searching = it }, "Search threads")
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Statuses() = Padded {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(MousseTokens.space2), verticalArrangement = Arrangement.spacedBy(MousseTokens.space2)) {
+        for ((tone, name) in listOf(
+            Tone.Neutral to "Neutral", Tone.Running to "Running", Tone.Success to "Success", Tone.Warning to "Warning",
+            Tone.Danger to "Danger", Tone.NeedsYou to "Needs you", Tone.Accent to "Accent",
+        )) StatusChip(name, tone)
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(MousseTokens.space3), verticalArrangement = Arrangement.spacedBy(MousseTokens.space2)) {
+        for (status in listOf(
+            ThreadStatus("Working", Tone.Running, null), ThreadStatus("Needs you", Tone.NeedsYou, MousseIcons.question),
+            ThreadStatus("Waiting", Tone.Neutral, MousseIcons.info), ThreadStatus("Paused", Tone.Warning, MousseIcons.info),
+            ThreadStatus("Done", Tone.Success, MousseIcons.check), ThreadStatus("Failed", Tone.Danger, MousseIcons.alert),
+        )) Row(verticalAlignment = Alignment.CenterVertically) {
+            StatusMark(status)
+            Spacer(Modifier.width(5.dp))
+            Text(status.label, style = Mousse.type.footnote, color = status.tone.color())
+        }
+    }
+}
+
+private fun minutesAgo(minutes: Int): String =
+    SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssX", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
+        .format(Date(System.currentTimeMillis() - minutes * 60_000L))
+
+/** Rows on one card surface (cardItems), then the same rows in a GroupCard. */
+private fun LazyListScope.lists() {
+    cardItems(listOf("computer", "bots", "thread"), key = { "card-$it" }) { row ->
+        val c = Mousse.colors
+        when (row) {
+            "computer" -> ListRow(
+                "Studio Mac", onClick = {}, leading = { IconTile(MousseIcons.computer) },
+                detail = { StatusChip("Connected", Tone.Success) }, trailing = { Chevron() },
+            )
+            "bots" -> ListRow(
+                "Bots", onClick = {}, leading = { IconTile(MousseIcons.mouse) },
+                detail = { Text("Chat with this computer’s bots", style = Mousse.type.footnote, color = c.textSecondary) },
+                trailing = { Chevron() },
+            )
+            else -> ListRow(
+                "A row without art, whose title is long enough to wrap onto a second line",
+                detail = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        StatusMark(ThreadStatus("Working", Tone.Running, null))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Working · ${relativeAge(minutesAgo(5))}", style = Mousse.type.footnote, color = c.textSecondary)
+                    }
+                },
+            )
+        }
+    }
+    item(key = "group-card") {
+        Column(Modifier.padding(start = MousseTokens.space4, end = MousseTokens.space4, top = MousseTokens.space4)) {
+            GroupCard {
+                ListRow("In a GroupCard", leading = { IconTile(MousseIcons.folder, Mousse.colors.textSecondary) }, trailing = { Chevron() }, onClick = {})
+                Hairline(inset = MousseTokens.space4)
+                ListRow("Aged ${relativeAge(minutesAgo(60 * 26))}", leading = { IconTile(MousseIcons.chat, Mousse.colors.success) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun States() = Column {
+    StateView(
+        MousseIcons.computer, "No paired computers",
+        "Pair this phone with Mousse on your computer to open its threads here.", action = "Pair a computer",
+    )
+    StateView(MousseIcons.alert, "Couldn’t load threads.", tone = Tone.Danger, action = "Try again")
+    StateView(MousseIcons.offline, "Offline", "The computer is asleep or off the network.", tone = Tone.Warning)
+    StateView(
+        MousseIcons.mouse, "With art", "A StateView can show any art in place of its icon.",
+        art = { FaceView(galleryLayers("mousse", "idle"), galleryMousse, MousseTokens.faceHero) },
+    )
+    SkeletonRows(2)
+    SkeletonRows(2, leading = false)
+}
+
+@Composable
+private fun Progress() = Padded {
+    val c = Mousse.colors
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MousseTokens.space4)) {
+        Spinner()
+        Spinner(20.dp, c.accent)
+        WorkingDots()
+        WorkingDots(c.textSecondary)
+    }
+    ShimmerText("Working…", Mousse.type.callout, c.textSecondary)
+}
+
+@Composable
+private fun Surfaces() = Padded {
+    val c = Mousse.colors
+    Box(Modifier.fillMaxWidth().heightIn(min = 64.dp).lit(MousseShapes.card).padding(MousseTokens.space4)) {
+        Text("Card (lit)", style = Mousse.type.body, color = c.text)
+    }
+    Box(Modifier.fillMaxWidth().litCard().padding(MousseTokens.space4)) {
+        Text("litCard()", style = Mousse.type.body, color = c.text)
+    }
+    Box(Modifier.fillMaxWidth().heightIn(min = 56.dp).lit(MousseShapes.composer, kind = LitKind.Composer).padding(MousseTokens.space4)) {
+        Text("Composer", style = Mousse.type.body, color = c.placeholder)
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MousseTokens.space3)) {
+        Box(Modifier.lit(MousseShapes.pill, kind = LitKind.Pill).padding(horizontal = 14.dp, vertical = 8.dp)) {
+            Text("Pill", style = Mousse.type.subhead, color = c.text)
+        }
+        Box(
+            Modifier.size(MousseTokens.sendButton).clip(CircleShape).background(sendBrush()),
+            contentAlignment = Alignment.Center,
+        ) { Icon(MousseIcons.send, c.onAccent, size = 18.dp) }
+        Caption("sendBrush()")
+    }
+    Box(
+        Modifier.fillMaxWidth().heightIn(min = MousseTokens.touch).selectedBand(MousseShapes.control)
+            .padding(horizontal = MousseTokens.space3, vertical = 12.dp),
+    ) { Text("Selected band", style = Mousse.type.body, color = c.text) }
+}
+
+@Composable
+private fun GallerySheet(dismiss: () -> Unit) {
+    var choice by remember { mutableStateOf("Fast") }
+    MousseSheet("Pick a model", dismiss, subtitle = "ChoiceRows and SheetNotes on the lit sheet") {
+        ChoiceRow("Fast", { choice = "Fast" }, detail = "Quick answers", selected = choice == "Fast", icon = MousseIcons.sparkle)
+        ChoiceRow("Thorough", { choice = "Thorough" }, detail = "Slower and more careful", selected = choice == "Thorough", icon = MousseIcons.code)
+        ChoiceRow("Unavailable", {}, detail = "Disabled", enabled = false, icon = MousseIcons.lock)
+        SheetNote("A quiet note inside a sheet.")
+        SheetNote("A refusal, in the danger tone.", tone = Tone.Danger)
+    }
+}
+
+private val galleryMousse by lazy {
+    FaceLook.parse("""{"kind":"mousse","colour":"purple","accessory":"headphones","eyeColour":"white"}""", "idle")
+}
+private val galleryMouse by lazy { FaceLook.parse("""{"kind":"mouse","colour":"teal","accessory":"glasses"}""", "idle") }
+
+/** The layers for a look and state; the happy pose is shown through `happy`, which swaps idle layers for happy ones. */
+private fun galleryLayers(kind: String, state: String): List<String> {
+    val s = if (state == "happy") "idle" else state
+    return if (kind == "mousse") listOf("mousse-$s-body-purple.webp", "mousse-$s-acc-headphones.webp", "mousse-$s-eyes-round-white.webp")
+    else listOf("mouse-$s-body-teal.webp", "mouse-$s-eyes-dot.webp", "mouse-$s-acc-glasses.webp")
+}
+
+@Composable
+private fun Faces() = Padded {
+    val mousse = galleryMousse
+    val mouse = galleryMouse
+    for ((title, kind, flat) in listOf(
+        Triple("Mousse, layers", "mousse", false), Triple("Mouse, layers", "mouse", false),
+        Triple("Mousse, flat", "mousse", true), Triple("Mouse, flat", "mouse", true),
+    )) {
+        Caption(title)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            faceStates.forEachIndexed { index, state ->
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    val look = (if (kind == "mousse") mousse else mouse).copy(state = state)
+                    FaceView(
+                        if (flat) emptyList() else galleryLayers(kind, state), look, MousseTokens.faceList,
+                        seed = index, label = "$title, $state", happy = state == "happy",
+                    )
+                    Caption(state.replace('_', ' '))
+                }
+            }
+        }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MousseTokens.space4)) {
+        FaceView(galleryLayers("mousse", "idle"), mousse, MousseTokens.faceHero, label = "Hero face")
+        Column {
+            Caption("faceHero, live")
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MousseTokens.space2)) {
+                FaceView(galleryLayers("mouse", "working"), mouse, MousseTokens.faceMessage, motion = FaceMotion.Blink)
+                Caption("Blink")
+                FaceView(galleryLayers("mouse", "working"), mouse, MousseTokens.faceMessage, motion = FaceMotion.Still)
+                Caption("Still")
+            }
+        }
+    }
+}
+
+@Composable
+private fun TypeScale() = Padded {
+    val t = Mousse.type
+    val c = Mousse.colors
+    for ((name, style) in listOf(
+        "largeTitle" to t.largeTitle, "title" to t.title, "headline" to t.headline, "rowTitle" to t.rowTitle,
+        "body" to t.body, "bodyStrong" to t.bodyStrong, "callout" to t.callout, "subhead" to t.subhead,
+        "footnote" to t.footnote, "caption" to t.caption, "code" to t.code, "codeSmall" to t.codeSmall,
+    )) Text(name, style = style, color = c.text)
+}

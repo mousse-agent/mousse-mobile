@@ -2,7 +2,16 @@
 // (docs/agent-ui-loop.md); steps run after launch; each screen ends with a screenshot.
 // Step kinds: tap (regex on text or label), type, wait (ms), swipe (up|down|left|right),
 // back, shot (extra screenshot suffix), record { name, seconds, steps }.
+// A swipe moves a list about a fifth of a screen, so the gallery takes a shot every three.
+const galleryPages = Array.from({ length: 9 }, (_, page) =>
+  [{ shot: String(page + 1) }, { swipe: "up" }, { swipe: "up" }, { swipe: "up" }]).flat();
+
 export const plan = [
+  // The UI library's gallery: every component in its states, top to bottom. The faces and the sheet also have their
+  // own route, so a walk that can't swipe (iOS through simctl) still sees the parts that move or need a tap.
+  { name: "components", route: "components", steps: galleryPages },
+  { name: "components-faces", route: "components/faces" },
+  { name: "components-sheet", route: "components/sheet" },
   { name: "computers", route: "computers" },
   { name: "computers-empty", route: "computers", world: "empty" },
   { name: "pairing", route: "pairing" },
