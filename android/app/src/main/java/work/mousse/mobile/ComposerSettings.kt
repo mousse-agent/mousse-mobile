@@ -118,9 +118,16 @@ internal fun ComposerSettings(
                 AssistChip(
                     enabled = available,
                     onClick = { query = ""; picker = choice },
-                    modifier = Modifier.weight(if (choice == SettingsPicker.Model) 1.5f else 1f)
+                    modifier = (if (choice == SettingsPicker.Model) Modifier.weight(1f) else Modifier)
                         .semantics { contentDescription = value?.let { "${choice.name}, $it" } ?: choice.name },
-                    label = { Text(value ?: choice.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        val label = if (choice == SettingsPicker.Access) when (access) {
+                            "accept_edits" -> "Edits"
+                            "full" -> "Full"
+                            else -> value
+                        } else value
+                        Text(label ?: choice.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    },
                 )
             }
         }
@@ -154,15 +161,23 @@ internal fun ComposerSettings(
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 480.dp).padding(horizontal = 12.dp)) {
                     if (recents.isNotEmpty()) {
                         item { GroupLabel("Recent") }
-                        items(recents) { item -> ModelRow(item, model?.let(::modelKey) == modelKey(item)) {
-                            saveModel(item, selection?.effort?.takeIf { model?.let(::modelKey) == modelKey(item) })
-                        } }
+                        items(recents) { item ->
+                            val selected = model?.let(::modelKey) == modelKey(item)
+                            ModelRow(item, selected, item.providerLabel) {
+                                saveModel(item, selection?.effort?.takeIf { selected })
+                            }
+                        }
                     }
                     for ((provider, models) in groups) {
                         item { GroupLabel(provider) }
-                        items(models) { item -> ModelRow(item, model?.let(::modelKey) == modelKey(item)) {
-                            saveModel(item, selection?.effort?.takeIf { model?.let(::modelKey) == modelKey(item) })
-                        } }
+                        val duplicateLabels = models.groupingBy { it.label }.eachCount()
+                        items(models) { item ->
+                            val selected = model?.let(::modelKey) == modelKey(item)
+                            val account = item.instance.takeIf { (duplicateLabels[item.label] ?: 0) > 1 }
+                            ModelRow(item, selected, account) {
+                                saveModel(item, selection?.effort?.takeIf { selected })
+                            }
+                        }
                     }
                     if (visible.isEmpty()) item {
                         GroupLabel(if (query.isBlank()) "No models available" else "No matching models")
@@ -199,10 +214,13 @@ private fun GroupLabel(label: String) {
 }
 
 @Composable
-private fun ModelRow(model: MobileModel, selected: Boolean, select: () -> Unit) {
+private fun ModelRow(model: MobileModel, selected: Boolean, detail: String?, select: () -> Unit) {
     TextButton(onClick = select, modifier = Modifier.semantics { contentDescription = model.label + ", " + model.providerLabel }) {
         Row(Modifier.fillMaxWidth()) {
-            Text(model.label)
+            Column {
+                Text(model.label)
+                detail?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            }
             Spacer(Modifier.weight(1f))
             if (selected) Text("✓")
         }

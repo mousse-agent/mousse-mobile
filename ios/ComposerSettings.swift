@@ -121,7 +121,7 @@ struct ComposerSettings: View {
         let groups = Dictionary(grouping: visible, by: { $0.providerLabel })
         TextField("Search models", text: $query).accessibilityLabel("Search models")
         if !recents.isEmpty {
-            Section("Recent") { rows(recents) }
+            Section("Recent") { rows(recents, showProvider: true) }
         }
         ForEach(groups.keys.sorted(), id: \.self) { name in
             Section(name) { rows(groups[name] ?? []) }
@@ -129,11 +129,19 @@ struct ComposerSettings: View {
         if visible.isEmpty { Text(query.isEmpty ? "No models available" : "No matching models") }
     }
 
-    private func rows(_ choices: [MobileModel]) -> some View {
-        ForEach(Array(choices.enumerated()), id: \.offset) { _, item in
+    private func rows(_ choices: [MobileModel], showProvider: Bool = false) -> some View {
+        let duplicates = Dictionary(grouping: choices, by: \.label)
+        return ForEach(Array(choices.enumerated()), id: \.offset) { _, item in
             Button { saveModel(item, effort: modelKey(item) == model.map(modelKey) ? selection?.effort : nil) } label: {
                 HStack {
-                    Text(item.label)
+                    VStack(alignment: .leading) {
+                        Text(item.label)
+                        if (duplicates[item.label]?.count ?? 0) > 1, let instance = item.instance {
+                            Text(instance).font(.caption).foregroundStyle(.secondary)
+                        } else if showProvider {
+                            Text(item.providerLabel).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
                     Spacer()
                     if modelKey(item) == model.map(modelKey) { Image(systemName: "checkmark") }
                 }
