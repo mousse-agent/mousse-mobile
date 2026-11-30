@@ -1,6 +1,8 @@
 package work.mousse.mobile
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,8 +24,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import uniffi.mousse_mobile_core.MobileComposer
 import uniffi.mousse_mobile_core.MobileBotRow
 import uniffi.mousse_mobile_core.MobileBotView
 import uniffi.mousse_mobile_core.MobileBots
@@ -38,10 +44,12 @@ internal fun BotsScreen(
     open: (MobileBotRow) -> Unit,
 ) {
     var state by remember(computer, botId) { mutableStateOf<MobileBotView?>(null) }
+    var reader by remember(computer, botId) { mutableStateOf<MobileBots?>(null) }
     var fault by remember(computer, botId) { mutableStateOf(false) }
     LaunchedEffect(sessions, computer, botId) {
         try {
             val watcher = MobileBots(sessions, computer, botId)
+            reader = watcher
             try {
                 var next = watcher.current()
                 while (true) {
@@ -49,6 +57,7 @@ internal fun BotsScreen(
                     next = watcher.next(next.revision)
                 }
             } finally {
+                reader = null
                 watcher.stop()
                 watcher.destroy()
             }
@@ -60,35 +69,46 @@ internal fun BotsScreen(
     }
     val view = state
     val failure = view?.failure
-    LazyColumn {
-        when {
-            fault -> item { BotText("Couldn’t load bots.") }
-            failure != null -> item { BotText(view.reason ?: failure.label) }
-            view?.loaded != true -> item { BotText(if (botId == null) "Loading bots…" else "Loading chat…") }
-            botId != null -> {
-                items(view.messages, key = { it.id }) { message ->
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                        Text(if (message.owner) "You" else botName, style = MaterialTheme.typography.labelSmall)
-                        if (message.text.isNotEmpty()) Text(message.text)
-                        message.placeholder?.let {
-                            Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val composer = remember(sessions, computer, botId) {
+        botId?.let { MobileComposer.forBot(sessions, computer, it) }
+    }
+    Column(Modifier.fillMaxWidth()) {
+        LazyColumn(Modifier.weight(1f), reverseLayout = botId != null && view?.loaded == true) {
+            when {
+                fault -> item { BotText("Couldn’t load bots.") }
+                failure != null -> item { BotText(view.reason ?: failure.label) }
+                view?.loaded != true -> item { BotText(if (botId == null) "Loading bots…" else "Loading chat…") }
+                botId != null -> {
+                    view.reply?.let { item { BotText(it) } }
+                    items(view.messages.asReversed(), key = { it.id }) { message ->
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                            Text(if (message.owner) "You" else botName, style = MaterialTheme.typography.labelSmall)
+                            if (message.text.isNotEmpty()) Text(message.text)
+                            message.placeholder?.let {
+                                Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                     }
                 }
-                view.reply?.let { item { BotText(it) } }
-            }
-            view.bots.isEmpty() -> item { BotText(view.reason ?: "No bots") }
-            else -> items(view.bots, key = { it.id }) { bot ->
-                Row(
-                    Modifier.fillMaxWidth().clickable { open(bot) }.padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    BotFace(bot.colour)
-                    Text(bot.name, Modifier.padding(start = 12.dp))
+                view.bots.isEmpty() -> item { BotText(view.reason ?: "No bots") }
+                else -> items(view.bots, key = { it.id }) { bot ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { open(bot) }.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        BotFace(computer, bot, reader)
+                        Text(bot.name, Modifier.padding(start = 12.dp))
+                    }
                 }
             }
         }
+        if (composer != null) {
+            if (view?.loaded == true && !view.canSend) BotText("Update needed")
+            ThreadComposer(composer, working = false, enabled = view?.canSend == true && !fault,
+                photoLimit = if (view?.canAttach == true) 10 else 0)
+        }
     }
+
 }
 
 @Composable
@@ -97,7 +117,26 @@ private fun BotText(value: String) {
 }
 
 @Composable
-private fun BotFace(colour: UInt) {
+private fun BotFace(owner: String, row: MobileBotRow, watcher: MobileBots?) {
+    val key = listOf("botFace", owner, row.id, row.appearance)
+    var bitmap by remember(key) { mutableStateOf<Bitmap?>(pictureCache.get(key)) }
+    LaunchedEffect(key, watcher) {
+        if (bitmap != null) return@LaunchedEffect
+        val bytes = watcher?.face(row.id) ?: return@LaunchedEffect
+        val decoded = withContext(Dispatchers.Default) { thumbnail(bytes) } ?: return@LaunchedEffect
+        cachePicture(key, decoded)
+        bitmap = decoded
+    }
+    val current = bitmap
+    if (current != null) {
+        Image(current.asImageBitmap(), contentDescription = null, modifier = Modifier.size(28.dp))
+    } else {
+        DefaultBotFace(row.colour)
+    }
+}
+
+@Composable
+private fun DefaultBotFace(colour: UInt) {
     val tint = Color(0xff000000.toInt() or colour.toInt())
     Canvas(Modifier.size(28.dp)) {
         val unit = size.width / 28f

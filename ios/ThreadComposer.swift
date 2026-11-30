@@ -5,8 +5,10 @@ import ImageIO
 struct ThreadComposer: View {
     let composer: MobileComposer
     let working: Bool
-    let controls: MobileThreadActions?
-    let runId: String?
+    var controls: MobileThreadActions? = nil
+    var runId: String? = nil
+    var enabled = true
+    var photoLimit = 16
     @State private var text = ""
     @State private var photos: [MobilePhoto] = []
     @State private var picking = false
@@ -31,9 +33,11 @@ struct ThreadComposer: View {
                 Button("Discard pending message") { discarding = true }.font(.caption)
             }
             HStack {
-                Button { picking = true } label: { Image(systemName: "photo.on.rectangle") }
-                    .accessibilityLabel("Attach photos")
-                    .disabled(sending || pending || photos.count >= 16)
+                if photoLimit > 0 {
+                    Button { picking = true } label: { Image(systemName: "photo.on.rectangle") }
+                        .accessibilityLabel("Attach photos")
+                        .disabled(sending || pending || photos.count >= photoLimit)
+                }
                 TextField("Message", text: $text)
                     .textFieldStyle(.roundedBorder)
                     .disabled(sending || pending)
@@ -74,6 +78,7 @@ struct ThreadComposer: View {
                 .disabled(sending || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
+        .disabled(!enabled)
         .padding(8)
         .background(.regularMaterial)
         .onAppear { pending = composer.hasPending() }
@@ -91,8 +96,9 @@ struct ThreadComposer: View {
             Text("The computer may already have received this message.")
         }
         .sheet(isPresented: $picking) {
-            ThreadPhotoPicker(limit: max(1, 16 - photos.count)) { picked, error in
-                photos.append(contentsOf: picked)
+            ThreadPhotoPicker(limit: max(1, photoLimit - photos.count)) { picked, error in
+                if enabled && photoLimit > 0 { photos.append(contentsOf: picked) }
+                else { picked.forEach(discard) }
                 notice = error
             }
         }
@@ -170,7 +176,7 @@ private struct ThreadPhotoPicker: UIViewControllerRepresentable {
     }
 }
 
-private let threadPictures: NSCache<NSString, UIImage> = {
+let threadPictures: NSCache<NSString, UIImage> = {
     let cache = NSCache<NSString, UIImage>()
     cache.countLimit = 16
     cache.totalCostLimit = 24 * 1024 * 1024
@@ -218,19 +224,25 @@ struct ThreadPicture: View {
             let reply = await media.image(message: message, item: item)
             guard !Task.isCancelled else { return }
             if let problem = reply.reason { reason = problem; return }
-            guard let source = CGImageSourceCreateWithData(reply.bytes as CFData, nil),
-                  let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                    kCGImageSourceCreateThumbnailFromImageAlways: true,
-                    kCGImageSourceCreateThumbnailWithTransform: true,
-                    kCGImageSourceThumbnailMaxPixelSize: 1024
-                  ] as CFDictionary) else {
+            guard let shown = cachePicture(reply.bytes, key: key) else {
                 reason = "Can’t be read"
                 return
             }
-            let shown = UIImage(cgImage: image)
-            threadPictures.setObject(shown, forKey: key as NSString, cost: image.bytesPerRow * image.height)
             picture = shown
         }
         .onDisappear { picture = nil }
     }
+}
+
+
+func cachePicture(_ bytes: Data, key: String) -> UIImage? {
+    guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+          let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 1024
+          ] as CFDictionary) else { return nil }
+    let shown = UIImage(cgImage: image)
+    threadPictures.setObject(shown, forKey: key as NSString, cost: image.bytesPerRow * image.height)
+    return shown
 }

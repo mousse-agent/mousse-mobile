@@ -73,6 +73,40 @@ impl RpcError {
                 reason: Some(reason),
                 ..
             } if reason == "bot_unavailable" => Some("This bot is gone."),
+            Self::Refused {
+                reason: Some(reason),
+                ..
+            } if reason == "stage_too_large" => {
+                Some("That file is larger than another device may send.")
+            }
+            Self::Refused {
+                reason: Some(reason),
+                ..
+            } if reason == "stage_full" => {
+                Some("Too many files are on their way. Send again when these are sent.")
+            }
+            Self::Refused {
+                reason: Some(reason),
+                ..
+            } if reason == "stage_unavailable" => {
+                Some("The computer could not keep that file. Try again shortly.")
+            }
+            Self::Refused {
+                reason: Some(reason),
+                ..
+            } if reason == "stage_not_found" => Some("That file is no longer held. Send it again."),
+            Self::Refused {
+                reason: Some(reason),
+                ..
+            } if reason == "send_incomplete" => {
+                Some("Not every file of that message has arrived. Send it again.")
+            }
+            Self::Refused {
+                reason: Some(reason),
+                ..
+            } if reason == "stage_in_use" => {
+                Some("Another message is using that file. Send it again.")
+            }
             Self::Refused { code, .. } if code == "stream_unknown" => {
                 Some("This thread is no longer available on this computer.")
             }
@@ -156,7 +190,7 @@ pub(super) async fn exchange(
     exchange_on("mousse.rpc", connection, header).await
 }
 
-async fn exchange_on(
+pub(super) async fn exchange_on(
     lane: &str,
     connection: &mousse_net_io::Connection,
     header: Value,

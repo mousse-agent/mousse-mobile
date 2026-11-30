@@ -23,6 +23,7 @@ pub struct MobileBotRow {
     pub id: String,
     pub name: String,
     pub colour: u32,
+    pub appearance: String,
 }
 
 #[derive(Clone, Debug, uniffi::Record)]
@@ -37,6 +38,8 @@ pub struct MobileBotMessage {
 pub struct MobileBotView {
     pub revision: u64,
     pub loaded: bool,
+    pub can_send: bool,
+    pub can_attach: bool,
     pub bots: Vec<MobileBotRow>,
     pub messages: Vec<MobileBotMessage>,
     pub reply: Option<String>,
@@ -46,6 +49,8 @@ pub struct MobileBotView {
 
 #[derive(uniffi::Object)]
 pub struct MobileBots {
+    sessions: Arc<MobileSessions>,
+    computer: String,
     updates: watch::Receiver<MobileBotView>,
     stop: watch::Sender<bool>,
 }
@@ -60,8 +65,19 @@ impl MobileBots {
     ) -> Result<Arc<Self>, PairingError> {
         let (send, updates) = watch::channel(MobileBotView::default());
         let (stop, cancelled) = watch::channel(false);
-        runtime()?.spawn(run(sessions, computer, bot, send, cancelled));
-        Ok(Arc::new(Self { updates, stop }))
+        runtime()?.spawn(run(
+            sessions.clone(),
+            computer.clone(),
+            bot,
+            send,
+            cancelled,
+        ));
+        Ok(Arc::new(Self {
+            sessions,
+            computer,
+            updates,
+            stop,
+        }))
     }
 
     pub fn current(&self) -> MobileBotView {
@@ -75,8 +91,63 @@ impl MobileBots {
         state
     }
 
+    pub async fn face(self: Arc<Self>, bot: String) -> Option<Vec<u8>> {
+        if !self.updates.borrow().bots.iter().any(|row| row.id == bot) {
+            return None;
+        }
+        runtime()
+            .ok()?
+            .spawn(async move {
+                self.sessions
+                    .call_app_for(
+                        &self.computer,
+                        false,
+                        Duration::from_secs(15),
+                        |app| async move { Ok(read_face(&app, &bot).await) },
+                    )
+                    .await
+                    .ok()
+                    .flatten()
+            })
+            .await
+            .ok()
+            .flatten()
+    }
+
     pub fn stop(&self) {
         self.stop.send_replace(true);
+    }
+}
+
+async fn read_face(app: &super::AppConnection, bot: &str) -> Option<Vec<u8>> {
+    use base64ct::{Base64, Encoding};
+    let mut bytes = Vec::new();
+    let mut expected = None;
+    loop {
+        let page = rpc::bot(
+            &app.transport,
+            "bots.chat.file",
+            json!({"botId":bot,"path":"face.png","offset":bytes.len()}),
+        )
+        .await
+        .ok()?;
+        let size = page["size"]
+            .as_u64()
+            .filter(|size| (1..=2 * 1024 * 1024).contains(size))? as usize;
+        if *expected.get_or_insert(size) != size
+            || page["offset"].as_u64() != Some(bytes.len() as u64)
+            || page["mime"] != "image/png"
+        {
+            return None;
+        }
+        let part = Base64::decode_vec(page["dataB64"].as_str()?).ok()?;
+        if part.len() != (size - bytes.len()).min(40 * 1024) {
+            return None;
+        }
+        bytes.extend(part);
+        if bytes.len() == size {
+            return bytes.starts_with(b"\x89PNG\r\n\x1a\n").then_some(bytes);
+        }
     }
 }
 
@@ -113,6 +184,7 @@ fn row(value: &Value) -> Result<MobileBotRow, RpcError> {
         id: text(&value["id"], 128)?,
         name: text(&value["name"], 256)?,
         colour,
+        appearance: limited(&value["look"].to_string(), 512),
     })
 }
 
@@ -356,8 +428,10 @@ impl Projection {
         }
     }
 
-    fn publish(&self, send: &watch::Sender<MobileBotView>) {
+    fn publish(&self, send: &watch::Sender<MobileBotView>, can_send: bool, can_attach: bool) {
         let mut view = self.view.clone();
+        view.can_send = can_send;
+        view.can_attach = can_attach;
         view.messages = self.messages.values().cloned().collect();
         view.reply = self.live.as_ref().map(|reply| reply.text.clone());
         publish(send, view);
@@ -390,22 +464,24 @@ async fn run(
                 let params = params.clone();
                 async move {
                     Ok(async {
-                        if !has_stream(app.info().await?) {
+                        let info = app.info().await?;
+                        if !has_stream(info) {
                             return Err(rpc::call_failure(CallFailureKind::UpdateNeeded));
                         }
                         let opened = rpc::bot(&app.transport, method, params).await?;
                         let binding = Binding::for_subject(&opened, kind, &subject)?;
                         let head = Cursor::parse(&opened["head"])?;
                         let channel = Channel::open(&app.transport, "mousse.botsub").await?;
-                        Ok((binding, head, channel))
+                        let can_send = info["bots"]["bots.chat.send"].as_u64().unwrap_or(0) >= 1;
+                        Ok((binding, head, channel, can_send, super::send::bot_upload_supported(info)))
                     }.await)
                 }
             }) => result.map_err(|error| rpc::call_failure(error.kind)).and_then(|result| result),
         };
         let error = match result {
-            Ok((binding, head, channel)) => tokio::select! {
+            Ok((binding, head, channel, can_send, can_attach)) => tokio::select! {
                 _ = stop.changed() => return,
-                result = follow(channel, binding, head, &subject, bot.as_deref(), &send) => result.unwrap_err(),
+                result = follow(channel, binding, head, &subject, bot.as_deref(), &send, (can_send, can_attach)) => result.unwrap_err(),
             },
             Err(error) => error,
         };
@@ -440,6 +516,7 @@ async fn follow(
     subject: &str,
     bot: Option<&str>,
     send: &watch::Sender<MobileBotView>,
+    (can_send, can_attach): (bool, bool),
 ) -> Result<std::convert::Infallible, RpcError> {
     if head.epoch == 0 {
         return Err(RpcError::protocol());
@@ -464,7 +541,7 @@ async fn follow(
     loop {
         let frame = tokio::select! {
             _ = &mut deadline, if !caught => return Err(rpc::call_failure(CallFailureKind::DidNotAnswer)),
-            _ = tick.tick(), if dirty && caught => { state.publish(send); dirty = false; continue; }
+            _ = tick.tick(), if dirty && caught => { state.publish(send, bot.is_some() && can_send, bot.is_some() && can_attach); dirty = false; continue; }
             frame = channel.read() => frame?,
         };
         let tag = frame.header["t"].as_str().ok_or_else(RpcError::protocol)?;
@@ -477,7 +554,7 @@ async fn follow(
             }
             "caughtUp" if !recovering && installed => {
                 caught = true;
-                state.publish(send);
+                state.publish(send, bot.is_some() && can_send, bot.is_some() && can_attach);
                 dirty = false;
             }
             "snapshotRequired" if !recovering => {
