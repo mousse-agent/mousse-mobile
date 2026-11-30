@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -72,8 +73,12 @@ internal fun BotsScreen(
     val composer = remember(sessions, computer, botId) {
         botId?.let { MobileComposer.forBot(sessions, computer, it) }
     }
+    val transcript = rememberLazyListState()
+    LaunchedEffect(botId, view?.messages?.lastOrNull()?.id, view?.reply != null) {
+        if (botId != null && view?.loaded == true) transcript.scrollToItem(0)
+    }
     Column(Modifier.fillMaxWidth()) {
-        LazyColumn(Modifier.weight(1f), reverseLayout = botId != null && view?.loaded == true) {
+        LazyColumn(Modifier.weight(1f), state = transcript, reverseLayout = botId != null && view?.loaded == true) {
             when {
                 fault -> item { BotText("Couldn’t load bots.") }
                 failure != null -> item { BotText(view.reason ?: failure.label) }
