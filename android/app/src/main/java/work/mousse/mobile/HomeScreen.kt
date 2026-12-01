@@ -121,6 +121,10 @@ internal fun HomeScreen(
 ) {
     var view by remember(home) { mutableStateOf(home.current()) }
     LaunchedEffect(home) { while (true) view = home.next(view.revision) }
+    // How long a cold start takes to show the home, then its threads (SpeedLog.kt).
+    LaunchedEffect(Unit) { Speed.coldStartMark("home shown") }
+    val threadsShown = view.threads.isNotEmpty() || !view.loading
+    LaunchedEffect(threadsShown) { if (threadsShown) Speed.coldStartMark("threads shown", last = true) }
     var tab by rememberSaveable { mutableStateOf(start.tab) }
     val stack = rememberSaveable(saver = androidx.compose.runtime.saveable.listSaver(
         save = { it.toList() }, restore = { it.toMutableStateList() },

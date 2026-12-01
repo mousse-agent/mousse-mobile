@@ -124,7 +124,10 @@ internal fun ComputerScreen(sessions: MobileSessions, view: MobileHomeView, id: 
                 }
             }
             item(key = "forget") {
-                Column(Modifier.padding(top = MousseTokens.space6)) { ForgetComputerButton(sessions, computer.status(), back) }
+                Column(Modifier.padding(top = MousseTokens.space6)) {
+                    ConnectionAndSpeed(sessions, computer.status())
+                    ForgetComputerButton(sessions, computer.status(), back)
+                }
             }
         }
     }

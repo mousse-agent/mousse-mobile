@@ -185,6 +185,10 @@ struct ComputerView: View {
                         SectionLabel(text: "On the home")
                     }
                     Section {
+                        ConnectionAndSpeed(sessions: sessions, computer: computer.status)
+                            .listRowInsets(EdgeInsets())
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
                         ForgetComputerButton(sessions: sessions, computer: computer.status) { dismiss() }
                             .listRowInsets(EdgeInsets())
                             .listRowBackground(Color.clear)

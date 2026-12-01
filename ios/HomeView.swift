@@ -50,13 +50,20 @@ final class HomeModel: ObservableObject {
 
     func watch() async {
         var current = view
+        markShown(current)
         while !Task.isCancelled {
             let next = await home.next(after: current.revision)
             // A stopped home answers at once with what it had: stop watching.
             guard !Task.isCancelled, next.revision > current.revision else { return }
             current = next
             view = next
+            markShown(next)
         }
+    }
+
+    /// How long a cold start takes to show the home's threads (SpeedLog.swift).
+    private func markShown(_ view: MobileHomeView) {
+        if !view.threads.isEmpty || !view.loading { Speed.coldStartMark("threads shown", last: true) }
     }
 
     /// Several computers: then a row says which one it is on.
@@ -97,6 +104,7 @@ struct HomeView: View {
         }
         .navigationViewStyle(.stack)
         .onAppear {
+            Speed.coldStartMark("home shown")
             guard model == nil, !failed else { return }
             do { model = HomeModel(home: try core.home(sessions)) } catch { failed = true }
         }
