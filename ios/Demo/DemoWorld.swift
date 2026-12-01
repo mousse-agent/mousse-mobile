@@ -177,7 +177,11 @@ final class DemoWorld: @unchecked Sendable {
             messages: chat.objects("messages").map {
                 MobileBotMessage(id: $0.text("id") ?? "", owner: $0.flag("owner"), text: $0.text("text") ?? "",
                                  placeholder: $0.text("placeholder"), media: Self.media($0.objects("media")), sendKeys: [],
-                                 card: Self.card($0.object("card")))
+                                 card: Self.card($0.object("card")),
+                                 replyTo: $0.object("replyTo").map {
+                                     MobileBotQuote(id: $0.text("id") ?? "", owner: $0.text("author") == "owner", text: $0.text("text") ?? "",
+                                                    gone: $0.flag("gone"))
+                                 })
             } + panels.messages(bot),
             reply: nil, activity: chat.text("activity"), live: bot.flatMap { panels.live($0) }, failure: nil, reason: nil)
     }
@@ -531,7 +535,7 @@ private final class DemoComposer: MobileComposer, @unchecked Sendable {
     }
     override func retry() async -> MobileSendResult { MobileSendResult(failure: nil, reason: nil) }
     override func filePolicy() async -> MobileFilePolicy { policy }
-    override func sendMessage(text: String, photos: [MobilePhoto], files: [MobileFile], skill: String?) async -> MobileSendResult {
+    override func sendMessage(text: String, photos: [MobilePhoto], files: [MobileFile], skill: String?, replyTo: String?) async -> MobileSendResult {
         await post(skill.map { "[\($0)] \(text)" } ?? text, photos: photos.count, files: files.count)
     }
     override func send(text: String, photos: [MobilePhoto]) async -> MobileSendResult {

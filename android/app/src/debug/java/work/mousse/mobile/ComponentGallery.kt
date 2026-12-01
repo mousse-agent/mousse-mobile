@@ -65,7 +65,7 @@ private val gallerySections = listOf(
     "progress" to "Progress", "surfaces" to "Lit surfaces", "composer" to "Composer", "suggestions" to "Composer suggestions",
     "emoji" to "Emoji picker", "dictation" to "Dictation", "sheet" to "Sheet", "panel" to "Detail panel",
     "faces" to "Bot faces", "type" to "Type",
-    "home" to "Home",
+    "home" to "Home", "messages" to "Message actions",
 )
 
 private val faceStates = listOf("idle", "working", "needs_you", "stuck", "paused", "happy")
@@ -107,6 +107,7 @@ internal fun ComponentGallery(section: String?) {
                     "faces" -> item(key = id) { Faces() }
                     "type" -> item(key = id) { TypeScale() }
                     "home" -> item(key = id) { Home() }
+                    "messages" -> item(key = id) { MessageActionParts() }
                 }
             }
         }
@@ -661,4 +662,41 @@ private fun Home() = Column(verticalArrangement = Arrangement.spacedBy(MousseTok
         tab, { tab = it },
     )
     BrandEmpty("What should we build?", "Start a thread in any project on any of your computers.", action = "New thread")
+}
+
+/**
+ * Message actions (MessageActions.kt): the selection bar with one and several messages and its menu, the quoted
+ * message above the composer, a reply's quote in the transcript, the Read aloud bar, and a message that a swipe to
+ * the right quotes.
+ */
+@Composable
+private fun MessageActionParts() = Column(verticalArrangement = Arrangement.spacedBy(MousseTokens.space2)) {
+    val tint = Mousse.colors.text
+    val more = listOf(BarAction(MousseIcons.textSelect, "Select text") {})
+    SelectionBar(1, {}, overflow = more) {
+        IconButton(MousseIcons.reply, "Reply", {}, tint = tint)
+        IconButton(MousseIcons.copy, "Copy", {}, tint = tint)
+        IconButton(MousseIcons.speaker, "Read aloud", {}, tint = tint)
+        IconButton(MousseIcons.share, "Share", {}, tint = tint)
+    }
+    SelectionBar(3, {}) {
+        IconButton(MousseIcons.copy, "Copy", {}, tint = tint)
+        IconButton(MousseIcons.share, "Share", {}, tint = tint)
+    }
+    SelectionBar(0, {}, title = "Select text", closeLabel = "Done") {}
+    Padded {
+        MessageComposer(TextFieldValue("Yes, the second one"), {}, action = { SendButton(SendButtonKind.Send, true, false, {}) },
+            top = { ReplyPreviewBar("Replying to Plusie’s message", "Both builds passed. Android took 6 minutes, iOS 9.", {}) })
+        ReplyQuote("Plusie", "Both builds passed. Android took 6 minutes, iOS 9.", onClick = {})
+        ReplyQuote(null, "The Android half could move to CI later.", onClick = {})
+        ReplyQuote(null, "This message was removed.")
+        Caption("Swipe the message right to reply")
+    }
+    var replies by remember { mutableStateOf(0) }
+    SwipeToReply(enabled = true, onReply = { replies++ }) {
+        Text(if (replies == 0) "A message to swipe" else "Replied $replies times", style = Mousse.type.body, color = tint,
+            modifier = Modifier.fillMaxWidth().padding(MousseTokens.space4))
+    }
+    SpeechBar("Three things: the NDK and a JDK on the runner…", true, {}, {})
+    SpeechBar("Three things: the NDK and a JDK on the runner…", false, {}, {})
 }

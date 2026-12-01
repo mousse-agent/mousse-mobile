@@ -453,6 +453,9 @@ struct Pending {
     /// The phone's copies of the pictures, shown in the message's bubble (see `keep_shown`).
     #[serde(default)]
     shown: Vec<String>,
+    /// A bot message's reply: the id of the message it answers, sent as `replyTo`.
+    #[serde(default)]
+    reply_to: Option<String>,
 }
 
 /// A new message: its words, pictures, other files and the skill it runs as.
@@ -461,6 +464,7 @@ struct Draft {
     photos: Vec<MobilePhoto>,
     files: Vec<MobileFile>,
     skill: Option<String>,
+    reply_to: Option<String>,
 }
 
 impl Pending {
@@ -674,23 +678,29 @@ impl MobileComposer {
             photos,
             files: Vec::new(),
             skill: None,
+            reply_to: None,
         }))
         .await
     }
 
-    /// A message with its pictures, other files and the skill it runs as (picked from the `/` or `@` list).
+    /// A message with its pictures, other files and the skill it runs as (picked from the `/` or `@` list). In a bot
+    /// chat, [reply_to] is the id of the message it answers (desktop's `replyTo`); a thread's reply carries its quote in
+    /// the text instead (`quoted_reply`).
+    #[uniffi::method(default(reply_to = None))]
     pub async fn send_message(
         self: Arc<Self>,
         text: String,
         photos: Vec<MobilePhoto>,
         files: Vec<MobileFile>,
         skill: Option<String>,
+        reply_to: Option<String>,
     ) -> MobileSendResult {
         self.attempt(Some(Draft {
             text,
             photos,
             files,
             skill,
+            reply_to,
         }))
         .await
     }
@@ -1253,10 +1263,11 @@ fn read_pending(path: &Path) -> Result<Pending, Failure> {
 /// desktop's composer sends it; the computer checks that it offers the skill.
 fn send_args(target: &str, bot: bool, pending: &Pending) -> (&'static str, Value) {
     if bot {
-        return (
-            BOT_WIRE,
-            json!({"botId":target,"text":pending.text,"clientRequestId":pending.id}),
-        );
+        let mut args = json!({"botId":target,"text":pending.text,"clientRequestId":pending.id});
+        if let Some(reply_to) = &pending.reply_to {
+            args["replyTo"] = json!(reply_to);
+        }
+        return (BOT_WIRE, args);
     }
     let mut args = json!({"threadId":target,"content":pending.text,"clientRequestId":pending.id});
     if let Some(skill) = &pending.skill {
@@ -1277,6 +1288,7 @@ fn prepare(
         photos,
         files,
         skill,
+        reply_to,
     } = draft;
     if bot && photos.len() + files.len() > BOT_FILES as usize {
         return Err(failure(
@@ -1334,6 +1346,7 @@ fn prepare(
         files,
         file_count,
         shown,
+        reply_to: reply_to.filter(|id| bot && !id.is_empty() && id.len() <= 200),
     };
     let tmp = path.join("pending.tmp");
     let mut file = File::create(&tmp).map_err(disk)?;
@@ -1584,6 +1597,7 @@ mod tests {
             files: None,
             file_count: 0,
             shown: Vec::new(),
+            reply_to: None,
         };
         let (wire, args) = send_args("t1", false, &pending(Some("review")));
         assert_eq!(wire, WIRE);
@@ -1594,6 +1608,41 @@ mod tests {
         let (wire, args) = send_args("b1", true, &pending(Some("review")));
         assert_eq!(wire, BOT_WIRE);
         assert!(args.get("mode").is_none(), "bot chats have no skills");
+    }
+
+    #[test]
+    fn a_bot_reply_names_the_message_it_answers_and_a_thread_send_never_does() {
+        let dir = std::env::temp_dir().join(rpc::request_id().unwrap());
+        let draft = |reply_to: Option<&str>| Draft {
+            text: "Yes, that one".into(),
+            photos: Vec::new(),
+            files: Vec::new(),
+            skill: None,
+            reply_to: reply_to.map(str::to_owned),
+        };
+        let pending =
+            prepare(&dir, "req-1".into(), draft(Some("msg-7")), true, Vec::new()).unwrap();
+        // Kept with the pending message, so a retry after a restart answers the same message.
+        assert_eq!(
+            read_pending(&dir).unwrap().reply_to.as_deref(),
+            Some("msg-7")
+        );
+        let (wire, args) = send_args("b1", true, &pending);
+        assert_eq!(wire, BOT_WIRE);
+        assert_eq!(args["replyTo"], "msg-7");
+        // Must-fail controls: no reply sends no `replyTo`, and a thread has no reply field (its quote is in the text).
+        let plain = prepare(&dir, "req-2".into(), draft(None), true, Vec::new()).unwrap();
+        assert!(send_args("b1", true, &plain).1.get("replyTo").is_none());
+        let thread = prepare(
+            &dir,
+            "req-3".into(),
+            draft(Some("msg-7")),
+            false,
+            Vec::new(),
+        )
+        .unwrap();
+        assert!(send_args("t1", false, &thread).1.get("replyTo").is_none());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -1625,6 +1674,7 @@ mod tests {
             files: None,
             file_count: 0,
             shown: kept.clone(),
+            reply_to: None,
         };
         assert_eq!(pending.outgoing().pictures, kept);
         prune_shown(&outbox, &["req-1".into()]);
@@ -1653,6 +1703,7 @@ mod tests {
                 photos: Vec::new(),
                 files: Vec::new(),
                 skill: Some("review".into()),
+                reply_to: None,
             },
             false,
             Vec::new(),
@@ -1824,6 +1875,7 @@ mod tests {
                     name: " report.pdf ".into(),
                 }],
                 skill: None,
+                reply_to: None,
             },
             false,
             Vec::new(),
@@ -1873,6 +1925,7 @@ mod tests {
                     name: "notes.txt".into(),
                 }],
                 skill: None,
+                reply_to: None,
             },
             true,
             Vec::new(),

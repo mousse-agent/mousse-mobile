@@ -1,5 +1,7 @@
 package work.mousse.mobile
 
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -354,19 +356,35 @@ fun BottomTabs(tabs: List<HomeTab>, selected: String, onSelect: (String) -> Unit
     }
 }
 
-/** The bar that replaces the title while rows are selected: close, how many, and the actions. */
+/**
+ * The bar that replaces the title while rows or messages are selected: close, how many (or [title]), the actions as
+ * icons, and the less common ones in [overflow]'s menu. System Back should clear the selection too.
+ */
 @Composable
-fun SelectionBar(count: Int, onClose: () -> Unit, modifier: Modifier = Modifier, actions: @Composable RowScope.() -> Unit) {
+fun SelectionBar(
+    count: Int,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+    title: String = "$count selected",
+    closeLabel: String = "Clear selection",
+    overflow: List<BarAction> = emptyList(),
+    actions: @Composable RowScope.() -> Unit,
+) {
     val c = Mousse.colors
-    Row(
-        modifier.fillMaxWidth().background(c.chrome)
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
-            .heightIn(min = 64.dp).padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconButton(MousseIcons.close, "Clear selection", onClose, tint = c.text)
-        Text("$count selected", style = Mousse.type.headline, color = c.text, modifier = Modifier.weight(1f).padding(start = 4.dp))
-        actions()
+    Column(modifier.background(c.chrome)) {
+        Row(
+            Modifier.fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                .heightIn(min = 64.dp).padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(MousseIcons.close, closeLabel, onClose, tint = c.text)
+            Text(title, style = Mousse.type.headline, color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(start = 4.dp).semantics { liveRegion = LiveRegionMode.Polite })
+            actions()
+            OverflowActions(overflow)
+        }
+        Hairline()
     }
 }
 

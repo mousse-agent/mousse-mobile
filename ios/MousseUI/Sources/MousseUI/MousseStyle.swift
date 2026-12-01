@@ -129,9 +129,9 @@ extension View {
             .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).stroke(MousseColor.lineStrong, lineWidth: 1))
     }
 
-    public func plainRow(top: CGFloat = 4, bottom: CGFloat = 4) -> some View {
+    public func plainRow(top: CGFloat = 4, bottom: CGFloat = 4, background: Color = .clear) -> some View {
         listRowInsets(EdgeInsets(top: top, leading: MousseTokens.space4, bottom: bottom, trailing: MousseTokens.space4))
-            .listRowBackground(Color.clear)
+            .listRowBackground(background)
             .listRowSeparator(.hidden)
     }
 }

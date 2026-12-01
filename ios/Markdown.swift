@@ -458,7 +458,6 @@ struct CodeBlock: View {
                     .foregroundStyle(MousseColor.text)
                     // Every line at its full length: the block scrolls sideways and never wraps or cuts a line.
                     .fixedSize()
-                    .textSelection(.enabled)
                     .padding(.horizontal, 14).padding(.bottom, 12)
             }
         }

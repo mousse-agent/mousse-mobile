@@ -432,27 +432,40 @@ public struct BottomTabs: View {
     }
 }
 
-/// The bar that replaces the title while rows are selected: close, how many, and the actions.
+/// The bar that replaces the title while rows or messages are selected: close, how many (or `title`), the actions as
+/// icons, and the less common ones in `overflow`'s menu.
 public struct SelectionBar<Actions: View>: View {
     public let count: Int
     let onClose: () -> Void
+    let title: String?
+    let closeLabel: String
+    let overflow: [BarAction]
     let actions: () -> Actions
 
-    public init(count: Int, onClose: @escaping () -> Void, @ViewBuilder actions: @escaping () -> Actions) {
+    public init(count: Int, onClose: @escaping () -> Void, title: String? = nil, closeLabel: String = "Clear selection",
+                overflow: [BarAction] = [], @ViewBuilder actions: @escaping () -> Actions) {
         self.count = count
         self.onClose = onClose
+        self.title = title
+        self.closeLabel = closeLabel
+        self.overflow = overflow
         self.actions = actions
     }
 
     public var body: some View {
-        HStack(spacing: 0) {
-            IconButton(icon: MousseIcons.close, label: "Clear selection", color: MousseColor.text, action: onClose)
-            Text("\(count) selected").font(MousseType.headline).foregroundStyle(MousseColor.text)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 4)
-            actions()
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                IconButton(icon: MousseIcons.close, label: closeLabel, color: MousseColor.text, action: onClose)
+                Text(title ?? "\(count) selected").font(MousseType.headline).foregroundStyle(MousseColor.text).lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 4)
+                    .accessibilityAddTraits(.isHeader)
+                actions()
+                OverflowActions(actions: overflow)
+            }
+            .padding(.horizontal, 4)
+            .frame(minHeight: 64)
+            Hairline()
         }
-        .padding(.horizontal, 4)
-        .frame(minHeight: 64)
         .background(MousseColor.chrome.ignoresSafeArea(edges: .top))
     }
 }

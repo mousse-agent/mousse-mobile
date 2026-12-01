@@ -15,6 +15,7 @@ export const plan = [
   { name: "components-suggestions", route: "components/suggestions" },
   { name: "components-composer", route: "components/composer" },
   { name: "components-emoji", route: "components/emoji" },
+  { name: "components-messages", route: "components/messages" },
   { name: "components-home", route: "components/home", steps: [{ shot: "1" }, { swipe: "up" }, { swipe: "up" }, { swipe: "up" }] },
   // The icon catalogue: provider marks (with their sizes and id mapping), then the line icons over two screens.
   { name: "icons-marks", route: "icons/marks", steps: [{ shot: "1" }, { swipe: "up" }, { swipe: "up" }, { swipe: "up" }] },
@@ -70,6 +71,19 @@ export const plan = [
   { name: "thread-notices", route: "studio/thread/t-notices" },
   { name: "thread-notice-open", route: "studio/thread/t-notices", steps: [{ tap: "^Notice from Mousse: Command", settle: 1000 }] },
   { name: "thread-long", route: "studio/thread/t-long" },
+  // Message actions (docs/agent-ui-loop.md): the selection bar with one and several messages, the reply bar in the
+  // composer, a reply's quote in the transcript, Select text and the Read aloud bar; then a swipe to the right that
+  // starts a reply.
+  { name: "message-select", route: "studio/bot/b-plusie/actions/select" },
+  { name: "message-select-several", route: "studio/thread/t-markdown/actions/select2" },
+  { name: "message-reply", route: "studio/bot/b-plusie/actions/reply" },
+  { name: "message-reply-quote", route: "studio/thread/t-markdown/actions/quote" },
+  { name: "message-select-text", route: "studio/thread/t-markdown/actions/text" },
+  { name: "message-read-aloud", route: "studio/thread/t-markdown/actions/speak" },
+  {
+    name: "message-swipe-reply", route: "studio/thread/t-markdown", themes: ["dark"],
+    steps: [{ record: { name: "swipe", seconds: 4, steps: [{ swipe: "right" }, { wait: 1200 }] } }],
+  },
   { name: "thread-loading", route: "laptop/thread/t-loading" },
   { name: "thread-offline", route: "studio/thread/t-offline" },
   { name: "thread-files", route: "studio/thread/t-files", settle: 1800 },

@@ -95,9 +95,13 @@ class DemoActivity : ComponentActivity() {
                     MousseTheme { IconCatalogue(parts.getOrNull(1)) }
                 } else {
                     // studio/bot/b-plusie/<section> opens the bot's panel there; …/mini shows the browser's small window.
-                    val panel = parts.getOrNull(3)?.takeIf { parts.getOrNull(1) == "bot" }
+                    // …/actions/<state> opens a chat with its message actions under way (select, select2, reply, quote,
+                    // text, speak), on its newest messages.
+                    val actions = parts.getOrNull(4)?.takeIf { parts.getOrNull(3) == "actions" }
+                    val panel = parts.getOrNull(3)?.takeIf { parts.getOrNull(1) == "bot" && actions == null }
                     CompositionLocalProvider(
                         LocalCoreObjects provides world.core, LocalBotPanelStart provides panel,
+                        LocalMessageActionsStart provides actions,
                         LocalDictationSource provides dictation,
                     ) {
                         MousseApp(screen, world.sessions, showingPairing, { showingPairing = it }, start = start)
