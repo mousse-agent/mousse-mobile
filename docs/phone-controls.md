@@ -19,7 +19,7 @@ Mousse Net spec/app-session.md defines RPC framing, method discovery via net.inf
 | Queue, steer and stop | Desktop and legacy let the person queue or steer. Desktop also supports queue editing and reordering. | queue.list, enqueue, edit, reorder, remove and promoteToSteer. orchestrator.steer and abort target a run. | Now for existing send, steer and stop. Later for queue management after M14. |
 | Voice chat and read aloud | Desktop offers a live voice turn, mute, interrupt and end. Legacy has remote speech playback. | The legacy speech relay can transcribe and synthesize. Continuous voice chat needs host coordination. | Later. Finish editable dictation first. |
 | Questions and approvals | Both show inline questions and approval choices. Desktop manages persistent rules. | pendingQuestions and answerQuestions. Host controls available answers. | Now for existing cards. Permanent rules stay on desktop. |
-| Attachments and quotes | Desktop supports files, images, clipboard, path suggestions and quotes. Legacy supports images and files. | Attachment staging and send fields. Quotes can be sent as text. | Now for existing attachments. Later for suggestions, quotes and previews. |
+| Attachments and quotes | Desktop supports files, images, clipboard, path suggestions and quotes. Legacy supports images and files. | Attachment staging and send fields: `images`, and `files` from `orchestrator.send` version 11 (`net.info` `threadFiles`). A bot's send takes any file as `sent`. Quotes can be sent as text. | Now for photos, the camera and files. See [Composer row](#composer-row). Later for suggestions, quotes and previews. |
 | Slash commands and quick actions | Desktop's window runs its `/` commands itself before sending and lists the computer's skills. Bot chats have their own list. | composer.options lists portable commands and skills. Bot commands and quick actions are not listed to devices. | Now for thread commands and skills. See [Slash commands and mentions](#slash-commands-and-mentions). Later for bot chats. |
 | Mentions | Desktop suggests skills, files and (in bot chats) bots. | composer.options skills, routed files.search. Sending rich chips needs the desktop message format. | Now for skills and files, as plain `@` text. Later for bots and threads. |
 | New thread and checkout | Desktop chooses computer, project, worktree, base branch and model. Legacy picks computer, project, worktree and model. | threads.create takes project and checkout. Model and access are separate writes before first send. | Now for computer, project, model and effort. Later for advanced checkout choices. |
@@ -52,6 +52,21 @@ Bot chats get no list yet. Desktop keeps its bot commands (`/clear`, `/stop`, `/
 `/memory`, `/forget`, `/reset`, `/model`) in its window and runs them through bot methods; a device cannot read that
 list, and the same text sent to a bot is just a message. It needs a listed command set for devices in the bot method
 table, after which the phone can run them through the bot methods devices already reach.
+
+## Composer row
+
+The composer is one library component on both phones (`MessageComposer` in android/ui and ios/MousseUI), used by threads and bot chats. Inside the rounded field: the paperclip, the text, then send. While a turn runs and the field is empty, send is Stop, desktop's square in the accent colour. With words typed it queues, and Steer sits beside it as before. Below the field sit `/`, Model, Effort and Access. Slots above the text take attachments waiting to go and, later, a quoted reply.
+
+The paperclip opens Photos, Camera and Files.
+
+- Photos and Camera add pictures, as before, up to the chat's limit.
+- Camera uses the phone's camera app (Android) or the system camera (iOS). It asks for the camera the first time.
+- Files reads what the chat takes when the sheet opens (`MobileComposer.file_policy`):
+  - A thread's computer lists it in `net.info` as `threadFiles { v: 1, maxFiles, maxBytes, extensions }` and must offer `orchestrator.send` version 11. The phone keeps at most 10 files and 18 MB together, whatever it claims.
+  - A bot's chat takes any file, 10 of them and 25 MB together, where its computer can stage bot files.
+  - Otherwise the row stays and says "Your computer doesn’t accept files from phones yet." A computer the phone can't reach says so instead.
+- A picked file is copied into the app's cache and refused there, before it is added, by count, extension and size (`file_refusal`). The computer checks each file again, including that its first bytes match its name.
+- A thread's files go up as one staged value `files`, `[{ name, data }]` with the bytes in plain base64, beside `images`. A bot's files go with its pictures as `sent` files. A retry sends the same files.
 
 ## Dictation
 

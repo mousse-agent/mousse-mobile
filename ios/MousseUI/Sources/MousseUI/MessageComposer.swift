@@ -270,7 +270,7 @@ public struct AttachOptions: View {
     public var body: some View {
         VStack(spacing: 2) {
             ForEach(options) { option in
-                Button { picked(option) } label: {
+                Button { if option.enabled { picked(option) } } label: {
                     HStack(spacing: MousseTokens.space3) {
                         IconTile(icon: option.icon, color: option.enabled ? MousseColor.accentText : MousseColor.textMuted)
                         VStack(alignment: .leading, spacing: 2) {
@@ -288,7 +288,8 @@ public struct AttachOptions: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(!option.enabled)
+                // Not `.disabled`: that dims the line saying why it can't be used. The row's own colours say so.
+                .allowsHitTesting(option.enabled)
                 .padding(.horizontal, MousseTokens.space2)
                 .accessibilityElement(children: .combine)
             }
@@ -319,7 +320,7 @@ public struct AttachSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .mousseSheetSurface()
         if #available(iOS 16, *) {
-            sheet.presentationDetents([.height(CGFloat(options.count) * 76 + 96)]).presentationDragIndicator(.visible)
+            sheet.presentationDetents([.height(CGFloat(options.count) * 66 + 84)]).presentationDragIndicator(.visible)
         } else {
             sheet
         }
