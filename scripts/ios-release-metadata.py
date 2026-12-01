@@ -7,7 +7,8 @@ from pathlib import Path
 
 app_plist, archive, profile, identity, entitlements = map(Path, sys.argv[1:])
 info = plistlib.loads(app_plist.read_bytes())
-for key in ("NSCameraUsageDescription", "NSLocalNetworkUsageDescription", "NSBonjourServices"):
+for key in ("NSCameraUsageDescription", "NSLocalNetworkUsageDescription", "NSBonjourServices",
+            "NSMicrophoneUsageDescription", "NSSpeechRecognitionUsageDescription"):
     if not info.get(key):
         sys.exit(f"The app is missing {key}.")
 bundle_id = info["CFBundleIdentifier"]

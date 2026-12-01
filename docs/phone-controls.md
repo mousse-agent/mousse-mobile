@@ -28,7 +28,7 @@ Mousse Net spec/app-session.md defines RPC framing, method discovery via net.inf
 | Thread actions and context | Desktop offers rename, pin, settle, archive, expiry, title regeneration, context use and compaction. Legacy has thread options and context usage. | Routed threads.rename, pin, archive, regenerateTitle, setExpiry and orchestrator.contextUsage cover these controls in part. | Later. Thread menu and context details. |
 | Bot settings | Desktop sets model, depth, time and access. Legacy has bot chats. | Native bot chat supports reading and sending. General bot settings are outside the routed thread API. | Later. Needs versioned host-authorized settings reads and writes. |
 | Workspace, terminal and hosting | Desktop has files, Git and terminal. Legacy has workspace surfaces. | Native workspace file reads exist. | Now for existing files. Terminal deferred. Never for hosting, listener setup or Mousse ID. |
-| Dictation | Desktop captures audio and runs a local speech worker or provider. Legacy uses a paired computer's speech relay. | Legacy speech.options, upload and transcribe support bounded upload and progress. Check paired endpoint availability before reuse. | Later. Reserve placement beside attachment and send. |
+| Dictation | Desktop captures audio and runs a local speech worker or provider. Legacy uses a paired computer's speech relay. | Legacy speech.options, upload and transcribe support bounded upload and progress. Check paired endpoint availability before reuse. | Now with the phone's own recognizer, beside attachment and send. Later through a paired computer. See [Dictation](#dictation). |
 
 ## Slash commands and mentions
 
@@ -73,6 +73,20 @@ The paperclip opens Photos, Camera and Files.
 Tap the mic to record. Choose a paired speech computer independently from the thread's computer. Send bounded audio chunks over the encrypted pairing. Show recording, cancel and partial text. Insert the final text at the cursor in the same draft for editing before send. Preserve typed text through cancellation, disconnection and navigation.
 
 Desktop's renderer captures PCM and uses local speech workers such as Whisper, Parakeet and Moonshine, or a configured provider. The legacy relay uploads indexed audio chunks and returns transcription progress. Reuse that host path where it is advertised. True live capture needs versioned start, chunk, finish and cancel messages, ordered partial and final text, backpressure and a desktop worker that runs without a composer window. Discard temporary audio on completion, cancellation or timeout. A paired computer with a local speech model must work without Mousse Plus. Plus can add routing convenience.
+
+### Today: the phone's own recognizer
+
+Until a paired computer can listen, the mic uses the phone's speech recognizer: Android's `SpeechRecognizer` (on the
+device when it can, else the default service asked to prefer offline) and iOS's `SFSpeechRecognizer` on the
+microphone (on the device when supported). It is OS dictation, not Mousse's: no audio leaves the phone through
+Mousse. Partial text streams in while the person talks; Done keeps it in the draft for editing, Cancel drops it.
+The microphone (and on iOS speech recognition) is asked for on the first tap, and a refusal says where to allow it.
+
+The parts are split so the source can change. `DictationSource` (Kotlin interface, Swift protocol) has `start`,
+`finish` and `cancel`, and reports partial and final text, the level, a failure of a fixed kind (permission
+denied, unavailable, no speech, network, busy, failed) and the end. The state holder (`rememberDictation`,
+`Dictation`) and the library's `ListeningBar` and `MicButton` only see that contract, so a source that streams the
+microphone to a paired computer's speech model replaces the OS one without touching the composer.
 
 ## Shipping
 

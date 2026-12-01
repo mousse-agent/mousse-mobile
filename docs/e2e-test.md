@@ -29,7 +29,8 @@ Record the app build, phone OS, desktop engine version and result for each row.
   build in `version.properties` and increase the build for each new upload.
 
 Android uses Internet and network-state access for connections, the camera
-for QR codes and AndroidX's app-only receiver permission. The photo picker
+for QR codes, the microphone for dictation with the phone's own speech
+recognizer and AndroidX's app-only receiver permission. The photo picker
 grants access to selected pictures. Android blocks platform cleartext
 traffic. Direct pairing uses the Rust engine's encrypted transport over raw
 TCP, and remote routes use secure WebSockets. No platform cleartext exception

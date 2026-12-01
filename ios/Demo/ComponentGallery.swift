@@ -16,6 +16,7 @@ struct ComponentGallery: View {
         Part(id: "progress", title: "Progress"), Part(id: "surfaces", title: "Lit surfaces"),
         Part(id: "composer", title: "Composer"), Part(id: "suggestions", title: "Composer suggestions"),
         Part(id: "emoji", title: "Emoji picker"),
+        Part(id: "dictation", title: "Dictation"),
         Part(id: "sheet", title: "Sheet"),
         Part(id: "panel", title: "Detail panel"), Part(id: "faces", title: "Bot faces"), Part(id: "type", title: "Type"),
         Part(id: "home", title: "Home"),
@@ -87,6 +88,7 @@ struct ComponentGallery: View {
         case "composer": composers
         case "suggestions": suggestions
         case "emoji": emoji
+        case "dictation": dictation
         case "sheet":
             Button { sheetOpen = true } label: {
                 HStack(spacing: 8) {
@@ -417,6 +419,34 @@ struct ComponentGallery: View {
             .plainRow()
     }
 
+    /// Recent loudness for the still pictures: quiet, then a voice.
+    private static let sampleLevels: [Float] = (0..<Dictation.levelCount).map { i in
+        i < 5 ? 0.03 * Float(i) : 0.2 + 0.7 * abs(sin(Float(i) * 0.7) * cos(Float(i) * 0.23))
+    }
+
+    @ViewBuilder private var dictation: some View {
+        // Live first, so the UI walk's tap on "Dictate" finds it.
+        DictationDemo().plainRow()
+        caption("MicButton: idle, listening and disabled").plainRow()
+        HStack {
+            MicButton(listening: false) {}
+            MicButton(listening: true) {}
+            MicButton(listening: false, enabled: false) {}
+        }
+        .plainRow()
+        caption("ListeningBar, then finishing after Done").plainRow()
+        ForEach([false, true], id: \.self) { finishing in
+            ListeningBar(seconds: finishing ? 83 : 7, levels: Self.sampleLevels, finishing: finishing, onCancel: {}, onDone: {})
+                .padding(4)
+                .lit(RoundedRectangle(cornerRadius: MousseTokens.radiusComposer, style: .continuous), kind: .composer)
+                .plainRow()
+        }
+        caption("Messages").plainRow()
+        ForEach([dictationMessage(.permissionDenied), dictationMessage(.unavailable), dictationMessage(.noSpeech)], id: \.self) {
+            Text($0).font(MousseType.footnote).foregroundStyle(MousseColor.textSecondary).plainRow()
+        }
+    }
+
     @ViewBuilder private var surfaces: some View {
         Text("Card (lit)").font(MousseType.body).foregroundStyle(MousseColor.text)
             .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading).padding(MousseTokens.space4)
@@ -679,5 +709,53 @@ struct ComponentGallery: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .plainRow()
+    }
+}
+
+/// The gallery's live dictation: a composer-like box on `\.dictationSource` (the demo's fake, or the phone's
+/// recognizer with `-dictation os`).
+private struct DictationDemo: View {
+    @Environment(\.dictationSource) private var makeSource
+    @StateObject private var dictation = Dictation()
+    @State private var typed = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: MousseTokens.space2) {
+            Text("Live: tap the mic, then Done or Cancel")
+                .font(MousseType.caption).foregroundStyle(MousseColor.textMuted)
+            VStack(spacing: 0) {
+                Group {
+                    if dictation.listening {
+                        (Text(typed) + Text(typed.isEmpty || dictation.partial.isEmpty ? "" : " ")
+                            + Text(dictation.partial).foregroundColor(MousseColor.textSecondary))
+                            .font(MousseType.body).foregroundStyle(MousseColor.text)
+                    } else {
+                        TextField("Message", text: $typed).font(MousseType.body).foregroundStyle(MousseColor.text)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                if dictation.listening {
+                    DictationListeningBar(dictation: dictation).padding(4)
+                } else {
+                    HStack {
+                        Spacer()
+                        MicButton(listening: false, action: dictation.start)
+                    }
+                    .padding(4)
+                }
+            }
+            .lit(RoundedRectangle(cornerRadius: MousseTokens.radiusComposer, style: .continuous), kind: .composer)
+            if let message = dictation.message {
+                Text(message).font(MousseType.footnote).foregroundStyle(MousseColor.danger)
+            }
+        }
+        .onAppear {
+            if dictation.source == nil { dictation.source = makeSource() }
+            dictation.onText = { text in
+                typed = [typed.trimmingCharacters(in: .whitespaces), text].filter { !$0.isEmpty }.joined(separator: " ")
+            }
+        }
     }
 }

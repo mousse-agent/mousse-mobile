@@ -43,6 +43,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -53,7 +63,7 @@ private val gallerySections = listOf(
     "buttons" to "Buttons", "icons" to "Icon buttons and icons", "fields" to "Text and search fields",
     "status" to "Status chips and marks", "lists" to "Lists", "states" to "States and loading",
     "progress" to "Progress", "surfaces" to "Lit surfaces", "composer" to "Composer", "suggestions" to "Composer suggestions",
-    "emoji" to "Emoji picker", "sheet" to "Sheet", "panel" to "Detail panel",
+    "emoji" to "Emoji picker", "dictation" to "Dictation", "sheet" to "Sheet", "panel" to "Detail panel",
     "faces" to "Bot faces", "type" to "Type",
     "home" to "Home",
 )
@@ -88,6 +98,7 @@ internal fun ComponentGallery(section: String?) {
                     "composer" -> item(key = id) { Composers() }
                     "suggestions" -> item(key = id) { Suggestions() }
                     "emoji" -> item(key = id) { EmojiPickers() }
+                    "dictation" -> item(key = id) { Dictation() }
                     "sheet" -> item(key = id) {
                         Padded { MousseButton("Show sheet", { sheetOpen = true }, icon = MousseIcons.more) }
                     }
@@ -220,6 +231,62 @@ private fun String.withoutLastCharacter(): String {
     if (isEmpty()) return this
     val breaks = BreakIterator.getCharacterInstance().also { it.setText(this) }
     return substring(0, breaks.preceding(length).coerceAtLeast(0))
+}
+
+/** Recent loudness for the still pictures: quiet, then a voice. */
+private val sampleLevels = List(DICTATION_LEVELS) { i -> if (i < 5) 0.03f * i else 0.2f + 0.7f * abs(sin(i * 0.7f) * cos(i * 0.23f)) }
+
+@Composable
+private fun Dictation() = Padded {
+    val c = Mousse.colors
+    // Live first, so the UI walk's tap on "Dictate" finds it.
+    var typed by remember { mutableStateOf("") }
+    val dictation = rememberDictation { text -> typed = listOf(typed.trim(), text).filter { it.isNotEmpty() }.joinToString(" ") }
+    Caption("Live: tap the mic, then Done or Cancel")
+    Column(Modifier.fillMaxWidth().lit(MousseShapes.composer, c.raised, LitKind.Composer).clip(MousseShapes.composer)) {
+        Box(Modifier.fillMaxWidth().heightIn(min = MousseTokens.touch).padding(horizontal = 14.dp, vertical = 12.dp)) {
+            if (dictation.listening) {
+                Text(
+                    buildAnnotatedString {
+                        append(typed)
+                        if (typed.isNotBlank() && dictation.partial.isNotEmpty()) append(" ")
+                        withStyle(SpanStyle(color = c.textSecondary)) { append(dictation.partial) }
+                    },
+                    style = Mousse.type.body, color = c.text,
+                )
+            } else {
+                BasicTextField(
+                    typed, { typed = it }, textStyle = Mousse.type.body.copy(color = c.text), cursorBrush = SolidColor(c.accent),
+                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Message" },
+                )
+                if (typed.isEmpty()) Text("Message", style = Mousse.type.body, color = c.placeholder)
+            }
+        }
+        if (dictation.listening) {
+            DictationListeningBar(dictation, Modifier.padding(4.dp))
+        } else {
+            Row(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.End) {
+                MicButton(listening = false, onClick = dictation::start)
+            }
+        }
+    }
+    dictation.message?.let { Text(it, style = Mousse.type.footnote, color = c.danger) }
+    Caption("MicButton: idle, listening and disabled")
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        MicButton(listening = false, onClick = {})
+        MicButton(listening = true, onClick = {})
+        MicButton(listening = false, onClick = {}, enabled = false)
+    }
+    Caption("ListeningBar, then finishing after Done")
+    for (finishing in listOf(false, true)) {
+        Box(Modifier.fillMaxWidth().lit(MousseShapes.composer, c.raised, LitKind.Composer).padding(4.dp)) {
+            ListeningBar(if (finishing) 83 else 7, sampleLevels, {}, {}, finishing = finishing)
+        }
+    }
+    Caption("Messages")
+    for ((error, settings) in listOf(
+        DictationError.PermissionDenied to true, DictationError.Unavailable to false, DictationError.NoSpeech to false,
+    )) Text(dictationMessage(error, settings), style = Mousse.type.footnote, color = c.textSecondary)
 }
 
 @Composable
