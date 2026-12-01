@@ -42,4 +42,18 @@ class EmojiTextTest {
         assertEquals(TextFieldValue("Hi", TextRange(0)), withBackspace(TextFieldValue("Hi", TextRange(0))))
         assertEquals("Ha", withBackspace(TextFieldValue("Hola", TextRange(1, 3))).text)
     }
+
+    @Test
+    fun a_character_keeps_its_marks_joiners_and_pairs() {
+        fun last(text: String) = text.substring(characterStart(text, text.length))
+        assertEquals("❤️", last("ok ❤️"))
+        assertEquals("👍🏽", last("ok 👍🏽"))
+        assertEquals("🏳️‍🌈", last("ok 🏳️‍🌈"))
+        assertEquals("1️⃣", last("ok 1️⃣"))
+        assertEquals("🏴󠁧󠁢󠁳󠁣󠁴󠁿", last("ok 🏴󠁧󠁢󠁳󠁣󠁴󠁿"))
+        assertEquals("🇺🇸", last("🇮🇳🇺🇸"))
+        assertEquals("e\u0301", last("cafe\u0301"))
+        assertEquals("🥲", last("🥲"))
+        assertEquals(0, characterStart("", 0))
+    }
 }

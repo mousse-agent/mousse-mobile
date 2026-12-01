@@ -93,7 +93,6 @@ import androidx.compose.ui.unit.min
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import java.io.File
-import java.text.BreakIterator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -594,10 +593,60 @@ internal fun withBackspace(base: TextFieldValue): TextFieldValue {
     val end = base.selection.max.coerceIn(start, text.length)
     if (start != end) return TextFieldValue(text.removeRange(start, end), TextRange(start))
     if (start == 0) return base
-    val characters = BreakIterator.getCharacterInstance().apply { setText(text) }
-    val before = characters.preceding(start).takeIf { it != BreakIterator.DONE } ?: (start - 1)
+    val before = characterStart(text, start)
     return TextFieldValue(text.removeRange(before, start), TextRange(before))
 }
+
+/**
+ * Where the character that ends at [end] starts, keeping a whole emoji together: its joined parts, skin tone, variation
+ * selector, keycap or tags, a flag's pair of letters, and a letter's accents. The platform's character breaks depend
+ * on its Unicode version (older phones split joined emoji), so the rule is here.
+ */
+internal fun characterStart(text: String, end: Int): Int {
+    if (end <= 0) return 0
+    var start = text.offsetByCodePoints(end, -1)
+    var point = text.codePointAt(start)
+    if (point in REGIONAL_INDICATORS) {
+        // Flags are pairs: an odd run of letters before this one means it closes a pair.
+        var run = 0
+        var at = start
+        while (at > 0) {
+            val previous = text.offsetByCodePoints(at, -1)
+            if (text.codePointAt(previous) !in REGIONAL_INDICATORS) break
+            run++
+            at = previous
+        }
+        return if (run % 2 == 1) text.offsetByCodePoints(start, -1) else start
+    }
+    while (start > 0) {
+        val previous = text.offsetByCodePoints(start, -1)
+        val before = text.codePointAt(previous)
+        when {
+            // A mark belongs to what comes before it.
+            attaches(point) -> {
+                start = previous
+                point = before
+            }
+            // A joiner ties this to the emoji before it.
+            before == ZERO_WIDTH_JOINER && previous > 0 -> {
+                start = text.offsetByCodePoints(previous, -1)
+                point = text.codePointAt(start)
+            }
+            else -> break
+        }
+    }
+    return start
+}
+
+private const val ZERO_WIDTH_JOINER = 0x200D
+private val REGIONAL_INDICATORS = 0x1F1E6..0x1F1FF
+
+private fun attaches(point: Int): Boolean = point == 0xFE0F || point == 0xFE0E || point == 0x20E3 ||
+    point in 0x1F3FB..0x1F3FF || point in 0xE0020..0xE007F ||
+    Character.getType(point).let {
+        it == Character.NON_SPACING_MARK.toInt() || it == Character.ENCLOSING_MARK.toInt() ||
+            it == Character.COMBINING_SPACING_MARK.toInt()
+    }
 
 /**
  * [base] with [heard] put in where its caret or selection was, a space either side where words would otherwise touch,
