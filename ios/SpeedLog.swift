@@ -64,7 +64,7 @@ private struct SpeedLogSheet: View {
                     if let path = lines.first {
                         Text(path).font(MousseType.callout).foregroundStyle(MousseColor.text)
                     }
-                    ForEach(Array(lines.dropFirst()), id: \.self) { line in
+                    ForEach(Array(lines.dropFirst().enumerated()), id: \.offset) { _, line in
                         Text(line).font(MousseType.subhead).foregroundStyle(MousseColor.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }

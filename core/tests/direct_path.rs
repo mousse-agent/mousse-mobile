@@ -155,6 +155,11 @@ impl Desktop {
         if let Some(door) = self.door.take() {
             door.abort();
         }
+        self.drop_direct();
+    }
+
+    /// End every direct connection but keep listening: a LAN path that keeps dropping.
+    fn drop_direct(&self) {
         for connection in self.direct.lock().unwrap().drain(..) {
             connection.close(ErrorCode::Cancelled);
         }
@@ -363,9 +368,13 @@ struct Browser(Mutex<Vec<String>>);
 struct Browse(Arc<Browser>);
 
 impl LocalNetworkBrowser for Browse {
-    fn browse(&self, _wait_ms: u32, results: Arc<LocalNetworkBrowse>) {
+    /// As the apps do: report what resolves at once, finish when the wait is over.
+    fn browse(&self, wait_ms: u32, results: Arc<LocalNetworkBrowse>) {
         results.found(self.0 .0.lock().unwrap().clone());
-        results.finish(LocalNetworkOutcome::Done);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(wait_ms.into()));
+            results.finish(LocalNetworkOutcome::Done);
+        });
     }
 }
 
@@ -548,8 +557,10 @@ async fn a_relayed_computer_moves_to_its_lan_address_keeps_a_write_and_falls_bac
         on(MobileConnectionPath::Relay),
     )
     .await;
-    // The address was found and dialled, and did not answer.
+    // The address was found and dialled, and did not answer: it is never said to
+    // be missing, even while the browse is still listening.
     until(&sessions, &pin, "no answer", |link| {
+        assert_ne!(link.direct_problem, Some(MobileDirectProblem::NoAddress));
         link.direct_problem == Some(MobileDirectProblem::NoAnswer)
     })
     .await;
@@ -623,7 +634,9 @@ async fn a_relayed_computer_moves_to_its_lan_address_keeps_a_write_and_falls_bac
         Ok(json!({"done": "on the relay"}))
     );
     desktop.open().await;
-    sessions.look_for_direct();
+    // Coming back to the foreground does not cut the hold short.
+    sessions.set_foreground(false).unwrap();
+    sessions.set_foreground(true).unwrap();
     sleep(Duration::from_secs(3)).await;
     assert!(on(MobileConnectionPath::Relay)(
         &link(&sessions, &pin).unwrap()
@@ -632,6 +645,60 @@ async fn a_relayed_computer_moves_to_its_lan_address_keeps_a_write_and_falls_bac
         desktop.writes.lock().unwrap().last(),
         Some(&("on the relay".to_owned(), Via::Relay))
     );
+    // The person asking does.
+    sessions.look_for_direct();
+    until(
+        &sessions,
+        &pin,
+        "direct when asked",
+        on(MobileConnectionPath::Direct),
+    )
+    .await;
+    sessions.set_foreground(false).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lan_path_that_keeps_dropping_is_not_dialled_again_until_its_hold_ends() {
+    let relay = relay().await;
+    let mut desktop = Desktop::start().await;
+    let hint = desktop.register(&relay).await;
+    let phone = Phone::new();
+    paired_through_relay_only(&mut desktop, &phone, &hint).await;
+    let pin = desktop.pin();
+    let browser = Arc::new(Browser::default());
+    *browser.0.lock().unwrap() = vec![desktop.address.to_string()];
+    let sessions = MobileSessions::new(phone.identity(), "Phone".into()).unwrap();
+    sessions.set_local_network_browser(Box::new(Browse(browser.clone())));
+    sessions.set_foreground(true).unwrap();
+    until(&sessions, &pin, "direct", on(MobileConnectionPath::Direct)).await;
+    // The desktop still answers on the LAN, but its connections keep dying.
+    for round in 0..3 {
+        desktop.drop_direct();
+        until(&sessions, &pin, "relay after the drop", |link| {
+            on(MobileConnectionPath::Relay)(link)
+                && link.direct_problem == Some(MobileDirectProblem::Unstable)
+        })
+        .await;
+        sleep(Duration::from_millis(500)).await;
+        let now = link(&sessions, &pin).unwrap();
+        assert!(
+            on(MobileConnectionPath::Relay)(&now),
+            "round {round}: {now:?}"
+        );
+        assert!(
+            desktop.direct.lock().unwrap().is_empty(),
+            "round {round}: dialled again"
+        );
+        // Only the person asking takes it again.
+        sessions.look_for_direct();
+        until(
+            &sessions,
+            &pin,
+            "direct when asked",
+            on(MobileConnectionPath::Direct),
+        )
+        .await;
+    }
     sessions.set_foreground(false).unwrap();
 }
 
@@ -659,7 +726,10 @@ async fn an_address_that_answers_as_another_computer_is_never_used() {
     )
     .await;
     sessions.look_for_direct();
+    // The browse found an address and is still listening for the rest of its wait;
+    // failing to reach it must report "no answer", never "not found".
     until(&sessions, &pin, "no answer", |link| {
+        assert_ne!(link.direct_problem, Some(MobileDirectProblem::NoAddress));
         link.direct_problem == Some(MobileDirectProblem::NoAnswer)
     })
     .await;

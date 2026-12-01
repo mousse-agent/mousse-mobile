@@ -291,6 +291,30 @@ pub(crate) fn lan_routes(policy: &AddrPolicy, found: &[SocketAddr]) -> Vec<Local
         .collect()
 }
 
+/// What the browse behind one search found, as soon as the search had it: why
+/// direct is not used is said from this, not from a browse still listening.
+#[derive(Default)]
+pub(crate) struct Seen {
+    lan: std::sync::atomic::AtomicBool,
+    outcome: Mutex<Option<LocalNetworkOutcome>>,
+}
+
+impl Seen {
+    fn note(&self, found: &Found, lan: bool) {
+        self.lan.fetch_or(lan, std::sync::atomic::Ordering::Relaxed);
+        *self.outcome.lock().unwrap() = Some(found.outcome);
+    }
+
+    /// Whether the browse found a LAN address to dial.
+    pub fn found_lan(&self) -> bool {
+        self.lan.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn outcome(&self) -> Option<LocalNetworkOutcome> {
+        *self.outcome.lock().unwrap()
+    }
+}
+
 /// The search for a computer's direct paths: its saved candidates, the last
 /// browse's LAN addresses, and a browse's as they arrive. Off Wi-Fi, LAN candidates
 /// are left out; nothing is browsed then either.
@@ -298,32 +322,40 @@ pub(crate) fn direct_search(
     saved: Vec<LocalRoute>,
     policy: &AddrPolicy,
     finder: &Arc<LanFinder>,
-) -> Search {
+) -> (Search, Arc<Seen>) {
+    let seen = Arc::new(Seen::default());
     let off_lan = finder.last_outcome() == Some(LocalNetworkOutcome::NoLocalNetwork);
     let mut candidates: Vec<LocalRoute> = saved
         .into_iter()
         .filter(|route| !(off_lan && mousse_net_io::is_lan_route(policy, route)))
         .collect();
     if let Some(found) = finder.cached() {
-        for route in lan_routes(policy, &found.addresses) {
+        let routes = lan_routes(policy, &found.addresses);
+        seen.note(&found, !routes.is_empty());
+        for route in routes {
             if !candidates.contains(&route) {
                 candidates.push(route);
             }
         }
-        return Search::of(candidates);
+        return (Search::of(candidates), seen);
     }
-    let (finder, policy) = (finder.clone(), policy.clone());
+    let (finder, policy, noted) = (finder.clone(), policy.clone(), seen.clone());
     let later: LaterCandidates = Box::pin(async move {
         match finder.find().await {
-            Some(found) => lan_routes(&policy, &found.addresses),
+            Some(found) => {
+                let routes = lan_routes(&policy, &found.addresses);
+                noted.note(&found, !routes.is_empty());
+                routes
+            }
             None => Vec::new(),
         }
     });
-    Search {
+    let search = Search {
         candidates,
         later: Some(later),
         lan_demoted: false,
-    }
+    };
+    (search, seen)
 }
 
 /// How a direct path reached the computer, as the connection screen says it.
@@ -450,6 +482,12 @@ impl Probes {
         }
     }
 
+    /// The person asked, or the network changed: a hold earned on a direct path
+    /// that kept dropping no longer stops probes. The next one still doubles it.
+    pub fn clear_hold(&mut self) {
+        self.hold_until = None;
+    }
+
     /// Whether a flap hold-off is running at `now`.
     pub fn holding(&self, now: Instant) -> bool {
         self.hold_until.is_some_and(|hold| now < hold)
@@ -519,6 +557,11 @@ mod tests {
             holds.push((probes.due() - now).as_secs() / 60);
         }
         assert_eq!(holds, [2, 4, 8, 16, 30, 30, 30]);
+        // The person asking clears it, but the next flap still holds longer.
+        probes.clear_hold();
+        assert!(!probes.holding(now));
+        probes.direct_ended(now, Duration::from_secs(5));
+        assert_eq!(probes.due() - now, FLAP_HOLD_MAX);
         // One that lasts clears it.
         probes.direct_ended(now, DIRECT_STABLE);
         assert!(!probes.holding(now));
@@ -629,7 +672,7 @@ mod tests {
         let policy = AddrPolicy::release();
         let lan = LocalRoute::tcp("192.168.1.20:47100".parse().unwrap());
         let tailnet = LocalRoute::tcp("100.101.102.103:47100".parse().unwrap());
-        let search = direct_search(vec![lan, tailnet.clone()], &policy, &finder);
+        let (search, _) = direct_search(vec![lan, tailnet.clone()], &policy, &finder);
         assert_eq!(search.candidates, vec![tailnet]);
     }
 }
