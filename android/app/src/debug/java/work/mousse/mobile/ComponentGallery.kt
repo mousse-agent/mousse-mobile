@@ -6,6 +6,7 @@ import androidx.compose.ui.platform.LocalContext
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -36,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.input.TextFieldValue
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -45,7 +47,7 @@ import java.util.TimeZone
 private val gallerySections = listOf(
     "buttons" to "Buttons", "icons" to "Icon buttons and icons", "fields" to "Text and search fields",
     "status" to "Status chips and marks", "lists" to "Lists", "states" to "States and loading",
-    "progress" to "Progress", "surfaces" to "Lit surfaces", "suggestions" to "Composer suggestions",
+    "progress" to "Progress", "surfaces" to "Lit surfaces", "composer" to "Composer", "suggestions" to "Composer suggestions",
     "sheet" to "Sheet", "panel" to "Detail panel",
     "faces" to "Bot faces", "type" to "Type",
 )
@@ -76,6 +78,7 @@ internal fun ComponentGallery(section: String?) {
                     "states" -> item(key = id) { States() }
                     "progress" -> item(key = id) { Progress() }
                     "surfaces" -> item(key = id) { Surfaces() }
+                    "composer" -> item(key = id) { Composers() }
                     "suggestions" -> item(key = id) { Suggestions() }
                     "sheet" -> item(key = id) {
                         Padded { MousseButton("Show sheet", { sheetOpen = true }, icon = MousseIcons.more) }
@@ -101,6 +104,41 @@ private fun Padded(content: @Composable () -> Unit) {
 @Composable
 private fun Caption(text: String, modifier: Modifier = Modifier) {
     Text(text, style = Mousse.type.caption, color = Mousse.colors.textMuted, modifier = modifier)
+}
+
+@Composable
+private fun Composers() = Padded {
+    var draft by remember { mutableStateOf(TextFieldValue("")) }
+    val attach: @Composable RowScope.() -> Unit = { IconButton(MousseIcons.paperclip, "Attach", {}) }
+    Caption("Empty: the paperclip, the field and a quiet send")
+    MessageComposer(draft, { draft = it }, leading = attach, action = { SendButton(SendButtonKind.Send, false, false, {}) })
+    Caption("A picture and a file waiting, with words")
+    MessageComposer(
+        TextFieldValue("Summarise the release notes"), {},
+        top = {
+            AttachmentRow {
+                AttachmentChip("Photo", removable = true, onRemove = {})
+                AttachmentChip("release-notes.pdf", removable = true, onRemove = {}, file = true, detail = "214 KB")
+            }
+        },
+        leading = attach,
+        action = { SendButton(SendButtonKind.Send, true, false, {}) },
+    )
+    Caption("While a turn runs: Stop, then Queue once there are words")
+    Row(horizontalArrangement = Arrangement.spacedBy(MousseTokens.space2)) {
+        SendButton(SendButtonKind.Stop, true, false, {})
+        SendButton(SendButtonKind.Queue, true, false, {})
+        SendButton(SendButtonKind.Retry, true, false, {})
+        SendButton(SendButtonKind.Send, true, true, {})
+    }
+    Caption("The paperclip's sheet, on a computer that doesn't take files yet")
+    AttachOptions(
+        listOf(
+            AttachOption(MousseIcons.image, "Photos", onPick = {}),
+            AttachOption(MousseIcons.camera, "Camera", onPick = {}),
+            AttachOption(MousseIcons.file, "Files", "Your computer doesn’t accept files from phones yet.", enabled = false, onPick = {}),
+        ),
+    ) {}
 }
 
 @Composable

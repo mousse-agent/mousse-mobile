@@ -12,6 +12,8 @@ import uniffi.mousse_mobile_core.CallFailureKind
 import uniffi.mousse_mobile_core.ComputerStatus
 import uniffi.mousse_mobile_core.ComputerStatusKind
 import uniffi.mousse_mobile_core.InvitationArrival
+import uniffi.mousse_mobile_core.MobileFile
+import uniffi.mousse_mobile_core.MobileFilePolicy
 import uniffi.mousse_mobile_core.InvitationDetails
 import uniffi.mousse_mobile_core.MobileActionFailure
 import uniffi.mousse_mobile_core.MobileBotCard
@@ -223,9 +225,9 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
         override fun lists(sessions: MobileSessions, computer: String): MobileLists = StaticList(threadList(computer))
         override fun thread(sessions: MobileSessions, computer: String, thread: String): MobileThread = DemoThread(conversation(thread))
         override fun composer(sessions: MobileSessions, computer: String, thread: String): MobileComposer =
-            DemoComposer { text, key -> sendToThread(thread, text, key) }
+            DemoComposer(filePolicy(computer, bot = false)) { text, key -> sendToThread(thread, text, key) }
         override fun botComposer(sessions: MobileSessions, computer: String, bot: String): MobileComposer =
-            DemoComposer { text, key -> sendToBot(chat(computer, bot), text, key) }
+            DemoComposer(filePolicy(computer, bot = true)) { text, key -> sendToBot(chat(computer, bot), text, key) }
         override fun media(sessions: MobileSessions, computer: String, thread: String): MobileThreadMedia = DemoMedia(thread)
         override fun workspace(sessions: MobileSessions, computer: String, thread: String): MobileWorkspace = DemoWorkspace()
         override fun bots(sessions: MobileSessions, computer: String, bot: String?): MobileBots = DemoBots(chat(computer, bot))
@@ -325,7 +327,22 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
         }
     }
 
-    private class DemoComposer(private val deliver: suspend (String, String) -> Unit) : MobileComposer(NoHandle) {
+    /**
+     * What a demo chat takes besides pictures: a bot's chat takes any file, as desktop's does; a thread takes what its
+     * computer lists under `filePolicies` in demo.json, and nothing on a computer not listed there.
+     */
+    private fun filePolicy(computer: String, bot: Boolean): MobileFilePolicy {
+        if (bot) return MobileFilePolicy(true, 10u, 25uL * 1024uL * 1024uL, emptyList(), null)
+        val entry = data.optJSONObject("filePolicies")?.optJSONObject(computer)
+            ?: return MobileFilePolicy(false, 0u, 0uL, emptyList(), "Your computer doesn’t accept files from phones yet.")
+        val extensions = entry.getJSONArray("extensions").let { list -> (0 until list.length()).map(list::getString) }
+        return MobileFilePolicy(true, entry.getInt("maxFiles").toUInt(), entry.getLong("maxBytes").toULong(), extensions, null)
+    }
+
+    private class DemoComposer(
+        private val demoFilePolicy: MobileFilePolicy,
+        private val deliver: suspend (String, String) -> Unit,
+    ) : MobileComposer(NoHandle) {
         private val outbox = MutableStateFlow(MobileOutbox(1u, emptyList()))
         private var sent = 0
         override fun currentOutbox() = outbox.value
@@ -339,11 +356,13 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
             }
         }
         override suspend fun retry() = MobileSendResult(null, null)
-        override suspend fun sendWithSkill(text: String, photos: List<MobilePhoto>, skill: String?) =
-            send(if (skill == null) text else "[$skill] $text", photos)
-        override suspend fun send(text: String, photos: List<MobilePhoto>): MobileSendResult {
+        override suspend fun filePolicy() = demoFilePolicy
+        override suspend fun sendMessage(text: String, photos: List<MobilePhoto>, files: List<MobileFile>, skill: String?) =
+            post(if (skill == null) text else "[$skill] $text", photos.size, files.size)
+        override suspend fun send(text: String, photos: List<MobilePhoto>) = post(text, photos.size, 0)
+        private suspend fun post(text: String, photos: Int, files: Int): MobileSendResult {
             val key = "demo-${++sent}"
-            val row = MobileOutgoing(key, text, photos.size.toUInt(), MobileOutgoingStatus.SENDING, listOf(key), null)
+            val row = MobileOutgoing(key, text, photos.toUInt(), files.toUInt(), MobileOutgoingStatus.SENDING, listOf(key), null)
             outbox.update { MobileOutbox(it.revision + 1u, it.rows + row) }
             delay(400)
             outbox.update { box -> MobileOutbox(box.revision + 1u, box.rows.map { if (it.id == key) it.copy(status = MobileOutgoingStatus.SENT) else it }) }

@@ -132,5 +132,7 @@ public enum MousseIcons {
     public static let steer = MousseIcon(name: "steer", stroke: [0, 5, 19.5, 1, 5, 15, 2, 5, 10.6, 8.6, 7, 13, 7, 1, 19, 7, 0, 15.5, 3.5, 1, 19, 7, 1, 15.5, 10.5])
     public static let recent = MousseIcon(name: "recent", stroke: [0, 12, 7.5, 1, 12, 12, 1, 15, 14], circles: [12, 12, 8.5])
     public static let skill = MousseIcon(name: "skill", stroke: [0, 13, 3.5, 1, 5.5, 13.5, 1, 11.5, 13.5, 1, 10.5, 20.5, 1, 18.5, 10, 1, 12.5, 10, 3])
-    public static let all = [back, chevronRight, chevronDown, plus, close, check, image, send, stop, copy, folder, file, computer, refresh, more, scan, link, sparkle, terminal, alert, info, question, shield, arrowDown, code, lock, offline, search, chat, mouse, slash, at, steer, recent, skill]
+    public static let paperclip = MousseIcon(name: "paperclip", stroke: [0, 15.26, 9.94, 1, 11.59, 13.62, 2, 10.96, 14.24, 9.95, 14.24, 9.32, 13.62, 2, 8.7, 12.99, 8.7, 11.98, 9.32, 11.35, 1, 13.57, 7.11, 2, 14.78, 5.9, 16.74, 5.9, 17.95, 7.11, 2, 19.16, 8.32, 19.16, 10.28, 17.95, 11.49, 1, 13.14, 16.3, 2, 11.34, 18.1, 8.43, 18.1, 6.64, 16.3, 2, 4.84, 14.51, 4.84, 11.59, 6.64, 9.8, 1, 9.61, 6.83])
+    public static let camera = MousseIcon(name: "camera", stroke: [0, 8.6, 6.5, 1, 9.9, 4.6, 2, 10.1, 4.3, 10.4, 4.1, 10.8, 4.1, 1, 13.2, 4.1, 2, 13.6, 4.1, 13.9, 4.3, 14.1, 4.6, 1, 15.4, 6.5], circles: [12, 13, 3.25], rects: [3.5, 6.5, 17, 13, 3])
+    public static let all = [back, chevronRight, chevronDown, plus, close, check, image, send, stop, copy, folder, file, computer, refresh, more, scan, link, sparkle, terminal, alert, info, question, shield, arrowDown, code, lock, offline, search, chat, mouse, slash, at, steer, recent, skill, paperclip, camera]
 }

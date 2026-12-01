@@ -23,11 +23,153 @@ const CHUNK: usize = 24 * 1024;
 const IMAGE_BUDGET: usize = 8 * 1024 * 1024;
 const STAGE_LIMIT: usize = 25 * 1024 * 1024;
 const FILE_REFUSAL: &str = "Files can't be attached to threads on another computer yet.";
+/// Files other than pictures in one message to a thread, and their bytes together (desktop's `threadFiles.ts`); as
+/// base64 in one staged value they stay under `STAGE_LIMIT`.
+const THREAD_FILES: u32 = 10;
+const THREAD_FILE_BYTES: u64 = 18 * 1024 * 1024;
+/// Files in one message to a bot, and their bytes together (desktop's bot chat: 10 files of up to 25 MB).
+const BOT_FILES: u32 = 10;
+const BOT_FILE_BYTES: u64 = STAGE_LIMIT as u64;
+const FILES_REFUSED: &str = "Your computer doesn’t accept files from phones yet.";
+const FILES_TOO_LARGE: &str = "These files are larger together than one message may carry.";
 
 #[derive(uniffi::Record)]
 pub struct MobilePhoto {
     pub path: String,
     pub name: String,
+}
+
+/// A file other than a picture, picked to go with a message: a copy on this phone and the name it goes by.
+#[derive(uniffi::Record)]
+pub struct MobileFile {
+    pub path: String,
+    pub name: String,
+}
+
+/// What files other than pictures a chat takes from this phone. A thread's computer lists them in `net.info`
+/// (`threadFiles`, with `orchestrator.send` version 11); a bot's chat takes any file its computer can stage.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct MobileFilePolicy {
+    pub accepted: bool,
+    pub max_files: u32,
+    /// The bytes of one message's files together.
+    pub max_bytes: u64,
+    /// The extensions taken, lower case without the dot; empty when any file is taken.
+    pub extensions: Vec<String>,
+    /// Why files can't be sent, when they can't.
+    pub note: Option<String>,
+}
+
+impl MobileFilePolicy {
+    fn refused(note: &str) -> Self {
+        Self {
+            accepted: false,
+            max_files: 0,
+            max_bytes: 0,
+            extensions: Vec::new(),
+            note: Some(note.into()),
+        }
+    }
+}
+
+/// What a computer's `net.info` says a chat takes, bounded whatever it claims.
+pub(super) fn file_policy(info: &Value, bot: bool) -> MobileFilePolicy {
+    if bot {
+        return if bot_upload_supported(info) {
+            MobileFilePolicy {
+                accepted: true,
+                max_files: BOT_FILES,
+                max_bytes: BOT_FILE_BYTES,
+                extensions: Vec::new(),
+                note: None,
+            }
+        } else {
+            MobileFilePolicy::refused(FILES_REFUSED)
+        };
+    }
+    let files = &info["threadFiles"];
+    let extensions: Vec<String> = files["extensions"]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter_map(Value::as_str)
+                .filter(|it| {
+                    !it.is_empty()
+                        && it.len() <= 16
+                        && it
+                            .bytes()
+                            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+                })
+                .take(512)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    let max_files = files["maxFiles"]
+        .as_u64()
+        .unwrap_or(0)
+        .min(THREAD_FILES.into()) as u32;
+    let max_bytes = files["maxBytes"]
+        .as_u64()
+        .unwrap_or(0)
+        .min(THREAD_FILE_BYTES);
+    if files["v"].as_u64() != Some(1)
+        || info["routed"]["orchestrator.send"].as_u64().unwrap_or(0) < 11
+        || info["routed"]["send.open"].as_u64().unwrap_or(0) < 1
+        || extensions.is_empty()
+        || max_files == 0
+        || max_bytes == 0
+    {
+        return MobileFilePolicy::refused(FILES_REFUSED);
+    }
+    MobileFilePolicy {
+        accepted: true,
+        max_files,
+        max_bytes,
+        extensions,
+        note: None,
+    }
+}
+
+/// Why a picked file can't join a message that already has `count` files of `bytes` together, or nothing when it can.
+#[uniffi::export]
+pub fn file_refusal(
+    policy: MobileFilePolicy,
+    name: String,
+    size: u64,
+    count: u32,
+    bytes: u64,
+) -> Option<String> {
+    if !policy.accepted {
+        return Some(policy.note.unwrap_or_else(|| FILES_REFUSED.into()));
+    }
+    if count >= policy.max_files {
+        return Some(format!("One message can carry {} files.", policy.max_files));
+    }
+    let extension = name
+        .rsplit_once('.')
+        .map(|(_, extension)| extension.to_ascii_lowercase())
+        .unwrap_or_default();
+    if !policy.extensions.is_empty() && !policy.extensions.contains(&extension) {
+        return Some(if extension.is_empty() {
+            "This computer only takes files with a known type.".into()
+        } else {
+            format!(
+                "This computer doesn’t take .{} files.",
+                super::thread::limited(&extension, 16)
+            )
+        });
+    }
+    if size > policy.max_bytes {
+        return Some(format!(
+            "{} is too large to send.",
+            super::thread::limited(&name, 80)
+        ));
+    }
+    if bytes.saturating_add(size) > policy.max_bytes {
+        return Some(FILES_TOO_LARGE.into());
+    }
+    None
 }
 
 #[derive(uniffi::Record)]
@@ -48,6 +190,8 @@ pub struct MobileOutgoing {
     pub id: String,
     pub text: String,
     pub photos: u32,
+    /// Files other than pictures.
+    pub files: u32,
     pub status: MobileOutgoingStatus,
     pub keys: Vec<String>,
     // Older thread records identify the prompt by turn or queue ID. Until the
@@ -261,27 +405,53 @@ struct Pending {
     /// The skill the message runs as its chat mode, picked from the `/` or `@` list.
     #[serde(default)]
     skill: Option<String>,
+    /// A thread message's files other than pictures, as the staged value `files`. A bot message's are in `bot_photos`.
+    #[serde(default)]
+    files: Option<ManifestItem>,
+    #[serde(default)]
+    file_count: u32,
+}
+
+/// A new message: its words, pictures, other files and the skill it runs as.
+struct Draft {
+    text: String,
+    photos: Vec<MobilePhoto>,
+    files: Vec<MobileFile>,
+    skill: Option<String>,
 }
 
 impl Pending {
     fn outgoing(&self) -> MobileOutgoing {
+        let photos = if self.file_count > 0 {
+            self.photo_count
+        } else {
+            self.photo_count
+                .max(self.bot_photos.len() as u32)
+                .max(u32::from(self.image.is_some()))
+        };
         outgoing(
             self.id.clone(),
             self.preview.as_deref().unwrap_or(&self.text),
-            self.photo_count
-                .max(self.bot_photos.len() as u32)
-                .max(u32::from(self.image.is_some())),
+            photos,
+            self.file_count,
             MobileOutgoingStatus::Failed,
         )
     }
 }
 
-fn outgoing(id: String, text: &str, photos: u32, status: MobileOutgoingStatus) -> MobileOutgoing {
+fn outgoing(
+    id: String,
+    text: &str,
+    photos: u32,
+    files: u32,
+    status: MobileOutgoingStatus,
+) -> MobileOutgoing {
     MobileOutgoing {
         keys: vec![format!("request:{id}")],
         id,
         text: super::thread::limited(text, 4096),
         photos,
+        files,
         status,
         before_dispatch: None,
     }
@@ -392,18 +562,49 @@ impl MobileComposer {
     }
 
     pub async fn send(self: Arc<Self>, text: String, photos: Vec<MobilePhoto>) -> MobileSendResult {
-        self.attempt(Some((text, photos, None))).await
+        self.attempt(Some(Draft {
+            text,
+            photos,
+            files: Vec::new(),
+            skill: None,
+        }))
+        .await
     }
 
     /// Sends with a skill of the thread's computer as the message's chat mode, as desktop does for
     /// a skill picked in its composer. Bot chats have no skills and send the text alone.
-    pub async fn send_with_skill(
+    /// A message with its pictures, other files and the skill it runs as (picked from the `/` or `@` list).
+    pub async fn send_message(
         self: Arc<Self>,
         text: String,
         photos: Vec<MobilePhoto>,
+        files: Vec<MobileFile>,
         skill: Option<String>,
     ) -> MobileSendResult {
-        self.attempt(Some((text, photos, skill))).await
+        self.attempt(Some(Draft {
+            text,
+            photos,
+            files,
+            skill,
+        }))
+        .await
+    }
+
+    /// What files other than pictures this chat takes, read from its computer.
+    pub async fn file_policy(&self) -> MobileFilePolicy {
+        let bot = self.bot;
+        let read = super::thread_actions::on_core_runtime(gated(
+            &self.sessions,
+            &self.computer,
+            |app| async move { Ok(file_policy(app.info().await?, bot)) },
+        ))
+        .await;
+        match read {
+            Ok(Ok(policy)) => policy,
+            _ => MobileFilePolicy::refused(
+                "Couldn’t reach the computer to check which files it takes.",
+            ),
+        }
     }
 
     pub async fn retry(self: Arc<Self>) -> MobileSendResult {
@@ -450,10 +651,7 @@ impl MobileComposer {
         }
     }
 
-    async fn attempt(
-        self: Arc<Self>,
-        draft: Option<(String, Vec<MobilePhoto>, Option<String>)>,
-    ) -> MobileSendResult {
+    async fn attempt(self: Arc<Self>, draft: Option<Draft>) -> MobileSendResult {
         let result = match crate::pairing::runtime() {
             Ok(runtime) => runtime
                 .spawn(async move { self.run(draft).await })
@@ -467,17 +665,14 @@ impl MobileComposer {
         MobileSendResult { failure, reason }
     }
 
-    async fn run(
-        &self,
-        draft: Option<(String, Vec<MobilePhoto>, Option<String>)>,
-    ) -> Result<(), Failure> {
+    async fn run(&self, draft: Option<Draft>) -> Result<(), Failure> {
         let start = Instant::now();
         let _guard = self
             .outbox
             .busy
             .try_lock()
             .map_err(|_| failure(CallFailureKind::Busy, "Sending…"))?;
-        let (mut row, prepared) = if let Some((text, photos, skill)) = draft {
+        let (mut row, prepared) = if let Some(draft) = draft {
             if self.has_pending() {
                 return Err(failure(
                     CallFailureKind::Busy,
@@ -487,8 +682,9 @@ impl MobileComposer {
             let id = rpc::request_id().map_err(rpc_failure)?;
             let row = outgoing(
                 id.clone(),
-                &text,
-                photos.len() as u32,
+                &draft.text,
+                draft.photos.len() as u32,
+                draft.files.len() as u32,
                 MobileOutgoingStatus::Sending,
             );
             self.outbox.show(row.clone());
@@ -496,16 +692,15 @@ impl MobileComposer {
             // Photo staging and the durability barriers must not occupy a runtime worker.
             let path = self.path.clone();
             let bot = self.bot;
-            let prepared =
-                tokio::task::spawn_blocking(move || prepare(&path, id, text, photos, skill, bot))
-                    .await
-                    .map_err(|_| {
-                        failure(
-                            CallFailureKind::DidNotAnswer,
-                            "The message couldn't be saved on this phone.",
-                        )
-                    })
-                    .and_then(|result| result);
+            let prepared = tokio::task::spawn_blocking(move || prepare(&path, id, draft, bot))
+                .await
+                .map_err(|_| {
+                    failure(
+                        CallFailureKind::DidNotAnswer,
+                        "The message couldn't be saved on this phone.",
+                    )
+                })
+                .and_then(|result| result);
             (row, prepared)
         } else {
             let pending = read_pending(&self.path)?;
@@ -557,17 +752,7 @@ impl MobileComposer {
             return self.receipt(&pending.id).await;
         }
         let (wire, mut args) = send_args(&self.thread, self.bot, pending);
-        let mut staged: Vec<_> = [("content", &pending.content), ("images", &pending.image)]
-            .into_iter()
-            .filter_map(|(key, item)| item.as_ref().map(|item| (key.to_owned(), item)))
-            .collect();
-        staged.extend(
-            pending
-                .bot_photos
-                .iter()
-                .enumerate()
-                .map(|(index, photo)| (format!("photo-{index}"), &photo.item)),
-        );
+        let staged = staged_values(pending);
         if !staged.is_empty() {
             let mut status = self.sessions.status_receiver();
             let open = loop {
@@ -919,6 +1104,26 @@ fn claim_dispatch(marker: &Path) -> io::Result<()> {
     File::open(marker.parent().expect("outbox marker has a parent"))?.sync_all()
 }
 
+/// The values a send uploads ahead of its call, each by the name of its file in the outbox.
+fn staged_values(pending: &Pending) -> Vec<(String, &ManifestItem)> {
+    let mut staged: Vec<_> = [
+        ("content", &pending.content),
+        ("images", &pending.image),
+        ("files", &pending.files),
+    ]
+    .into_iter()
+    .filter_map(|(key, item)| item.as_ref().map(|item| (key.to_owned(), item)))
+    .collect();
+    staged.extend(
+        pending
+            .bot_photos
+            .iter()
+            .enumerate()
+            .map(|(index, photo)| (format!("photo-{index}"), &photo.item)),
+    );
+    staged
+}
+
 fn read_pending(path: &Path) -> Result<Pending, Failure> {
     let file = File::open(path.join("pending.json")).map_err(disk)?;
     serde_json::from_reader(file.take(192 * 1024)).map_err(|_| unreadable())
@@ -940,17 +1145,17 @@ fn send_args(target: &str, bot: bool, pending: &Pending) -> (&'static str, Value
     (WIRE, args)
 }
 
-fn prepare(
-    path: &Path,
-    id: String,
-    text: String,
-    photos: Vec<MobilePhoto>,
-    skill: Option<String>,
-    bot: bool,
-) -> Result<Pending, Failure> {
-    if (bot && (text.len() > 32 * 1024 || photos.len() > 10))
+fn prepare(path: &Path, id: String, draft: Draft, bot: bool) -> Result<Pending, Failure> {
+    let Draft {
+        text,
+        photos,
+        files,
+        skill,
+    } = draft;
+    if (bot && (text.len() > 32 * 1024 || photos.len() + files.len() > BOT_FILES as usize))
         || text.len() > STAGE_LIMIT / 6
         || photos.len() > 16
+        || files.len() > THREAD_FILES as usize
     {
         return Err(too_large());
     }
@@ -959,11 +1164,20 @@ fn prepare(
     }
     fs::create_dir_all(path).map_err(disk)?;
     let photo_count = photos.len() as u32;
+    let file_count = files.len() as u32;
     let preview = (!bot && text.len() > CHUNK).then(|| super::thread::limited(&text, 4096));
-    let (bot_photos, photos) = if bot {
-        (save_bot_photos(path, photos)?, Vec::new())
+    let (bot_photos, photos, files) = if bot {
+        let mut sent = save_bot_photos(path, photos)?;
+        let first = sent.len();
+        sent.extend(save_bot_files(path, files, first)?);
+        (sent, Vec::new(), None)
     } else {
-        (Vec::new(), photos)
+        let files = if files.is_empty() {
+            None
+        } else {
+            Some(encode_files(path, files)?)
+        };
+        (Vec::new(), photos, files)
     };
     let image = if photos.is_empty() {
         None
@@ -985,6 +1199,8 @@ fn prepare(
         preview,
         photo_count,
         skill: skill.filter(|skill| !bot && !skill.is_empty() && skill.len() <= 256),
+        files,
+        file_count,
     };
     let tmp = path.join("pending.tmp");
     let mut file = File::create(&tmp).map_err(disk)?;
@@ -995,6 +1211,16 @@ fn prepare(
         .and_then(|dir| dir.sync_all())
         .map_err(disk)?;
     Ok(pending)
+}
+
+/// A file's name as it goes: trimmed, at most `max` characters, never empty.
+fn file_name(name: &str, max: usize, fallback: &str) -> String {
+    let name: String = name.trim().chars().take(max).collect();
+    if name.is_empty() {
+        fallback.into()
+    } else {
+        name
+    }
 }
 
 fn save_value(path: &Path, key: &str, bytes: &[u8]) -> Result<ManifestItem, Failure> {
@@ -1041,6 +1267,92 @@ fn save_bot_photos(path: &Path, photos: Vec<MobilePhoto>) -> Result<Vec<BotPhoto
             })
         })
         .collect()
+}
+
+/// A bot message's other files, staged as `photo-<n>` after its pictures: any file, `BOT_FILE_BYTES` together.
+fn save_bot_files(
+    path: &Path,
+    files: Vec<MobileFile>,
+    first: usize,
+) -> Result<Vec<BotPhoto>, Failure> {
+    let mut remaining = BOT_FILE_BYTES;
+    files
+        .into_iter()
+        .enumerate()
+        .map(|(index, picked)| {
+            let file = File::open(&picked.path).map_err(disk)?;
+            let mut bytes = Vec::new();
+            file.take(remaining + 1)
+                .read_to_end(&mut bytes)
+                .map_err(disk)?;
+            if bytes.len() as u64 > remaining {
+                return Err(failure(CallFailureKind::DidNotAnswer, FILES_TOO_LARGE));
+            }
+            remaining -= bytes.len() as u64;
+            Ok(BotPhoto {
+                name: file_name(&picked.name, 120, "File"),
+                item: save_value(path, &format!("photo-{}", first + index), &bytes)?,
+            })
+        })
+        .collect()
+}
+
+/// A thread message's other files as the JSON of the staged value `files`: `[{"name","data"}]` with the bytes in
+/// base64, `THREAD_FILE_BYTES` together. The computer checks each file's type against its name.
+fn encode_files(path: &Path, files: Vec<MobileFile>) -> Result<ManifestItem, Failure> {
+    let mut output = File::create(path.join("files")).map_err(disk)?;
+    let mut hash = Sha256::new();
+    let mut size = 0u64;
+    let mut write = |bytes: &[u8]| -> Result<(), Failure> {
+        output.write_all(bytes).map_err(disk)?;
+        hash.update(bytes);
+        size += bytes.len() as u64;
+        Ok(())
+    };
+    write(b"[")?;
+    let mut total = 0u64;
+    for (index, picked) in files.into_iter().enumerate() {
+        let input = File::open(&picked.path).map_err(disk)?;
+        if index > 0 {
+            write(b",")?;
+        }
+        write(b"{\"name\":")?;
+        write(
+            &serde_json::to_vec(&file_name(&picked.name, 255, "File")).map_err(|_| unreadable())?,
+        )?;
+        write(b",\"data\":\"")?;
+        // A multiple of 3 bytes a piece, so the pieces' base64 joins into one.
+        let mut buf = vec![0; CHUNK / 4 * 3];
+        let mut input = io::BufReader::new(input);
+        loop {
+            let mut filled = 0;
+            while filled < buf.len() {
+                let n = input.read(&mut buf[filled..]).map_err(disk)?;
+                if n == 0 {
+                    break;
+                }
+                filled += n;
+            }
+            if filled == 0 {
+                break;
+            }
+            total += filled as u64;
+            if total > THREAD_FILE_BYTES {
+                return Err(failure(CallFailureKind::DidNotAnswer, FILES_TOO_LARGE));
+            }
+            write(Base64::encode_string(&buf[..filled]).as_bytes())?;
+            if filled < buf.len() {
+                break;
+            }
+        }
+        write(b"\"}")?;
+    }
+    write(b"]")?;
+    output.sync_all().map_err(disk)?;
+    Ok(ManifestItem {
+        size,
+        blob: format!("blb_{}", hex(&hash.finalize())),
+    })
 }
 
 fn sniff_photo(head: &[u8]) -> Option<&'static str> {
@@ -1136,6 +1448,8 @@ mod tests {
             preview: None,
             photo_count: 0,
             skill: skill.map(str::to_owned),
+            files: None,
+            file_count: 0,
         };
         let (wire, args) = send_args("t1", false, &pending(Some("review")));
         assert_eq!(wire, WIRE);
@@ -1154,9 +1468,12 @@ mod tests {
         let pending = prepare(
             &dir,
             rpc::request_id().unwrap(),
-            "One message".into(),
-            Vec::new(),
-            Some("review".into()),
+            Draft {
+                text: "One message".into(),
+                photos: Vec::new(),
+                files: Vec::new(),
+                skill: Some("review".into()),
+            },
             false,
         )
         .unwrap();
@@ -1209,6 +1526,163 @@ mod tests {
         assert_eq!(Base64::decode_vec(encoded).unwrap(), image);
         wire[CHUNK] ^= 1;
         assert_ne!(item.blob, format!("blb_{}", hex(&Sha256::digest(&wire))));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn thread_info(send: u64, files: Value) -> Value {
+        json!({"routed":{"orchestrator.send":send,"send.open":1},"threadFiles":files})
+    }
+
+    #[test]
+    fn a_threads_computer_says_which_files_it_takes_and_the_phone_bounds_it() {
+        let files = json!({"v":1,"maxFiles":50,"maxBytes":100_000_000u64,"extensions":["pdf","md","../x","EXE",""]});
+        let policy = file_policy(&thread_info(11, files.clone()), false);
+        assert!(policy.accepted);
+        assert_eq!(
+            policy.max_files, THREAD_FILES,
+            "never more than desktop's own limit"
+        );
+        assert_eq!(policy.max_bytes, THREAD_FILE_BYTES);
+        assert_eq!(
+            policy.extensions,
+            ["pdf", "md"],
+            "odd extensions are dropped"
+        );
+        assert!(policy.note.is_none());
+        let older = file_policy(&thread_info(10, files), false);
+        assert!(!older.accepted, "a send before version 11 carries no files");
+        assert_eq!(older.note.as_deref(), Some(FILES_REFUSED));
+        assert!(!file_policy(&thread_info(11, Value::Null), false).accepted);
+        let bot = json!({"bots":{"bots.send.open":1,"bots.chat.send":2}});
+        let any = file_policy(&bot, true);
+        assert!(
+            any.accepted && any.extensions.is_empty(),
+            "a bot chat takes any file"
+        );
+        assert!(!file_policy(&json!({}), true).accepted);
+    }
+
+    #[test]
+    fn a_picked_file_is_refused_by_count_type_and_size() {
+        let policy = MobileFilePolicy {
+            accepted: true,
+            max_files: 2,
+            max_bytes: 100,
+            extensions: vec!["pdf".into()],
+            note: None,
+        };
+        let check = |name: &str, size, count, bytes| {
+            file_refusal(policy.clone(), name.into(), size, count, bytes)
+        };
+        assert_eq!(check("notes.PDF", 10, 0, 0), None);
+        assert_eq!(
+            check("notes.pdf", 10, 2, 0).as_deref(),
+            Some("One message can carry 2 files.")
+        );
+        assert_eq!(
+            check("setup.exe", 10, 0, 0).as_deref(),
+            Some("This computer doesn’t take .exe files.")
+        );
+        assert_eq!(
+            check("big.pdf", 101, 0, 0).as_deref(),
+            Some("big.pdf is too large to send.")
+        );
+        assert_eq!(
+            check("two.pdf", 60, 1, 60).as_deref(),
+            Some(FILES_TOO_LARGE)
+        );
+        let refused = MobileFilePolicy::refused(FILES_REFUSED);
+        assert_eq!(
+            file_refusal(refused, "a.pdf".into(), 1, 0, 0).as_deref(),
+            Some(FILES_REFUSED)
+        );
+    }
+
+    #[test]
+    fn a_threads_files_go_up_as_one_staged_value_of_names_and_plain_base64() {
+        let dir = std::env::temp_dir().join(rpc::request_id().unwrap());
+        fs::create_dir(&dir).unwrap();
+        let input = dir.join("picked");
+        // Longer than one piece, and not a multiple of 3, so the pieces' base64 must join.
+        let bytes: Vec<u8> = (0..CHUNK + 7).map(|n| (n % 251) as u8).collect();
+        fs::write(&input, &bytes).unwrap();
+        let outbox = dir.join("outbox");
+        let pending = prepare(
+            &outbox,
+            rpc::request_id().unwrap(),
+            Draft {
+                text: "Read this".into(),
+                photos: Vec::new(),
+                files: vec![MobileFile {
+                    path: input.to_string_lossy().into_owned(),
+                    name: " report.pdf ".into(),
+                }],
+                skill: None,
+            },
+            false,
+        )
+        .unwrap();
+        assert_eq!(pending.file_count, 1);
+        let keys: Vec<_> = staged_values(&pending)
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect();
+        assert_eq!(keys, ["files"]);
+        let wire = fs::read(outbox.join("files")).unwrap();
+        assert_eq!(pending.files.as_ref().unwrap().size, wire.len() as u64);
+        let sent: Value = serde_json::from_slice(&wire).unwrap();
+        assert_eq!(sent[0]["name"], "report.pdf");
+        assert_eq!(
+            Base64::decode_vec(sent[0]["data"].as_str().unwrap()).unwrap(),
+            bytes
+        );
+        let (_, args) = send_args("t1", false, &pending);
+        assert!(args.get("files").is_none(), "files go staged, never inline");
+        let row = pending.outgoing();
+        assert_eq!((row.photos, row.files), (0, 1));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_bots_files_go_with_its_pictures_as_sent_files_of_any_type() {
+        let dir = std::env::temp_dir().join(rpc::request_id().unwrap());
+        fs::create_dir(&dir).unwrap();
+        let photo = dir.join("photo");
+        fs::write(&photo, b"\x89PNG\r\n\x1a\nrest").unwrap();
+        let notes = dir.join("notes");
+        fs::write(&notes, b"plain words").unwrap();
+        let outbox = dir.join("outbox");
+        let pending = prepare(
+            &outbox,
+            rpc::request_id().unwrap(),
+            Draft {
+                text: String::new(),
+                photos: vec![MobilePhoto {
+                    path: photo.to_string_lossy().into_owned(),
+                    name: "Photo".into(),
+                }],
+                files: vec![MobileFile {
+                    path: notes.to_string_lossy().into_owned(),
+                    name: "notes.txt".into(),
+                }],
+                skill: None,
+            },
+            true,
+        )
+        .unwrap();
+        let names: Vec<_> = pending
+            .bot_photos
+            .iter()
+            .map(|it| it.name.as_str())
+            .collect();
+        assert_eq!(names, ["Photo", "notes.txt"]);
+        assert_eq!(fs::read(outbox.join("photo-1")).unwrap(), b"plain words");
+        let row = pending.outgoing();
+        assert_eq!(
+            (row.photos, row.files),
+            (1, 1),
+            "a file is not counted as a photo"
+        );
         fs::remove_dir_all(dir).unwrap();
     }
 }

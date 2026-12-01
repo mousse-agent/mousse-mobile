@@ -83,6 +83,18 @@ final class DemoWorld: @unchecked Sendable {
         }
     }
 
+    /// What a demo chat takes besides pictures: a bot's chat takes any file, as desktop's does; a thread takes what its
+    /// computer lists under `filePolicies` in demo.json, and nothing on a computer not listed there.
+    func filePolicy(_ computer: String, bot: Bool) -> MobileFilePolicy {
+        if bot { return MobileFilePolicy(accepted: true, maxFiles: 10, maxBytes: 25 * 1024 * 1024, extensions: [], note: nil) }
+        guard let entry = data.object("filePolicies")?.object(computer) else {
+            return MobileFilePolicy(accepted: false, maxFiles: 0, maxBytes: 0, extensions: [],
+                                    note: "Your computer doesn’t accept files from phones yet.")
+        }
+        return MobileFilePolicy(accepted: true, maxFiles: UInt32(entry["maxFiles"] as? Int ?? 0),
+                                maxBytes: UInt64(entry["maxBytes"] as? Int ?? 0), extensions: entry.strings("extensions"), note: nil)
+    }
+
     func threadList(_ computer: String) -> MobileThreadList {
         guard let list = data.object("threadLists")?.object(computer) else {
             return MobileThreadList(revision: 1, loaded: true, modelRevision: "m1", threads: [], failure: nil, reason: nil)
@@ -275,7 +287,7 @@ private final class DemoCore: CoreObjects, @unchecked Sendable {
     }
     override func composer(_ sessions: MobileSessions, computer: String, thread: String) -> MobileComposer {
         let state = world.conversation(thread)
-        return DemoComposer { text, key in
+        return DemoComposer(policy: world.filePolicy(computer, bot: false)) { text, key in
             state.update {
                 $0.revision += 1
                 $0.working = true
@@ -296,7 +308,7 @@ private final class DemoCore: CoreObjects, @unchecked Sendable {
     }
     override func botComposer(_ sessions: MobileSessions, computer: String, bot: String) -> MobileComposer {
         let state = world.chat(computer, bot: bot)
-        return DemoComposer { text, key in
+        return DemoComposer(policy: world.filePolicy(computer, bot: true)) { text, key in
             let name = state.current.bots.first?.name ?? "The bot"
             state.update {
                 $0.revision += 1
@@ -412,9 +424,14 @@ private final class DemoActions: MobileThreadActions, @unchecked Sendable {
 
 private final class DemoComposer: MobileComposer, @unchecked Sendable {
     let deliver: (String, String) async -> Void
+    let policy: MobileFilePolicy
     let outbox = DemoState(MobileOutbox(revision: 1, rows: [])) { $0.revision }
     var sent = 0
-    init(deliver: @escaping (String, String) async -> Void) { self.deliver = deliver; super.init(noHandle: NoHandle()) }
+    init(policy: MobileFilePolicy, deliver: @escaping (String, String) async -> Void) {
+        self.policy = policy
+        self.deliver = deliver
+        super.init(noHandle: NoHandle())
+    }
     required init(unsafeFromHandle handle: UInt64) { fatalError("demo only") }
     override func currentOutbox() -> MobileOutbox { outbox.current }
     override func nextOutbox(after: UInt64) async -> MobileOutbox { await outbox.next(after: after) }
@@ -425,15 +442,20 @@ private final class DemoComposer: MobileComposer, @unchecked Sendable {
         outbox.update { $0.revision += 1; $0.rows.removeAll { $0.keys.allSatisfy(confirmed.contains) } }
     }
     override func retry() async -> MobileSendResult { MobileSendResult(failure: nil, reason: nil) }
-    override func sendWithSkill(text: String, photos: [MobilePhoto], skill: String?) async -> MobileSendResult {
-        await send(text: skill.map { "[\($0)] \(text)" } ?? text, photos: photos)
+    override func filePolicy() async -> MobileFilePolicy { policy }
+    override func sendMessage(text: String, photos: [MobilePhoto], files: [MobileFile], skill: String?) async -> MobileSendResult {
+        await post(skill.map { "[\($0)] \(text)" } ?? text, photos: photos.count, files: files.count)
     }
     override func send(text: String, photos: [MobilePhoto]) async -> MobileSendResult {
+        await post(text, photos: photos.count, files: 0)
+    }
+    private func post(_ text: String, photos: Int, files: Int) async -> MobileSendResult {
         sent += 1
         let key = "demo-\(sent)"
         outbox.update {
             $0.revision += 1
-            $0.rows.append(MobileOutgoing(id: key, text: text, photos: UInt32(photos.count), status: .sending, keys: [key], beforeDispatch: nil))
+            $0.rows.append(MobileOutgoing(id: key, text: text, photos: UInt32(photos), files: UInt32(files), status: .sending,
+                                          keys: [key], beforeDispatch: nil))
         }
         try? await Task.sleep(nanoseconds: 400_000_000)
         outbox.update { box in
