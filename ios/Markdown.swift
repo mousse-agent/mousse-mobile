@@ -231,9 +231,7 @@ enum MarkdownCache {
                 case .strike: strike = true
                 case .link:
                     link = true
-                    // A thread link opens that thread over the screen (ThreadLinks.swift).
-                    if let target = span.url,
-                       target.hasPrefix("http://") || target.hasPrefix("https://") || target.hasPrefix("mousse://thread/") {
+                    if let target = span.url, target.hasPrefix("http://") || target.hasPrefix("https://") {
                         url = URL(string: target)
                     }
                 }

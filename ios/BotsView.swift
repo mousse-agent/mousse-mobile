@@ -337,14 +337,6 @@ struct BotsView: View {
             } else if let start = BotPanelSection(name: panelStart) {
                 section = start
                 showingPanel = true
-                // Over the home this is a second push at launch, which the navigation view undoes while the first still
-                // settles (as SettingsView's demo route): open it again once settled.
-                Task {
-                    for _ in 0..<2 {
-                        try? await Task.sleep(nanoseconds: 1_200_000_000)
-                        if !showingPanel { showingPanel = true }
-                    }
-                }
             }
         }
         .task(id: chatProfile.map { BotFace.key(owner: computer, row: $0) + ($0.faceDrawn ? "/drawn" : "") }) {

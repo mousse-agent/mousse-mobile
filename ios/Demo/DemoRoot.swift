@@ -40,10 +40,20 @@ struct DemoRoot: View {
                             invitationURL: step == nil ? nil : URL(string: "mousse://pair#demo"))
             }
             .navigationViewStyle(.stack)
+        } else if route.count > 3, route[1] == "bot" {
+            // studio/bot/b-plusie/<section> opens the bot's panel there; …/mini shows the browser's small window. The chat
+            // is the root here: pushed over the home, the panel would be a second push at launch, which the navigation
+            // view undoes.
+            let computer = route[0]
+            NavigationView {
+                BotsView(sessions: world.sessions, computer: computer,
+                         computerName: world.computers.first { $0.identity == computer }?.name ?? "",
+                         bot: world.botView(computer, bot: route[2]).bots.first)
+                    .environment(\.botPanelStart, route[3])
+            }
+            .navigationViewStyle(.stack)
         } else {
-            // studio/bot/b-plusie/<section> opens the bot's panel there; …/mini shows the browser's small window.
             AppRoot(sessions: world.sessions, pairing: DemoPairing(first: .connecting), start: start)
-                .environment(\.botPanelStart, route.count > 3 && route[1] == "bot" ? route[3] : nil)
         }
     }
 
