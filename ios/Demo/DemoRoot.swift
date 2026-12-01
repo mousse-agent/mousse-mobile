@@ -41,7 +41,9 @@ struct DemoRoot: View {
             }
             .navigationViewStyle(.stack)
         } else {
+            // studio/bot/b-plusie/<section> opens the bot's panel there; …/mini shows the browser's small window.
             AppRoot(sessions: world.sessions, pairing: DemoPairing(first: .connecting), start: start)
+                .environment(\.botPanelStart, route.count > 3 && route[1] == "bot" ? route[3] : nil)
         }
     }
 

@@ -141,11 +141,8 @@ struct AboveView: View {
         let view = model.view
         switch above {
         case let .thread(computer, id, title):
-            let row = (view.threads + view.archived).first { $0.computer == computer && $0.id == id }
-            ThreadView(sessions: sessions, computer: computer,
-                       computerName: view.computers.first { $0.id == computer }?.name ?? "",
-                       thread: MobileThreadRow(id: id, title: row?.title ?? title, project: row?.project, activity: row?.activity,
-                                               updatedAt: nil))
+            HomeThreadView(computer: computer, id: id, title: title, model: model, sessions: sessions, pair: pair)
+                .id(above)
         case let .bot(computer, id, name):
             BotsView(sessions: sessions, computer: computer,
                      computerName: view.computers.first { $0.id == computer }?.name ?? "",
@@ -165,6 +162,73 @@ struct AboveView: View {
     }
 }
 
+/**
+ * A thread above the home. A thread link in it opens that thread over it (ThreadView hosts its links). Its composer's
+ * new-thread command starts a thread in the same project, at once when one connected computer has it and asking where
+ * when two or more do; the new thread opens over this one, and Back comes back.
+ */
+private struct HomeThreadView: View {
+    let computer: String
+    let id: String
+    let title: String
+    @ObservedObject var model: HomeModel
+    let sessions: MobileSessions
+    let pair: () -> Void
+    @State private var asking: NewThreadAsk?
+    @State private var above: Above?
+
+    var body: some View {
+        let view = model.view
+        let row = listed(in: view)
+        ThreadView(sessions: sessions, computer: computer,
+                   computerName: view.computers.first { $0.id == computer }?.name ?? "",
+                   thread: MobileThreadRow(id: id, title: row?.title ?? title, project: row?.project, activity: row?.activity,
+                                           updatedAt: nil),
+                   newThread: { asking = NewThreadAsk(project: listed(in: model.view)?.projectKey) })
+            .newThreadSheet($asking, model: model) { above = $0 }
+            .modifier(PushLink(route: $above) { AboveView(above: $0, model: model, sessions: sessions, pair: pair) })
+    }
+
+    private func listed(in view: MobileHomeView) -> MobileHomeThread? {
+        (view.threads + view.archived).first { $0.computer == computer && $0.id == id }
+    }
+}
+
+/// Asked to start a thread, in a project when one is known (`MobileHomeProject.key`).
+struct NewThreadAsk: Identifiable {
+    let id = UUID()
+    var project: String? = nil
+}
+
+/// The new-thread flow as a sheet; the thread it started opens once the sheet has gone.
+private struct NewThreadSheet: ViewModifier {
+    @Binding var asking: NewThreadAsk?
+    let model: HomeModel
+    let open: (Above) -> Void
+    @State private var created: Above?
+
+    func body(content: Content) -> some View {
+        // The sheet carries its project: one built from isPresented keeps what it had when the body last ran.
+        content.sheet(item: $asking, onDismiss: {
+            guard let created else { return }
+            self.created = nil
+            open(created)
+        }) { ask in
+            NewThreadFlow(model: model, startProject: ask.project, dismiss: { asking = nil }) { computer, thread in
+                created = .thread(computer: computer, id: thread.id, title: thread.title)
+                asking = nil
+            }
+        }
+    }
+}
+
+extension View {
+    fileprivate func newThreadSheet(_ asking: Binding<NewThreadAsk?>, model: HomeModel,
+                                    open: @escaping (Above) -> Void) -> some View {
+        modifier(NewThreadSheet(asking: asking, model: model, open: open))
+    }
+}
+
 private struct HomeScreen: View {
     @ObservedObject var model: HomeModel
     let sessions: MobileSessions
@@ -172,9 +236,7 @@ private struct HomeScreen: View {
     let start: HomeStart
     @State private var tab: String
     @State private var above: Above?
-    @State private var creating: Bool
-    @State private var created: Above?
-    @State private var newProject: String?
+    @State private var asking: NewThreadAsk?
     @State private var query = ""
     @State private var filter: String
     @State private var selected: [String]
@@ -186,8 +248,7 @@ private struct HomeScreen: View {
         self.start = start
         _tab = State(initialValue: start.tab)
         _above = State(initialValue: start.stack.first)
-        _creating = State(initialValue: start.newThread)
-        _newProject = State(initialValue: start.newThread ? start.newProject : nil)
+        _asking = State(initialValue: start.newThread ? NewThreadAsk(project: start.newProject) : nil)
         _filter = State(initialValue: start.filter)
         _selected = State(initialValue: model.view.threads.prefix(start.selecting).map(\.key))
     }
@@ -212,7 +273,7 @@ private struct HomeScreen: View {
                     UsageView(model: model)
                 default:
                     ThreadsTab(model: model, query: $query, filter: $filter, selected: $selected,
-                               open: { above = $0 }, openThread: openThread, newThread: { creating = true })
+                               open: { above = $0 }, openThread: openThread, newThread: { asking = NewThreadAsk() })
                 }
             }
             .frame(maxHeight: .infinity)
@@ -236,18 +297,7 @@ private struct HomeScreen: View {
             AboveView(above: shown, model: model, sessions: sessions, pair: pair,
                       then: shown == start.stack.first ? Array(start.stack.dropFirst()) : [])
         })
-        .sheet(isPresented: $creating, onDismiss: {
-            newProject = nil
-            if let created {
-                above = created
-                self.created = nil
-            }
-        }) {
-            NewThreadFlow(model: model, startProject: newProject, dismiss: { creating = false }) { computer, thread in
-                created = .thread(computer: computer, id: thread.id, title: thread.title)
-                creating = false
-            }
-        }
+        .newThreadSheet($asking, model: model) { above = $0 }
     }
 
     private func openThread(_ row: MobileHomeThread) {

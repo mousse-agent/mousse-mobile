@@ -17,6 +17,7 @@ struct NewThreadFlow: View {
     @State private var chosen: String?
     @State private var creating: MobileProjectPlace?
     @State private var failure: String?
+    @State private var begun = false
 
     init(model: HomeModel, startProject: String? = nil, dismiss: @escaping () -> Void,
          opened: @escaping (_ computer: String, _ thread: MobileThreadRow) -> Void) {
@@ -24,7 +25,10 @@ struct NewThreadFlow: View {
         self.startProject = startProject
         self.dismiss = dismiss
         self.opened = opened
-        _chosen = State(initialValue: startProject)
+        // Opened for a project (a thread's own, or a route): ask where only when two or more connected computers have it.
+        _chosen = State(initialValue: startProject.flatMap { key in
+            Self.places(of: key, in: model.view).filter(\.available).count > 1 ? key : nil
+        })
     }
 
     var body: some View {
@@ -43,6 +47,12 @@ struct NewThreadFlow: View {
         }
         .navigationViewStyle(.stack)
         .interactiveDismissDisabled(creating != nil)
+        .onAppear {
+            // With one such computer it starts there at once, as picking the project does; with none it says so.
+            guard !begun else { return }
+            begun = true
+            if let startProject, chosen == nil { pick(startProject) }
+        }
     }
 
     private var several: Bool { model.view.computers.count > 1 }
@@ -111,8 +121,10 @@ struct NewThreadFlow: View {
         }
     }
 
-    private func placesOf(_ key: String) -> [MobileProjectPlace] {
-        key == noProject ? model.view.anywhere : model.view.projects.first { $0.key == key }?.places ?? []
+    private func placesOf(_ key: String) -> [MobileProjectPlace] { Self.places(of: key, in: model.view) }
+
+    private static func places(of key: String, in view: MobileHomeView) -> [MobileProjectPlace] {
+        key == noProject ? view.anywhere : view.projects.first { $0.key == key }?.places ?? []
     }
 
     /// Which computers have a project, said quietly; nothing when there is only one computer.
