@@ -196,14 +196,32 @@ private fun AppletPage(
                     IconButton(MousseIcons.close, "Close", { full = false })
                 }
                 AndroidView(
-                    factory = { web.apply { (parent as? ViewGroup)?.removeView(this) } },
+                    factory = {
+                        web.apply {
+                            (parent as? ViewGroup)?.removeView(this)
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                            )
+                        }
+                    },
+                    update = { it.requestLayout() },
                     modifier = Modifier.fillMaxSize().padding(horizontal = MousseTokens.space4),
                 )
             }
         }
     } else {
         AndroidView(
-            factory = { web.apply { (parent as? ViewGroup)?.removeView(this) } },
+            factory = {
+                web.apply {
+                    (parent as? ViewGroup)?.removeView(this)
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
+                }
+            },
+            update = { it.requestLayout() },
             modifier = Modifier.fillMaxWidth().height(height).semantics { contentDescription = applet.title },
         )
     }
@@ -224,7 +242,12 @@ private fun AppletPage(
  */
 @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
 private fun appletWebView(context: Context, html: String, report: (MobileAppletEvent) -> Unit): WebView {
-    val web = WebView(context)
+    val web = WebView(context).apply {
+        layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+        )
+    }
     web.settings.apply {
         javaScriptEnabled = true
         allowFileAccess = false
