@@ -76,6 +76,21 @@ internal fun botMediaReader(media: MobileBotMedia, computer: String, bot: String
         save = { item, to -> media.save(item, to) },
     )
 
+/** Pictures this phone keeps for a message on its way, read from their files. */
+internal val localMediaReader = MediaReader(
+    listOf("local"),
+    image = { _, item ->
+        withContext(Dispatchers.IO) {
+            val file = item.source?.let(::File)
+            val bytes = file?.takeIf { it.isFile && it.length() in 1..(16L shl 20) }?.readBytes()
+            MobileImage(bytes ?: ByteArray(0), if (bytes == null) "This phone’s copy is gone" else null)
+        }
+    },
+)
+
+internal fun localPicture(path: String) =
+    MobileMedia(MobileMediaKind.PICTURE, "Photo", null, path, null, null, null, null, null)
+
 /** Decoded pictures shown recently: bounded by count and memory. */
 internal val pictureCache = object : android.util.LruCache<List<String>, Bitmap>(24 * 1024 * 1024) {
     override fun sizeOf(key: List<String>, value: Bitmap): Int = value.allocationByteCount

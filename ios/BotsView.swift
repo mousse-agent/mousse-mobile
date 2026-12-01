@@ -43,8 +43,9 @@ struct BotsView: View {
         state?.bots.first { $0.id == bot?.id }
     }
 
-    /// Your message in your tinted bubble, or the bot's reply beside its face; each with Copy and any card under it.
-    @ViewBuilder private func messageRow(_ message: MobileBotMessage) -> some View {
+    /// Your message in your tinted bubble, or the bot's reply across the chat; each with any card under it. Messages in a
+    /// row from one side (`grouped`) sit close together.
+    @ViewBuilder private func messageRow(_ message: MobileBotMessage, grouped: Bool) -> some View {
         if message.owner {
             VStack(alignment: .trailing, spacing: 6) {
                 if !message.text.isEmpty {
@@ -55,17 +56,15 @@ struct BotsView: View {
                 }
                 if let pictures { MessageMedia(items: message.media, reader: pictures, message: message.id).padding(.top, 6) }
                 if let placeholder = message.placeholder { Placeholder(text: placeholder) }
-                if !message.text.isEmpty { CopyButton(text: message.text).padding(.trailing, -12) }
                 card(message)
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
-            .padding(.vertical, 4)
+            .padding(.top, messageGap(grouped: grouped))
         } else {
-            BotReply(profile: chatProfile, picture: chatFace, text: message.text, placeholder: message.placeholder) {
+            BotReply(text: message.text, placeholder: message.placeholder, grouped: grouped) {
                 if let pictures { MessageMedia(items: message.media, reader: pictures, message: message.id) }
                 card(message)
                 ThreadLinkRows(links: threadLinks(text: message.text), describe: describe)
-                if !message.text.isEmpty { CopyButton(text: message.text).padding(.leading, -12) }
             }
         }
     }
@@ -194,15 +193,16 @@ struct BotsView: View {
                     if state.messages.isEmpty && outgoing.isEmpty && state.reply == nil && state.activity == nil, let profile = chatProfile {
                         BotHello(row: profile, picture: chatFace).plainRow(top: 48)
                     }
-                    ForEach(state.messages, id: \.id) { message in
-                        messageRow(message)
-                            .plainRow()
+                    let messages = state.messages
+                    ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
+                        messageRow(message, grouped: index > 0 && messages[index - 1].owner == message.owner)
+                            .plainRow(top: 0, bottom: 0)
                             .onAppear {
                                 if !message.sendKeys.isEmpty { sendTrace("host row appeared") }
                             }
                     }
                     if let reply = state.reply {
-                        BotReply(profile: chatProfile, picture: chatFace, text: reply, placeholder: nil, streaming: true).plainRow()
+                        BotReply(text: reply, placeholder: nil, streaming: true, grouped: state.messages.last?.owner == false).plainRow(top: 0, bottom: 0)
                     }
                     if let status = state.activity {
                         BotActivity(status: status).plainRow()
@@ -370,37 +370,29 @@ private struct BotLine {
     }
 }
 
-/// A bot's reply: its face in a 28pt gutter and the text without a bubble, as the phone client drew it. Faces beside
-/// messages only blink; the header's face carries the bot's state.
+/// A bot's reply: the text without a bubble, across the chat's width. A chat with one bot shows its face once, in the
+/// header, as one-to-one chats do; it isn't repeated beside each message.
 private struct BotReply<Extra: View>: View {
-    let profile: MobileBotRow?
-    let picture: UIImage?
     let text: String
     let placeholder: String?
     var streaming = false
+    var grouped = false
     @ViewBuilder var extra: () -> Extra
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Group {
-                if let profile { BotFace(row: profile, picture: picture, size: MousseTokens.faceMessage, motion: .blink) }
-                else { Color.clear }
-            }
-            .frame(width: MousseTokens.faceMessage, height: MousseTokens.faceMessage)
-            VStack(alignment: .leading, spacing: 6) {
-                if !text.isEmpty { MarkdownView(text: text, streaming: streaming).textSelection(.enabled) }
-                if let placeholder { Placeholder(text: placeholder) }
-                extra()
-            }
-            .padding(.top, 2)
+        VStack(alignment: .leading, spacing: 6) {
+            if !text.isEmpty { MarkdownView(text: text, streaming: streaming).textSelection(.enabled) }
+            if let placeholder { Placeholder(text: placeholder) }
+            extra()
         }
-        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, messageGap(grouped: grouped))
     }
 }
 
 extension BotReply where Extra == EmptyView {
-    init(profile: MobileBotRow?, picture: UIImage?, text: String, placeholder: String?, streaming: Bool = false) {
-        self.init(profile: profile, picture: picture, text: text, placeholder: placeholder, streaming: streaming) { EmptyView() }
+    init(text: String, placeholder: String?, streaming: Bool = false, grouped: Bool = false) {
+        self.init(text: text, placeholder: placeholder, streaming: streaming, grouped: grouped) { EmptyView() }
     }
 }
 
@@ -426,8 +418,7 @@ private struct BotActivity: View {
             WorkingDots(color: MousseColor.accentText)
             ShimmerText(text: status, font: MousseType.footnote, color: MousseColor.textSecondary)
         }
-        .padding(.leading, MousseTokens.faceMessage + 10)
-        .padding(.vertical, 6)
+        .padding(.top, 10).padding(.bottom, 6)
         .accessibilityElement(children: .combine)
     }
 }

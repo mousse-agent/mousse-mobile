@@ -147,6 +147,7 @@
       ]
     },
     "t-files": {
+      "sending": { "text": "And this is what I see now", "pictures": ["owner-screenshot.png"] },
       "loaded": true,
       "messages": [
         {

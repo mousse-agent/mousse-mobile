@@ -109,6 +109,22 @@ final class DemoWorld: @unchecked Sendable {
             failure: list.text("failure").map(Self.failureKind), reason: list.text("reason"))
     }
 
+    /// A message a demo thread shows on its way (`sending` in demo.json), with its pictures copied to this phone as the
+    /// core keeps them, so the bubble shows them from the phone.
+    func sending(_ thread: String) -> [MobileOutgoing] {
+        guard let entry = data.object("conversations")?.object(thread)?.object("sending") else { return [] }
+        let shown = FileManager.default.temporaryDirectory.appendingPathComponent("demo-shown/\(thread)")
+        try? FileManager.default.createDirectory(at: shown, withIntermediateDirectories: true)
+        let pictures = entry.strings("pictures").enumerated().compactMap { index, name -> String? in
+            let target = shown.appendingPathComponent(String(index))
+            guard let bytes = try? Data(contentsOf: folder.appendingPathComponent(name)), (try? bytes.write(to: target)) != nil else { return nil }
+            return target.path
+        }
+        let key = "demo-sending-\(thread)"
+        return [MobileOutgoing(id: key, text: entry.text("text") ?? "", photos: UInt32(pictures.count), files: 0, pictures: pictures,
+                               status: .sending, keys: [key], beforeDispatch: nil)]
+    }
+
     func threadTitle(_ id: String) -> String {
         let view = home.current()
         if let row = (view.threads + view.archived).first(where: { $0.id == id }) { return row.title }
@@ -332,7 +348,7 @@ private final class DemoCore: CoreObjects, @unchecked Sendable {
     }
     override func composer(_ sessions: MobileSessions, computer: String, thread: String) -> MobileComposer {
         let state = world.conversation(thread)
-        return DemoComposer(policy: world.filePolicy(computer, bot: false)) { text, key in
+        return DemoComposer(policy: world.filePolicy(computer, bot: false), sending: world.sending(thread)) { text, key in
             state.update {
                 $0.revision += 1
                 $0.working = true
@@ -474,11 +490,12 @@ private final class DemoActions: MobileThreadActions, @unchecked Sendable {
 private final class DemoComposer: MobileComposer, @unchecked Sendable {
     let deliver: (String, String) async -> Void
     let policy: MobileFilePolicy
-    let outbox = DemoState(MobileOutbox(revision: 1, rows: [])) { $0.revision }
+    let outbox: DemoState<MobileOutbox>
     var sent = 0
-    init(policy: MobileFilePolicy, deliver: @escaping (String, String) async -> Void) {
+    init(policy: MobileFilePolicy, sending: [MobileOutgoing] = [], deliver: @escaping (String, String) async -> Void) {
         self.policy = policy
         self.deliver = deliver
+        outbox = DemoState(MobileOutbox(revision: 1, rows: sending)) { $0.revision }
         super.init(noHandle: NoHandle())
     }
     required init(unsafeFromHandle handle: UInt64) { fatalError("demo only") }
@@ -503,7 +520,7 @@ private final class DemoComposer: MobileComposer, @unchecked Sendable {
         let key = "demo-\(sent)"
         outbox.update {
             $0.revision += 1
-            $0.rows.append(MobileOutgoing(id: key, text: text, photos: UInt32(photos), files: UInt32(files), status: .sending,
+            $0.rows.append(MobileOutgoing(id: key, text: text, photos: UInt32(photos), files: UInt32(files), pictures: [], status: .sending,
                                           keys: [key], beforeDispatch: nil))
         }
         try? await Task.sleep(nanoseconds: 400_000_000)

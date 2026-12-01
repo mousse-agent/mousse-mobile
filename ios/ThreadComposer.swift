@@ -323,11 +323,12 @@ struct ThreadComposer: View {
             .ignoresSafeArea()
         }
         .onDisappear {
-            // The camera covers the screen, which counts as leaving it; the picked things stay for when it closes.
-            if !sending && !shooting { dropAttachments() }
-            // Leaving stops listening and keeps what was heard; a full-screen cover (a picture) counts as leaving.
-            // The camera's cover doesn't.
-            if !shooting { dictation.finish() }
+            // The camera or a picture covers the screen, which counts as leaving it; the picked things stay for when
+            // it closes.
+            let covered = shooting || PictureCover.open
+            if !sending && !covered { dropAttachments() }
+            // Leaving stops listening and keeps what was heard; a cover doesn't.
+            if !covered { dictation.finish() }
         }
     }
 
@@ -644,25 +645,35 @@ struct OutgoingMessage: View {
     let row: MobileOutgoing
     var ownerTint = false
 
+    /// Pictures the bubble can't show from this phone's copies, counted in words instead.
+    private var photosLeft: UInt32 { row.photos > UInt32(row.pictures.count) ? row.photos - UInt32(row.pictures.count) : 0 }
+
     var body: some View {
         VStack(alignment: .trailing, spacing: 4) {
-            VStack(alignment: .leading, spacing: 6) {
-                if !row.text.isEmpty { Text(row.text).font(MousseType.body).foregroundStyle(MousseColor.text) }
-                if row.photos > 0 {
-                    HStack(spacing: 6) {
-                        IconView(icon: MousseIcons.image, size: 16, color: MousseColor.textSecondary)
-                        Text(row.photos == 1 ? "Photo" : "\(row.photos) photos").font(MousseType.footnote).foregroundStyle(MousseColor.textSecondary)
+            if !row.text.isEmpty || photosLeft > 0 || row.files > 0 {
+                VStack(alignment: .leading, spacing: 6) {
+                    if !row.text.isEmpty { Text(row.text).font(MousseType.body).foregroundStyle(MousseColor.text) }
+                    if photosLeft > 0 {
+                        HStack(spacing: 6) {
+                            IconView(icon: MousseIcons.image, size: 16, color: MousseColor.textSecondary)
+                            Text(photosLeft == 1 ? "Photo" : "\(photosLeft) photos").font(MousseType.footnote).foregroundStyle(MousseColor.textSecondary)
+                        }
+                    }
+                    if row.files > 0 {
+                        HStack(spacing: 6) {
+                            IconView(icon: MousseIcons.paperclip, size: 16, color: MousseColor.textSecondary)
+                            Text(row.files == 1 ? "File" : "\(row.files) files").font(MousseType.footnote).foregroundStyle(MousseColor.textSecondary)
+                        }
                     }
                 }
-                if row.files > 0 {
-                    HStack(spacing: 6) {
-                        IconView(icon: MousseIcons.paperclip, size: 16, color: MousseColor.textSecondary)
-                        Text(row.files == 1 ? "File" : "\(row.files) files").font(MousseType.footnote).foregroundStyle(MousseColor.textSecondary)
-                    }
-                }
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .background(ownerTint ? MousseColor.ownerBubble : MousseColor.bubble, in: BubbleShape(owner: ownerTint))
             }
-            .padding(.horizontal, 14).padding(.vertical, 10)
-            .background(ownerTint ? MousseColor.ownerBubble : MousseColor.bubble, in: BubbleShape(owner: ownerTint))
+            if !row.pictures.isEmpty {
+                // Your pictures at once, from this phone's copies, until the computer's copy replaces the message.
+                MessageMedia(items: row.pictures.map(localPicture), reader: .local, message: row.id)
+                    .padding(.top, 2)
+            }
             HStack(spacing: 4) {
                 switch row.status {
                 case .sending:
@@ -684,6 +695,9 @@ struct OutgoingMessage: View {
         .onAppear { sendTrace("outbox row appeared") }
     }
 }
+
+/// The room above a message: small within a run of messages from one side, more where the side changes.
+func messageGap(grouped: Bool) -> CGFloat { grouped ? 3 : 14 }
 
 /// A message bubble; your messages in a bot chat keep the phone client's tucked corner.
 struct BubbleShape: Shape {

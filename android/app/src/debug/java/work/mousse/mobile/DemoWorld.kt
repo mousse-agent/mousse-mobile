@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import uniffi.mousse_mobile_core.CallFailureKind
 import uniffi.mousse_mobile_core.ComputerStatus
 import uniffi.mousse_mobile_core.ComputerStatusKind
@@ -252,11 +253,26 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
 
     private fun asset(name: String) = context.assets.open("demo/$name").use { it.readBytes() }
 
+    /**
+     * A message a demo thread shows on its way (`sending` in demo.json), with its pictures copied to this phone as the
+     * core keeps them, so the bubble shows them from the phone.
+     */
+    private fun sending(thread: String): List<MobileOutgoing> {
+        val entry = data.getJSONObject("conversations").optJSONObject(thread)?.optJSONObject("sending") ?: return emptyList()
+        val folder = File(context.cacheDir, "demo-shown/$thread").apply { mkdirs() }
+        val pictures = entry.getJSONArray("pictures").strings().mapIndexed { index, name ->
+            File(folder, index.toString()).apply { writeBytes(asset(name)) }.path
+        }
+        val key = "demo-sending-$thread"
+        return listOf(MobileOutgoing(key, entry.text("text").orEmpty(), pictures.size.toUInt(), 0u, pictures,
+            MobileOutgoingStatus.SENDING, listOf(key), null))
+    }
+
     private inner class DemoCore : CoreObjects() {
         override fun lists(sessions: MobileSessions, computer: String): MobileLists = StaticList(threadList(computer))
         override fun thread(sessions: MobileSessions, computer: String, thread: String): MobileThread = DemoThread(conversation(thread))
         override fun composer(sessions: MobileSessions, computer: String, thread: String): MobileComposer =
-            DemoComposer(filePolicy(computer, bot = false)) { text, key -> sendToThread(thread, text, key) }
+            DemoComposer(filePolicy(computer, bot = false), sending(thread)) { text, key -> sendToThread(thread, text, key) }
         override fun botComposer(sessions: MobileSessions, computer: String, bot: String): MobileComposer =
             DemoComposer(filePolicy(computer, bot = true)) { text, key -> sendToBot(chat(computer, bot), text, key) }
         override fun media(sessions: MobileSessions, computer: String, thread: String): MobileThreadMedia = DemoMedia(thread)
@@ -381,9 +397,10 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
 
     private class DemoComposer(
         private val demoFilePolicy: MobileFilePolicy,
+        sending: List<MobileOutgoing> = emptyList(),
         private val deliver: suspend (String, String) -> Unit,
     ) : MobileComposer(NoHandle) {
-        private val outbox = MutableStateFlow(MobileOutbox(1u, emptyList()))
+        private val outbox = MutableStateFlow(MobileOutbox(1u, sending))
         private var sent = 0
         override fun currentOutbox() = outbox.value
         override suspend fun nextOutbox(after: ULong) = outbox.first { it.revision > after }
@@ -402,7 +419,7 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
         override suspend fun send(text: String, photos: List<MobilePhoto>) = post(text, photos.size, 0)
         private suspend fun post(text: String, photos: Int, files: Int): MobileSendResult {
             val key = "demo-${++sent}"
-            val row = MobileOutgoing(key, text, photos.toUInt(), files.toUInt(), MobileOutgoingStatus.SENDING, listOf(key), null)
+            val row = MobileOutgoing(key, text, photos.toUInt(), files.toUInt(), emptyList(), MobileOutgoingStatus.SENDING, listOf(key), null)
             outbox.update { MobileOutbox(it.revision + 1u, it.rows + row) }
             delay(400)
             outbox.update { box -> MobileOutbox(box.revision + 1u, box.rows.map { if (it.id == key) it.copy(status = MobileOutgoingStatus.SENT) else it }) }

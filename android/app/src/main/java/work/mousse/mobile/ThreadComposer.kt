@@ -736,29 +736,39 @@ internal fun sendTrace(stage: String) {
     }
 }
 
-/** A message on its way: your bubble at once, with Sending…, Sent or Failed to send under it. */
+/**
+ * A message on its way: your bubble at once, with its pictures from this phone's copies, and Sending…, Sent or Failed
+ * to send under it.
+ */
 @Composable
 internal fun OutgoingMessage(row: MobileOutgoing, ownerTint: Boolean = false) {
     LaunchedEffect(row.id) { sendTrace("outbox row composed") }
     val c = Mousse.colors
+    val shown = row.pictures.size.toUInt()
+    val photosLeft = if (row.photos > shown) row.photos - shown else 0u
     Column(Modifier.fillMaxWidth().padding(horizontal = MousseTokens.space4, vertical = 6.dp), horizontalAlignment = Alignment.End) {
-        Column(
+        if (row.text.isNotEmpty() || photosLeft > 0u || row.files > 0u) Column(
             Modifier.widthIn(max = 520.dp).fillMaxWidth(0.86f).wrapEnd()
                 .clip(if (ownerTint) OwnerBubbleShape else MousseShapes.bubble)
                 .background(if (ownerTint) c.ownerBubble else c.bubble)
                 .padding(horizontal = 14.dp, vertical = 10.dp),
         ) {
             if (row.text.isNotEmpty()) Text(row.text, style = Mousse.type.body, color = c.text)
-            if (row.photos > 0u) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = if (row.text.isNotEmpty()) 6.dp else 0.dp)) {
+            if (photosLeft > 0u) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = if (row.text.isNotEmpty()) 6.dp else 0.dp)) {
                 Icon(MousseIcons.image, c.textSecondary, size = 16.dp)
                 Spacer(Modifier.width(6.dp))
-                Text(if (row.photos == 1u) "Photo" else "${row.photos} photos", style = Mousse.type.footnote, color = c.textSecondary)
+                Text(if (photosLeft == 1u) "Photo" else "$photosLeft photos", style = Mousse.type.footnote, color = c.textSecondary)
             }
-            if (row.files > 0u) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = if (row.text.isNotEmpty() || row.photos > 0u) 6.dp else 0.dp)) {
+            if (row.files > 0u) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = if (row.text.isNotEmpty() || photosLeft > 0u) 6.dp else 0.dp)) {
                 Icon(MousseIcons.paperclip, c.textSecondary, size = 16.dp)
                 Spacer(Modifier.width(6.dp))
                 Text(if (row.files == 1u) "File" else "${row.files} files", style = Mousse.type.footnote, color = c.textSecondary)
             }
+        }
+        if (row.pictures.isNotEmpty()) {
+            val items = remember(row.pictures) { row.pictures.map(::localPicture) }
+            MessageMedia(items, localMediaReader, row.id,
+                Modifier.padding(top = if (row.text.isNotEmpty() || photosLeft > 0u || row.files > 0u) 6.dp else 0.dp))
         }
         Row(Modifier.padding(top = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             when (row.status) {
@@ -784,6 +794,9 @@ internal fun OutgoingMessage(row: MobileOutgoing, ownerTint: Boolean = false) {
 
 /** Right-aligns a bubble that is narrower than its row. */
 internal fun Modifier.wrapEnd(): Modifier = this.wrapContentWidth(Alignment.End)
+
+/** The room above a message: small within a run of messages from one side, more where the side changes. */
+internal fun messageGap(grouped: Boolean) = if (grouped) 3.dp else 14.dp
 
 internal val OwnerBubbleShape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp, 18.dp, 5.dp, 18.dp)
 

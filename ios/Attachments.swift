@@ -25,12 +25,34 @@ struct MediaReader {
         )
     }
 
+    /// Pictures this phone keeps for a message on its way, read from their files.
+    static let local = MediaReader(scope: ["local"]) { _, item in
+        await Task.detached {
+            let url = item.source.map { URL(fileURLWithPath: $0) }
+            let size = url.flatMap { try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize } ?? 0
+            guard let url, size > 0, size <= 16 << 20, let bytes = try? Data(contentsOf: url) else {
+                return MobileImage(bytes: Data(), reason: "This phone’s copy is gone")
+            }
+            return MobileImage(bytes: bytes, reason: nil)
+        }.value
+    }
+
     func key(message: String, item: MobileMedia) -> String {
         let source = item.source.map { $0.utf8.count > 256 ? "\($0.utf8.count):\($0.hashValue)" : $0 } ?? ""
         // A bot's file is the same picture in every message that shows it.
         let parts = scope + [item.path != nil ? "" : message, item.index.map(String.init) ?? "", source, item.path ?? ""]
         return parts.map { "\($0.utf8.count):\($0)" }.joined()
     }
+}
+
+func localPicture(_ path: String) -> MobileMedia {
+    MobileMedia(kind: .picture, name: "Photo", index: nil, source: path, path: nil, url: nil, mime: nil, size: nil, note: nil)
+}
+
+/// Whether a picture covers the screen. Its cover makes the chat under it disappear for SwiftUI, which isn't leaving the
+/// chat: the composer keeps what was picked and what was heard.
+@MainActor enum PictureCover {
+    static var open = false
 }
 
 /// A picture decoded at most `max` pixels on its longer side, so a large photo never takes the memory of its full size.
@@ -92,7 +114,10 @@ private struct MediaPicture: View {
         Group {
             if let picture {
                 let ratio = min(2.4, max(0.5, picture.size.width / max(1, picture.size.height)))
-                Button { viewing = true } label: {
+                Button {
+                    PictureCover.open = true
+                    viewing = true
+                } label: {
                     Image(uiImage: picture).resizable().scaledToFill()
                         .frame(width: ratio >= 1 ? 260 : 260 * ratio, height: ratio >= 1 ? 260 / ratio : 260)
                         .clipShape(RoundedRectangle(cornerRadius: MousseTokens.radiusCard, style: .continuous))
@@ -101,7 +126,7 @@ private struct MediaPicture: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(name)
                 .accessibilityHint("Opens the picture")
-                .fullScreenCover(isPresented: $viewing) {
+                .fullScreenCover(isPresented: $viewing, onDismiss: { PictureCover.open = false }) {
                     PictureViewer(picture: picture, name: name, sharper: {
                         let reply = await reader.image(message, item)
                         guard reply.reason == nil else { return nil }
