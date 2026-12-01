@@ -126,6 +126,10 @@ pub struct MobileMessage {
     #[serde(default)]
     #[uniffi(default)]
     pub steered: bool,
+    /// The applets a reply published (`presentationParts`), shown under its words.
+    #[serde(default)]
+    #[uniffi(default)]
+    pub applets: Vec<super::MobileAppletRef>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
@@ -392,6 +396,20 @@ fn message(value: &Value) -> Result<MobileMessage, RpcError> {
         super::notice::Reading::default()
     };
     let text = reading.text.as_deref().unwrap_or(text);
+    // A reply's applets show under it; their source (a `mousse-applet` fence) never shows as its words.
+    let applets = super::applets::thread_applets(value);
+    let unfenced;
+    let text = if ended.is_some() || value["role"] == "user" {
+        text
+    } else if let Some(words) = super::applets::thread_words(value) {
+        unfenced = words;
+        unfenced.as_str()
+    } else if text.contains("mousse-applet") {
+        unfenced = super::applets::cut_applet_fences(text);
+        unfenced.as_str()
+    } else {
+        text
+    };
     // The files a person attached show as chips under the message, so their line goes from its words.
     let shown_text;
     let text = if value["role"] == "user" && text.contains("[Attached files: ") {
@@ -433,6 +451,7 @@ fn message(value: &Value) -> Result<MobileMessage, RpcError> {
         notice: reading.notice,
         sender: reading.sender,
         steered: value["steered"] == true,
+        applets,
     })
 }
 
