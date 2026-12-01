@@ -332,11 +332,11 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
      * computer lists under `filePolicies` in demo.json, and nothing on a computer not listed there.
      */
     private fun filePolicy(computer: String, bot: Boolean): MobileFilePolicy {
-        if (bot) return MobileFilePolicy(true, 10u, 25uL * 1024uL * 1024uL, emptyList(), null)
+        if (bot) return MobileFilePolicy(true, 10u, 25uL * 1024uL * 1024uL, emptyList(), true, null, null)
         val entry = data.optJSONObject("filePolicies")?.optJSONObject(computer)
-            ?: return MobileFilePolicy(false, 0u, 0uL, emptyList(), "Your computer doesn’t accept files from phones yet.")
+            ?: return MobileFilePolicy(false, 0u, 0uL, emptyList(), false, "Your computer doesn’t accept files from phones yet.", null)
         val extensions = entry.getJSONArray("extensions").let { list -> (0 until list.length()).map(list::getString) }
-        return MobileFilePolicy(true, entry.getInt("maxFiles").toUInt(), entry.getLong("maxBytes").toULong(), extensions, null)
+        return MobileFilePolicy(true, entry.getInt("maxFiles").toUInt(), entry.getLong("maxBytes").toULong(), extensions, false, null, null)
     }
 
     private class DemoComposer(

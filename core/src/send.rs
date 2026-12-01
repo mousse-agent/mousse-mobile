@@ -22,7 +22,7 @@ const BOT_WIRE: &str = "bots.chat.send";
 const CHUNK: usize = 24 * 1024;
 const IMAGE_BUDGET: usize = 8 * 1024 * 1024;
 const STAGE_LIMIT: usize = 25 * 1024 * 1024;
-const FILE_REFUSAL: &str = "Files can't be attached to threads on another computer yet.";
+const FILE_REFUSAL: &str = "That isn’t a picture. Attach it with Files.";
 /// Files other than pictures in one message to a thread, and their bytes together (desktop's `threadFiles.ts`); as
 /// base64 in one staged value they stay under `STAGE_LIMIT`.
 const THREAD_FILES: u32 = 10;
@@ -56,8 +56,12 @@ pub struct MobileFilePolicy {
     pub max_bytes: u64,
     /// The extensions taken, lower case without the dot; empty when any file is taken.
     pub extensions: Vec<String>,
+    /// `max_files` counts the message's pictures too, as a bot's chat does.
+    pub pictures: bool,
     /// Why files can't be sent, when they can't.
     pub note: Option<String>,
+    /// Why the computer couldn't be asked, when it couldn't.
+    pub failure: Option<CallFailureKind>,
 }
 
 impl MobileFilePolicy {
@@ -67,7 +71,25 @@ impl MobileFilePolicy {
             max_files: 0,
             max_bytes: 0,
             extensions: Vec::new(),
+            pictures: false,
             note: Some(note.into()),
+            failure: None,
+        }
+    }
+
+    /// The computer couldn't be asked: no files, and why.
+    fn unanswered(kind: CallFailureKind) -> Self {
+        let note = match kind {
+            CallFailureKind::AccessDenied => "This phone may not send files to this computer.",
+            CallFailureKind::UpdateNeeded => FILES_REFUSED,
+            CallFailureKind::Offline | CallFailureKind::Connecting => {
+                "Couldn’t reach the computer to check which files it takes."
+            }
+            _ => "Couldn’t check which files the computer takes.",
+        };
+        Self {
+            failure: Some(kind),
+            ..Self::refused(note)
         }
     }
 }
@@ -81,7 +103,9 @@ pub(super) fn file_policy(info: &Value, bot: bool) -> MobileFilePolicy {
                 max_files: BOT_FILES,
                 max_bytes: BOT_FILE_BYTES,
                 extensions: Vec::new(),
+                pictures: true,
                 note: None,
+                failure: None,
             }
         } else {
             MobileFilePolicy::refused(FILES_REFUSED)
@@ -127,11 +151,14 @@ pub(super) fn file_policy(info: &Value, bot: bool) -> MobileFilePolicy {
         max_files,
         max_bytes,
         extensions,
+        pictures: false,
         note: None,
+        failure: None,
     }
 }
 
 /// Why a picked file can't join a message that already has `count` files of `bytes` together, or nothing when it can.
+/// When the policy counts `pictures`, `count` includes the message's pictures.
 #[uniffi::export]
 pub fn file_refusal(
     policy: MobileFilePolicy,
@@ -144,7 +171,15 @@ pub fn file_refusal(
         return Some(policy.note.unwrap_or_else(|| FILES_REFUSED.into()));
     }
     if count >= policy.max_files {
-        return Some(format!("One message can carry {} files.", policy.max_files));
+        let what = if policy.pictures {
+            "pictures and files"
+        } else {
+            "files"
+        };
+        return Some(format!(
+            "One message can carry {} {what}.",
+            policy.max_files
+        ));
     }
     let extension = name
         .rsplit_once('.')
@@ -159,6 +194,9 @@ pub fn file_refusal(
                 super::thread::limited(&extension, 16)
             )
         });
+    }
+    if size == 0 {
+        return Some(format!("{} is empty.", super::thread::limited(&name, 80)));
     }
     if size > policy.max_bytes {
         return Some(format!(
@@ -571,8 +609,6 @@ impl MobileComposer {
         .await
     }
 
-    /// Sends with a skill of the thread's computer as the message's chat mode, as desktop does for
-    /// a skill picked in its composer. Bot chats have no skills and send the text alone.
     /// A message with its pictures, other files and the skill it runs as (picked from the `/` or `@` list).
     pub async fn send_message(
         self: Arc<Self>,
@@ -601,9 +637,8 @@ impl MobileComposer {
         .await;
         match read {
             Ok(Ok(policy)) => policy,
-            _ => MobileFilePolicy::refused(
-                "Couldn’t reach the computer to check which files it takes.",
-            ),
+            Ok(Err(error)) => MobileFilePolicy::unanswered(error.kind()),
+            Err(_) => MobileFilePolicy::unanswered(CallFailureKind::DidNotAnswer),
         }
     }
 
@@ -1152,7 +1187,13 @@ fn prepare(path: &Path, id: String, draft: Draft, bot: bool) -> Result<Pending, 
         files,
         skill,
     } = draft;
-    if (bot && (text.len() > 32 * 1024 || photos.len() + files.len() > BOT_FILES as usize))
+    if bot && photos.len() + files.len() > BOT_FILES as usize {
+        return Err(failure(
+            CallFailureKind::DidNotAnswer,
+            "One message can carry 10 pictures and files.",
+        ));
+    }
+    if (bot && text.len() > 32 * 1024)
         || text.len() > STAGE_LIMIT / 6
         || photos.len() > 16
         || files.len() > THREAD_FILES as usize
@@ -1559,6 +1600,8 @@ mod tests {
             any.accepted && any.extensions.is_empty(),
             "a bot chat takes any file"
         );
+        assert!(any.pictures, "a bot's limit counts its pictures too");
+        assert!(!policy.pictures, "a thread's files are counted alone");
         assert!(!file_policy(&json!({}), true).accepted);
     }
 
@@ -1569,7 +1612,9 @@ mod tests {
             max_files: 2,
             max_bytes: 100,
             extensions: vec!["pdf".into()],
+            pictures: false,
             note: None,
+            failure: None,
         };
         let check = |name: &str, size, count, bytes| {
             file_refusal(policy.clone(), name.into(), size, count, bytes)
@@ -1591,10 +1636,31 @@ mod tests {
             check("two.pdf", 60, 1, 60).as_deref(),
             Some(FILES_TOO_LARGE)
         );
+        assert_eq!(
+            check("blank.pdf", 0, 0, 0).as_deref(),
+            Some("blank.pdf is empty."),
+            "the computer refuses empty files, so the phone does first"
+        );
+        let shared = MobileFilePolicy {
+            pictures: true,
+            ..policy.clone()
+        };
+        assert_eq!(
+            file_refusal(shared, "c.pdf".into(), 1, 2, 0).as_deref(),
+            Some("One message can carry 2 pictures and files.")
+        );
         let refused = MobileFilePolicy::refused(FILES_REFUSED);
         assert_eq!(
             file_refusal(refused, "a.pdf".into(), 1, 0, 0).as_deref(),
             Some(FILES_REFUSED)
+        );
+        let denied = MobileFilePolicy::unanswered(CallFailureKind::AccessDenied);
+        let away = MobileFilePolicy::unanswered(CallFailureKind::Offline);
+        assert!(!denied.accepted && !away.accepted);
+        assert_eq!(denied.failure, Some(CallFailureKind::AccessDenied));
+        assert_ne!(
+            denied.note, away.note,
+            "a refused phone is told so, not that the computer is away"
         );
     }
 

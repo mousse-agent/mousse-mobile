@@ -190,9 +190,10 @@ struct ThreadComposer: View {
             Text("The computer may already have received this message.")
         }
         .sheet(isPresented: $picking) {
-            ThreadPhotoPicker(limit: max(1, photoLimit - photos.count)) { picked, error in
-                if enabled && photoLimit > 0 { photos.append(contentsOf: picked) }
-                else { picked.forEach(discard) }
+            ThreadPhotoPicker(limit: max(1, photosLeft)) { picked, error in
+                let room = enabled ? max(0, photosLeft) : 0
+                photos.append(contentsOf: picked.prefix(room))
+                picked.dropFirst(room).forEach(discard)
                 notice = error
             }
         }
@@ -200,20 +201,26 @@ struct ThreadComposer: View {
             CameraPicker { photo, problem in
                 shooting = false
                 if let photo {
-                    if enabled && photos.count < photoLimit { photos.append(photo) } else { discard(photo) }
+                    if enabled && photosLeft > 0 { photos.append(photo) } else { discard(photo) }
                 }
                 if let problem { notice = problem }
             }
             .ignoresSafeArea()
         }
         .onDisappear {
-            if !sending { dropAttachments() }
+            // The camera covers the screen, which counts as leaving it; the picked things stay for when it closes.
+            if !sending && !shooting { dropAttachments() }
         }
+    }
+
+    /// Room for more pictures. A bot's chat counts its files against the same limit.
+    private var photosLeft: Int {
+        photoLimit - photos.count - (policy?.pictures == true ? files.count : 0)
     }
 
     /// The paperclip's choices: Photos and Camera while the message has room for pictures, Files when this chat takes them.
     private var attachOptions: [AttachOption] {
-        let left = photoLimit - photos.count
+        let left = photosLeft
         let camera = UIImagePickerController.isSourceTypeAvailable(.camera)
         return [
             AttachOption(icon: MousseIcons.image, title: "Photos",
@@ -235,15 +242,17 @@ struct ThreadComposer: View {
     private func add(_ urls: [URL], _ allowed: MobileFilePolicy) async {
         var picked = files
         var refusal: String?
+        let alongside = allowed.pictures ? photos.count : 0
         for url in urls {
-            let count = UInt32(picked.count)
+            let count = UInt32(picked.count + alongside)
             let bytes = picked.reduce(UInt64(0)) { $0 + $1.size }
             let outcome = await Task.detached { () -> (PickedFile?, String?) in
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                 let name = url.lastPathComponent
-                let size = UInt64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
-                if let reason = fileRefusal(policy: allowed, name: name, size: size, count: count, bytes: bytes) {
+                // A size the picker doesn't know is checked after the copy instead.
+                let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).flatMap { $0 > 0 ? UInt64($0) : nil }
+                if let size, let reason = fileRefusal(policy: allowed, name: name, size: size, count: count, bytes: bytes) {
                     return (nil, reason)
                 }
                 let folder = FileManager.default.temporaryDirectory.appendingPathComponent("picked-files", isDirectory: true)

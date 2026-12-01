@@ -46,11 +46,13 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -99,7 +101,7 @@ import uniffi.mousse_mobile_core.setSendTracing
 import uniffi.mousse_mobile_core.slashQuery
 import uniffi.mousse_mobile_core.visibleOutgoing
 
-private const val remoteFilesRefusal = "Files can't be attached to threads on another computer yet."
+private const val remoteFilesRefusal = "That isn’t a picture. Attach it with Files."
 
 /** A file other than a picture waiting to go with a message: its copy on this phone and its size. */
 internal class PickedFile(val file: MobileFile, val size: Long)
@@ -138,11 +140,13 @@ internal fun ThreadComposer(
     var sending by remember(composer) { mutableStateOf(false) }
     var notice by remember(composer) { mutableStateOf<String?>(null) }
     var discarding by remember(composer) { mutableStateOf(false) }
+    // Room for more pictures. A bot's chat counts its files against the same limit.
+    fun photosLeft() = photoLimit - photos.size - (if (policy?.pictures == true) files.size else 0)
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { items ->
         if (!enabled || photoLimit == 0) return@rememberLauncherForActivityResult
         scope.launch {
             val results = withContext(Dispatchers.IO) {
-                items.take((photoLimit - photos.size).coerceAtLeast(0)).map { copyPhoto(context, it) }
+                items.take(photosLeft().coerceAtLeast(0)).map { copyPhoto(context, it) }
             }
             photos = photos + results.mapNotNull { it.first }
             notice = results.firstNotNullOfOrNull { it.second }
@@ -153,7 +157,7 @@ internal fun ThreadComposer(
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
         val file = shot?.let(::File) ?: return@rememberLauncherForActivityResult
         shot = null
-        if (taken && enabled && photos.size < photoLimit && file.length() > 0) photos = photos + MobilePhoto(file.path, "Photo")
+        if (taken && enabled && photosLeft() > 0 && file.length() > 0) photos = photos + MobilePhoto(file.path, "Photo")
         else file.delete()
     }
     fun openCamera() {
@@ -177,8 +181,9 @@ internal fun ThreadComposer(
         scope.launch {
             var picked = files
             var refusal: String? = null
+            val alongside = if (allowed.pictures) photos.size else 0
             for (item in items) {
-                val (file, reason) = withContext(Dispatchers.IO) { copyFile(context, item, allowed, picked) }
+                val (file, reason) = withContext(Dispatchers.IO) { copyFile(context, item, allowed, picked, alongside) }
                 if (file != null) picked = picked + file
                 if (refusal == null) refusal = reason
             }
@@ -194,6 +199,18 @@ internal fun ThreadComposer(
         photos = emptyList()
         files.forEach { File(it.file.path).delete() }
         files = emptyList()
+    }
+    // Leaving the chat drops what was picked and not sent; a send under way keeps its copies (the sweep at start-up
+    // takes them later).
+    val leftBehind by rememberUpdatedState(Triple(photos, files, sending))
+    DisposableEffect(composer) {
+        onDispose {
+            val (photosLeftBehind, filesLeftBehind, busy) = leftBehind
+            if (!busy) {
+                photosLeftBehind.forEach { File(it.path).delete() }
+                filesLeftBehind.forEach { File(it.file.path).delete() }
+            }
+        }
     }
     if (discarding) {
         AlertDialog(
@@ -216,15 +233,15 @@ internal fun ThreadComposer(
         )
     }
     if (attaching) {
-        val photosLeft = photoLimit - photos.size
+        val room = photosLeft()
         val hasCamera = remember { context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) }
         val known = policy
         AttachSheet(
             listOf(
-                AttachOption(MousseIcons.image, "Photos", if (photosLeft > 0) null else "This message has all the photos it can carry.",
-                    enabled = photosLeft > 0) { pick.launch("image/*") },
+                AttachOption(MousseIcons.image, "Photos", if (room > 0) null else "This message has all the photos it can carry.",
+                    enabled = room > 0) { pick.launch("image/*") },
                 AttachOption(MousseIcons.camera, "Camera", if (hasCamera) null else "This phone has no camera.",
-                    enabled = hasCamera && photosLeft > 0) {
+                    enabled = hasCamera && room > 0) {
                     if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) openCamera()
                     else cameraAllowed.launch(Manifest.permission.CAMERA)
                 },
@@ -546,7 +563,13 @@ internal val OwnerBubbleShape = androidx.compose.foundation.shape.RoundedCornerS
  * Copies a picked file into the app's cache for the message, refusing it first by what this chat takes (count, type,
  * size), and again by its real size while copying when the picker didn't say.
  */
-private fun copyFile(context: Context, uri: Uri, policy: MobileFilePolicy, picked: List<PickedFile>): Pair<PickedFile?, String?> {
+private fun copyFile(
+    context: Context,
+    uri: Uri,
+    policy: MobileFilePolicy,
+    picked: List<PickedFile>,
+    alongside: Int,
+): Pair<PickedFile?, String?> {
     val resolver = context.contentResolver
     var name = "File"
     var size = -1L
@@ -561,9 +584,10 @@ private fun copyFile(context: Context, uri: Uri, policy: MobileFilePolicy, picke
     } catch (_: RuntimeException) {
         return null to "That file couldn’t be opened."
     }
-    val count = picked.size.toUInt()
+    val count = (picked.size + alongside).toUInt()
     val bytes = picked.sumOf { it.size }
-    fileRefusal(policy, name, size.coerceAtLeast(0).toULong(), count, bytes.toULong())?.let { return null to it }
+    // A size the picker doesn't know is checked after the copy instead.
+    if (size > 0) fileRefusal(policy, name, size.toULong(), count, bytes.toULong())?.let { return null to it }
     val room = policy.maxBytes.toLong() - bytes
     val folder = File(context.cacheDir, "picked-files").apply { mkdirs() }
     val file = File.createTempFile("picked-file-", ".bin", folder)
@@ -593,6 +617,17 @@ private fun copyFile(context: Context, uri: Uri, policy: MobileFilePolicy, picke
         file.delete()
         null to "That file couldn’t be opened."
     }
+}
+
+/**
+ * Deletes picked photos and files a run of the app left behind (a send that never finished, an app closed mid-pick)
+ * once they are a day old.
+ */
+internal fun sweepPickedFiles(cache: File, now: Long = System.currentTimeMillis()) {
+    val dayAgo = now - 24 * 60 * 60 * 1000L
+    val left = listOf("picked-files", "camera").flatMap { File(cache, it).listFiles()?.toList().orEmpty() } +
+        cache.listFiles { file -> file.name.startsWith("picked-photo-") }.orEmpty()
+    left.filter { it.isFile && it.lastModified() < dayAgo }.forEach { it.delete() }
 }
 
 private fun copyPhoto(context: Context, uri: Uri): Pair<MobilePhoto?, String?> {

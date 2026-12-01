@@ -86,13 +86,13 @@ final class DemoWorld: @unchecked Sendable {
     /// What a demo chat takes besides pictures: a bot's chat takes any file, as desktop's does; a thread takes what its
     /// computer lists under `filePolicies` in demo.json, and nothing on a computer not listed there.
     func filePolicy(_ computer: String, bot: Bool) -> MobileFilePolicy {
-        if bot { return MobileFilePolicy(accepted: true, maxFiles: 10, maxBytes: 25 * 1024 * 1024, extensions: [], note: nil) }
+        if bot { return MobileFilePolicy(accepted: true, maxFiles: 10, maxBytes: 25 * 1024 * 1024, extensions: [], pictures: true, note: nil, failure: nil) }
         guard let entry = data.object("filePolicies")?.object(computer) else {
-            return MobileFilePolicy(accepted: false, maxFiles: 0, maxBytes: 0, extensions: [],
-                                    note: "Your computer doesn’t accept files from phones yet.")
+            return MobileFilePolicy(accepted: false, maxFiles: 0, maxBytes: 0, extensions: [], pictures: false,
+                                    note: "Your computer doesn’t accept files from phones yet.", failure: nil)
         }
         return MobileFilePolicy(accepted: true, maxFiles: UInt32(entry["maxFiles"] as? Int ?? 0),
-                                maxBytes: UInt64(entry["maxBytes"] as? Int ?? 0), extensions: entry.strings("extensions"), note: nil)
+                                maxBytes: UInt64(entry["maxBytes"] as? Int ?? 0), extensions: entry.strings("extensions"), pictures: false, note: nil, failure: nil)
     }
 
     func threadList(_ computer: String) -> MobileThreadList {
