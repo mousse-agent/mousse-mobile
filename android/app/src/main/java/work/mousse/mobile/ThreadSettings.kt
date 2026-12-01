@@ -57,6 +57,7 @@ import uniffi.mousse_mobile_core.MobileConversation
 import uniffi.mousse_mobile_core.MobileModel
 import uniffi.mousse_mobile_core.MobileModels
 import uniffi.mousse_mobile_core.MobileThreadActions
+import uniffi.mousse_mobile_core.composerEffort
 
 /** The thread's controls, each a collapsible section of the controls sheet and of an empty thread. */
 internal enum class ThreadSetting(val title: String) { Model("Model"), Effort("Effort"), Access("Access") }
