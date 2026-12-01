@@ -212,6 +212,9 @@ pub struct MobileModel {
     pub provider_label: String,
     pub instance: Option<String>,
     pub efforts: Vec<String>,
+    /// The level its agent runs when none is saved, when it says (desktop's `defaultEffort`).
+    #[uniffi(default)]
+    pub default_effort: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
@@ -432,6 +435,10 @@ impl MobileThreadActions {
                                         .take(16)
                                         .map(str::to_owned)
                                         .collect(),
+                                    default_effort: model["defaultEffort"]
+                                        .as_str()
+                                        .filter(|effort| !effort.is_empty() && effort.len() <= 64)
+                                        .map(str::to_owned),
                                 })
                             })
                     })

@@ -269,12 +269,16 @@ private fun transcriptEntries(messages: List<MobileMessage>, outgoing: List<unif
 @Composable
 private fun MessageRow(row: MobileMessage, text: String, streaming: Boolean = false, details: @Composable () -> Unit) {
     val c = Mousse.colors
+    // A notice from Mousse, or a message another agent or a bot sent, is never drawn as the person's own (ThreadNotices.kt).
+    row.notice?.let { NoticeRow(it); return }
     when (row.role) {
         "user" -> Column(Modifier.fillMaxWidth().padding(horizontal = MousseTokens.space4, vertical = 6.dp), horizontalAlignment = Alignment.End) {
-            if (text.isNotEmpty()) {
+            if (row.steered) SteerLabel()
+            if (text.isNotEmpty() || row.sender != null) {
                 SelectionContainer(Modifier.widthIn(max = 520.dp).fillMaxWidth(0.86f).wrapEnd()) {
-                    Text(text, style = Mousse.type.body, color = c.text,
-                        modifier = Modifier.clip(MousseShapes.bubble).background(c.bubble).padding(horizontal = 14.dp, vertical = 10.dp))
+                    SentBubble(row.sender) {
+                        Text(text, style = Mousse.type.body, color = c.text)
+                    }
                 }
             }
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp),

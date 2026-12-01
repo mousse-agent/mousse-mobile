@@ -50,6 +50,7 @@ import uniffi.mousse_mobile_core.MobileSessions
 import uniffi.mousse_mobile_core.MobileSuggestions
 import uniffi.mousse_mobile_core.MobileFileMatch
 import uniffi.mousse_mobile_core.MobileFileMatches
+import uniffi.mousse_mobile_core.readThreadRow
 import uniffi.mousse_mobile_core.suggestionsFromOptions
 import uniffi.mousse_mobile_core.MobileThread
 import uniffi.mousse_mobile_core.MobileThreadActions
@@ -117,7 +118,7 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
             runId = value.text("runId"),
             requests = value.optJSONArray("requests").objects().map(::request),
             settingsRevision = 1u,
-            model = null,
+            model = value.optJSONObject("model")?.let { MobileModelSelection(it.getString("id"), it.text("provider"), null, it.text("effort")) },
             access = null,
             hasEarlier = value.optBoolean("hasEarlier"),
             viewingHistory = false,
@@ -126,7 +127,8 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
         ))
     }
 
-    private fun message(value: JSONObject) = MobileMessage(
+    // A `raw` row is stored as the computer stores it and read by the core, as a real thread reads it.
+    private fun message(value: JSONObject) = value.optJSONObject("raw")?.let { readThreadRow(it.toString()) } ?: MobileMessage(
         id = value.getString("id"),
         role = value.getString("role"),
         step = value.text("step"),
@@ -213,7 +215,7 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
             revision = "m1",
             choices = value.getJSONArray("choices").objects().map {
                 MobileModel(it.getString("id"), it.getString("label"), it.getString("provider"), it.getString("providerLabel"), null,
-                    it.getJSONArray("efforts").strings())
+                    it.getJSONArray("efforts").strings(), it.text("defaultEffort"))
             },
             canSetModel = value.optBoolean("canSetModel"),
             defaultModel = MobileModelSelection(default.getString("id"), default.text("provider"), null, default.text("effort")),
