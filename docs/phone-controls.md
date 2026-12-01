@@ -55,7 +55,11 @@ table, after which the phone can run them through the bot methods devices alread
 
 ## Composer row
 
-The composer is one library component on both phones (`MessageComposer` in android/ui and ios/MousseUI), used by threads and bot chats. Inside the rounded field: the paperclip, the text, then send. While a turn runs and the field is empty, send is Stop, desktop's square in the accent colour. With words typed it queues, and Steer sits beside it as before. Below the field sit `/`, Model, Effort and Access. Slots above the text take attachments waiting to go and, later, a quoted reply.
+The composer is one library component on both phones (`MessageComposer` in android/ui and ios/MousseUI), used by threads and bot chats. Inside the rounded field: the paperclip, the text, emoji, the mic, then send. While a turn runs and the field is empty, send is Stop, desktop's square in the accent colour. With words typed it queues, and Steer sits beside it as before. Below the field sit `/`, Model, Effort and Access. Slots above the text take attachments waiting to go and, later, a quoted reply.
+
+Emoji opens the emoji panel ([Emoji](mobile-design.md#emoji)) in the keyboard's place and at its height, so the composer doesn't move; its button turns into a keyboard to go back. A pick goes in at the caret on Android and at the end on iOS (SwiftUI's field doesn't say where its caret is); backspace takes off one whole emoji. Tapping the message field brings the keyboard back and closes the panel. Searching shows a short panel above the keyboard; the back arrow or the back key returns to the full panel. Recent is read when the panel opens, so it doesn't move while picking.
+
+The mic dictates with the phone's own recognizer ([Dictation](#dictation)): OS dictation, not Mousse's. While it listens, the words stream into the field (at the caret on Android, at the end on iOS), the field waits, and the time, the wave, Cancel and Done take the controls' place. Done keeps the words for editing; Cancel puts the field back as it was.
 
 The paperclip opens Photos, Camera and Files.
 
