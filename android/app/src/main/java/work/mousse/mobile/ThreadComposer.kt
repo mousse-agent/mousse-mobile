@@ -442,6 +442,9 @@ internal fun ThreadComposer(
             )
         }
         MessageComposer(
+            // Focus coming to the message field from elsewhere (such as the emoji search) closes the panel; the
+            // keyboard stays up then, so the keyboard rule below doesn't see it.
+            modifier = Modifier.onFocusChanged { if (it.hasFocus) emojiOpen = false },
             value = field,
             onValueChange = {
                 if (it.text != field.text) commands?.typed()

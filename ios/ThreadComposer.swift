@@ -325,6 +325,8 @@ struct ThreadComposer: View {
         .onDisappear {
             // The camera covers the screen, which counts as leaving it; the picked things stay for when it closes.
             if !sending && !shooting { dropAttachments() }
+            // Leaving the chat stops listening (the camera's cover isn't leaving).
+            if !shooting { dictation.cancel() }
         }
     }
 
@@ -394,9 +396,11 @@ struct ThreadComposer: View {
 
     private func startDictation() {
         if dictation.source == nil { dictation.source = makeDictationSource() }
+        // Bindings, not self: the dictation holds this closure, and holding the composer too would keep both alive.
+        let field = $text, base = $heardInto
         dictation.onText = { heard in
-            if let base = heardInto { text = withHeard(base, heard) }
-            heardInto = nil
+            if let typed = base.wrappedValue { field.wrappedValue = withHeard(typed, heard) }
+            base.wrappedValue = nil
         }
         dictation.start()
     }
