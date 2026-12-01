@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.unit.em
@@ -327,17 +328,7 @@ internal fun InlineText(source: String, style: TextStyle, color: Color, modifier
         }
     }
     val looks = links.map { link -> link?.let { opener.look(it, from) } }
-    var at = 0
-    val shown = buildAnnotatedString {
-        marks.forEachIndexed { n, mark ->
-            if (mark.start < at) return@forEachIndexed
-            append(text.subSequence(at, mark.start))
-            if (looks[n] != null) appendInlineContent("link$n", text.text.substring(mark.start, mark.end))
-            else append(text.subSequence(mark.start, mark.end))
-            at = mark.end
-        }
-        append(text.subSequence(at, text.length))
-    }
+    val shown = withChips(text, marks) { n -> looks[n] != null }
     val chips = links.mapIndexedNotNull { n, link ->
         val look = looks[n] ?: return@mapIndexedNotNull null
         val wide = with(density) { width(look).toSp() }
@@ -351,3 +342,21 @@ internal fun InlineText(source: String, style: TextStyle, color: Color, modifier
         Text(shown, modifier, style = style, color = color, inlineContent = chips)
     }
 }
+
+/**
+ * [text] with the link of each mark that [chip] picks swapped for inline content `link<n>`. A piece of no length is
+ * never appended: it would still carry a link it touches, as a link of no length, and laying that out reads offset -1
+ * and throws (a paragraph that starts with a chip did).
+ */
+internal fun withChips(text: AnnotatedString, marks: List<AnnotatedString.Range<String>>, chip: (Int) -> Boolean) =
+    buildAnnotatedString {
+        var at = 0
+        marks.forEachIndexed { n, mark ->
+            if (mark.start < at || mark.end <= mark.start) return@forEachIndexed
+            if (mark.start > at) append(text.subSequence(at, mark.start))
+            if (chip(n)) appendInlineContent("link$n", text.text.substring(mark.start, mark.end))
+            else append(text.subSequence(mark.start, mark.end))
+            at = mark.end
+        }
+        if (at < text.length) append(text.subSequence(at, text.length))
+    }
