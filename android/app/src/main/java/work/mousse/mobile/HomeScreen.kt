@@ -1,5 +1,6 @@
 package work.mousse.mobile
 
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -170,7 +171,8 @@ internal fun HomeScreen(
                     is Above.Thread -> ThreadLinkHost(sessions, shown.computer) {
                         ThreadScreen(sessions, shown.computer, shown.id, shown.title,
                             view.computers.firstOrNull { it.id == shown.computer }?.status(), back, newThread = {
-                                creatingIn = view.threads.firstOrNull { it.computer == shown.computer && it.id == shown.id }?.projectKey
+                                creatingIn = (view.threads + view.archived)
+                                    .firstOrNull { it.computer == shown.computer && it.id == shown.id }?.projectKey
                                 creating = true
                             })
                     }
@@ -301,6 +303,7 @@ private fun ThreadsTab(
     if (refreshing) LaunchedEffect(Unit) { delay(1500); refreshing = false }
     var asking by remember { mutableStateOf<MobileHomeThread?>(null) }
     var note by remember { mutableStateOf<String?>(null) }
+    val keyboard = LocalSoftwareKeyboardController.current
     val scope = LocalHomeWrites.current
     val archive: (MobileHomeThread, Boolean) -> Unit = { row, force ->
         scope.launch { home.setArchived(row.computer, row.id, true, force)?.let { note = it.reason } }
@@ -326,7 +329,7 @@ private fun ThreadsTab(
                     items(bots, key = { "bot-${it.key}" }) { bot ->
                         BotRow(bot, home, now, several) {
                             if (bot.available) open(Above.Bot(bot.computer, bot.bot.id, bot.bot.name))
-                            else note = "${bot.computerName} is offline. Its bots open when it’s back."
+                            else { keyboard?.hide(); note = "${bot.computerName} is offline. Its bots open when it’s back." }
                         }
                     }
                     item(key = "threads-label") { SectionLabel("Threads") }
@@ -347,8 +350,8 @@ private fun ThreadsTab(
                     val toggle = { if (row.key in selected) selected.remove(row.key) else selected.add(row.key); Unit }
                     SwipeAction("Archive", MousseIcons.archive, enabled = row.available && !selecting, onSwipe = {
                         if (row.activity == "Working") asking = row else archive(row, false)
-                    }) {
-                        ThreadRow(row, now, several, selected = row.key in selected,
+                    }) { action ->
+                        ThreadRow(row, now, several, selected = row.key in selected, modifier = action,
                             onClick = {
                                 when {
                                     selecting -> toggle()
@@ -387,11 +390,19 @@ private fun ThreadsTab(
 /** Swipe a row toward the start for its action; the row springs back and moves when its computer confirms. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SwipeAction(label: String, icon: MousseIcon, enabled: Boolean, onSwipe: () -> Unit, content: @Composable () -> Unit) {
+private fun SwipeAction(
+    label: String,
+    icon: MousseIcon,
+    enabled: Boolean,
+    onSwipe: () -> Unit,
+    content: @Composable (row: Modifier) -> Unit,
+) {
     if (!enabled) {
-        content()
+        content(Modifier)
         return
     }
+    // TalkBack can't swipe a row: the row offers the same action itself, on its own node (where TalkBack lists actions).
+    val action = Modifier.semantics { customActions = listOf(CustomAccessibilityAction(label) { onSwipe(); true }) }
     val state = rememberSwipeToDismissBoxState(confirmValueChange = { value ->
         if (value == SwipeToDismissBoxValue.EndToStart) onSwipe()
         false
@@ -408,12 +419,7 @@ private fun SwipeAction(label: String, icon: MousseIcon, enabled: Boolean, onSwi
                 Text(label, style = Mousse.type.subhead, color = Mousse.colors.textSecondary)
             }
         },
-    ) {
-        // TalkBack can't swipe a row; the same action is offered as one of its actions.
-        Box(Modifier.background(Mousse.colors.canvas).semantics {
-            customActions = listOf(CustomAccessibilityAction(label) { onSwipe(); true })
-        }) { content() }
-    }
+    ) { Box(Modifier.background(Mousse.colors.canvas)) { content(action) } }
 }
 
 /** What a thread is doing, in the core's words: the mark and the line desktop shows. */
@@ -432,6 +438,7 @@ internal fun ThreadRow(
     now: Long,
     several: Boolean,
     selected: Boolean = false,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
 ) {
@@ -440,6 +447,7 @@ internal fun ThreadRow(
     val where = listOfNotNull(row.project ?: "No project", row.computerName.takeIf { several }).joinToString(" · ")
     ChatRow(
         title = row.title,
+        modifier = modifier,
         avatar = { ProjectAvatar(row.monogram, row.hue.toInt().takeIf { row.project != null }) },
         time = ageOf(row.updated, now),
         timeAccent = row.unread,
@@ -532,6 +540,7 @@ private fun BotsTab(view: MobileHomeView, home: MobileHome, query: String, setQu
     var refreshing by remember { mutableStateOf(false) }
     if (refreshing) LaunchedEffect(Unit) { delay(1500); refreshing = false }
     var note by remember { mutableStateOf<String?>(null) }
+    val keyboard = LocalSoftwareKeyboardController.current
     PullToRefreshBox(refreshing, onRefresh = { refreshing = true; home.refresh() }, Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = MousseTokens.space6)) {
             item(key = "search") {
@@ -551,7 +560,7 @@ private fun BotsTab(view: MobileHomeView, home: MobileHome, query: String, setQu
             }
             items(bots, key = { it.key }) { bot ->
                 BotRow(bot, home, now, several) {
-                    if (bot.available) open(bot) else note = "${bot.computerName} is offline. Its bots open when it’s back."
+                    if (bot.available) open(bot) else { keyboard?.hide(); note = "${bot.computerName} is offline. Its bots open when it’s back." }
                 }
             }
             note?.let { text ->
@@ -601,8 +610,8 @@ private fun ArchivedScreen(view: MobileHomeView, home: MobileHome, back: () -> U
             items(view.archived, key = { it.key }) { row ->
                 SwipeAction("Unarchive", MousseIcons.archive, enabled = row.available, onSwipe = {
                     scope.launch { home.setArchived(row.computer, row.id, false, false)?.let { note = it.reason } }
-                }) {
-                    ThreadRow(row, now, several, onClick = {
+                }) { action ->
+                    ThreadRow(row, now, several, modifier = action, onClick = {
                         if (row.available) openThread(row) else note = "${row.computerName} is offline."
                     })
                 }

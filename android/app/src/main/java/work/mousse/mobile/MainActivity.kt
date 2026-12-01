@@ -120,8 +120,8 @@ internal fun MousseApp(
         }
         // The first pairing stays on screen until its person closes it, so "Paired with …" (or a session error) shows.
         var onboarding by rememberSaveable { mutableStateOf(!paired) }
-        LaunchedEffect(paired) { if (!paired) onboarding = true }
-        val firstRun = !paired || (onboarding && pairing?.busy == true)
+        val pairingBusy = pairing?.busy == true
+        val firstRun = !paired || (onboarding && pairingBusy)
         // The home outlives the screens over it: pairing another computer from Settings keeps every computer's
         // streams open, writes already sent finish, and closing pairing returns to where the person was.
         val core = LocalCoreObjects.current
@@ -129,6 +129,20 @@ internal fun MousseApp(
         DisposableEffect(home) { onDispose { home?.stop(); home?.destroy() } }
         val writes = rememberCoroutineScope()
         val homeState = rememberSaveableStateHolder()
+        LaunchedEffect(paired, pairingBusy) {
+            when {
+                // Nothing paired (the last computer forgotten): the next pairing is a first one, and the home starts afresh.
+                !paired -> {
+                    onboarding = true
+                    homeState.removeState("home")
+                }
+                // The first pairing closed, by Done or by Back: the home, not an idle pairing screen.
+                onboarding && !pairingBusy -> {
+                    onboarding = false
+                    setShowingPairing(false)
+                }
+            }
+        }
         CompositionLocalProvider(LocalSheetHost provides sheets) {
             Box(Modifier.fillMaxSize().background(Mousse.colors.canvas)) {
                 when {

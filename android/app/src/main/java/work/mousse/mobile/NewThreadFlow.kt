@@ -18,6 +18,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -87,8 +88,15 @@ internal fun NewThreadFlow(
         }
     }
 
-    // With one such computer it starts there at once, as picking the project does; with none it says so.
-    LaunchedEffect(Unit) { if (startProject != null && chosen == null) pick(startProject) }
+    // With one such computer it starts there at once, as picking the project does; with none it says so. Only once:
+    // the flow rebuilt (a rotation, a theme change) must not start a second thread while the first may be on its way.
+    var begun by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!begun && startProject != null && chosen == null) {
+            begun = true
+            pick(startProject)
+        }
+    }
 
     val step = chosen
     if (step == null) {
