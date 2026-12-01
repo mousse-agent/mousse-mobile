@@ -19,22 +19,6 @@ func dictationError(domain: String, code: Int) -> DictationError {
     }
 }
 
-/// Whether a new result starts over instead of revising the last one. After a pause some iOS versions begin a fresh
-/// transcription with only the words said since; the earlier words are then kept by the source.
-func dictationRestarted(previous: String, now: String) -> Bool {
-    let before = previous.lowercased()
-    let after = now.lowercased()
-    guard !before.isEmpty, !after.isEmpty, after.count < before.count, !before.hasPrefix(after) else { return false }
-    // A revision keeps the opening word; a fresh transcription rarely starts with the same one, and is much shorter.
-    let firstBefore = before.split(separator: " ").first
-    let firstAfter = after.split(separator: " ").first
-    return firstBefore != firstAfter || after.count * 2 <= before.count
-}
-
-private func join(_ a: String, _ b: String) -> String {
-    [a, b].map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: " ")
-}
-
 /// Dictation with the iPhone's own speech recognizer: SFSpeechRecognizer on the microphone's buffers from
 /// AVAudioEngine, on the device when it supports it, with partial results. The audio session is active only while
 /// listening. Neither the audio nor the text is logged.
@@ -46,10 +30,8 @@ private func join(_ a: String, _ b: String) -> String {
     private var task: SFSpeechRecognitionTask?
     private var onEvent: (@MainActor (DictationEvent) -> Void)?
     private var session = 0
-    /// Text from before the recognizer started a fresh transcription.
-    private var kept = ""
-    /// The latest transcription.
-    private var last = ""
+    /// The words so far, across the fresh transcriptions iOS starts after a pause (`HeardText`).
+    private var words = HeardText()
     private var finishing = false
     private var tapped = false
     private var interruption: NSObjectProtocol?
@@ -59,8 +41,7 @@ private func join(_ a: String, _ b: String) -> String {
         session += 1
         let mine = session
         self.onEvent = onEvent
-        kept = ""
-        last = ""
+        words = HeardText()
         finishing = false
         guard let recognizer = SFSpeechRecognizer() else { return stop(text: nil, error: .unavailable) }
         // Off line with no recognizer on the device for this language.
@@ -96,9 +77,9 @@ private func join(_ a: String, _ b: String) -> String {
             return stop(text: nil, error: .busy)
         }
         self.request = request
-        task = recognizer.recognitionTask(with: request, resultHandler: Self.results { [weak self] text, isFinal, error in
+        task = recognizer.recognitionTask(with: request, resultHandler: Self.results { [weak self] result, isFinal, error in
             guard let self, mine == self.session else { return }
-            self.heard(text, isFinal: isFinal, error: error)
+            self.heard(result, isFinal: isFinal, error: error)
         })
         // A call or another app taking the microphone ends the session, keeping what was heard.
         interruption = NotificationCenter.default.addObserver(
@@ -123,20 +104,17 @@ private func join(_ a: String, _ b: String) -> String {
         onEvent(.ended)
     }
 
-    private func heard(_ text: String?, isFinal: Bool, error: NSError?) {
-        if let text {
-            if dictationRestarted(previous: last, now: text) { kept = join(kept, last) }
-            last = text
-        }
-        let words = join(kept, last)
-        if isFinal { return stop(text: words, error: nil) }
+    private func heard(_ result: HeardResult?, isFinal: Bool, error: NSError?) {
+        if let result { words.add(result) }
+        let text = words.text
+        if isFinal { return stop(text: text, error: nil) }
         if let error {
             let kind = dictationError(domain: error.domain, code: error.code)
-            if words.isEmpty { return stop(text: nil, error: finishing ? .noSpeech : kind) }
+            if text.isEmpty { return stop(text: nil, error: finishing ? .noSpeech : kind) }
             // Words were heard: keep them; say why only when it stopped before Done.
-            return stop(text: words, error: finishing || kind == .noSpeech ? nil : kind)
+            return stop(text: text, error: finishing || kind == .noSpeech ? nil : kind)
         }
-        if text != nil { onEvent?(.partial(words)) }
+        if result != nil { onEvent?(.partial(text)) }
     }
 
     private func stop(text: String?, error: DictationError?) {
@@ -181,15 +159,21 @@ private func join(_ a: String, _ b: String) -> String {
         }
     }
 
-    /// The recognizer's handler, made outside the main actor; the results go to the main actor.
+    /// The recognizer's handler, made outside the main actor; the results go to the main actor. A result is timed
+    /// when iOS has finished a stretch (`speechRecognitionMetadata` set) or the session (`isFinal`): only then are its
+    /// segment timestamps real seconds, so partial results count as untimed.
     private nonisolated static func results(
-        _ heard: @escaping @MainActor (String?, Bool, NSError?) -> Void
+        _ heard: @escaping @MainActor (HeardResult?, Bool, NSError?) -> Void
     ) -> (SFSpeechRecognitionResult?, Error?) -> Void {
         { result, error in
-            let text = result?.bestTranscription.formattedString
+            let heardResult = result.map { result in
+                let timed = result.speechRecognitionMetadata != nil || result.isFinal
+                return HeardResult(text: result.bestTranscription.formattedString,
+                                   start: timed ? result.bestTranscription.segments.first?.timestamp : nil)
+            }
             let isFinal = result?.isFinal ?? false
             let failure = error.map { $0 as NSError }
-            Task { @MainActor in heard(text, isFinal, failure) }
+            Task { @MainActor in heard(heardResult, isFinal, failure) }
         }
     }
 

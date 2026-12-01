@@ -122,6 +122,10 @@ jobs:
           mkdir -p build
           swiftc -parse-as-library ios/MousseUI/Sources/MousseUI/MousseIconRules.swift ios/MousseUI/Sources/MousseUI/MousseIconKeys.swift scripts/check-icons.swift -o build/check-icons
           build/check-icons
+      - name: Check the dictation rule
+        run: |
+          swiftc -parse-as-library ios/DictationHeard.swift scripts/check-dictation.swift -o build/check-dictation
+          build/check-dictation
       - name: Build XCFramework and simulator app
         env:
           MOUSSE_IOS_SKIP_CODESIGN: '1'
