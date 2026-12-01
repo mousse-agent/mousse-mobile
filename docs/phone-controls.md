@@ -1,6 +1,6 @@
 # Phone thread controls
 
-The paired computer owns the thread and runs every turn. Put Model, Effort and Access immediately above the editor, within thumb reach and above the keyboard. A tap on Model opens a searchable sheet with recent choices above provider groups. A tap on Effort opens the current model's levels. Tap a row to apply and close either sheet. Use the same controls on a new draft, below the computer and project choices. Search is optional for long catalogs.
+The paired computer owns the thread and runs every turn. The composer stays one line, so Model, Effort and Access live in one controls sheet opened from the thread's title bar: a button showing the thread's provider mark, next to Files (with a small warning-coloured shield when access is Full). The sheet has a collapsible row for each, showing its current value; opening Model gives search, recent choices and provider groups, Effort the current model's levels and Access the modes. A pick applies at once and folds the row back. A new, empty thread shows the same rows inline under its welcome line, so it can be set up before the first message; once it has messages they move to the title bar.
 
 Show the computer and effective model, effort and access. Group by provider and distinguish accounts when a model appears more than once. Remember recent confirmed picks per paired computer. Existing threads follow the owner's saved settings. New drafts start with the computer's project or global default, with recent choices one tap away. Changes during a run apply to the next turn. Use labeled touch targets and a selection haptic where supported. Keep the draft when changing settings.
 
@@ -32,8 +32,9 @@ Mousse Net spec/app-session.md defines RPC framing, method discovery via net.inf
 
 ## Slash commands and mentions
 
-Type `/` at the start of a thread's message, or tap the `/` button in the control row. A list docks on the composer with
-recent picks, then commands, then skills. Each row has an icon, the name and one line on what it does. Typing filters
+There is no `/` button: the composer watches what is typed, as desktop's does. `/` at the start of a thread's message
+opens a list docked on the composer with recent picks, then commands, then skills; `/` after a space or a line break
+lists only the skills, and a pick goes where it was typed. Each row has an icon, the name and one line on what it does. Typing filters
 it: exact names, then prefixes, then names and descriptions that contain the text. The list comes from the thread's
 computer (`routed.composer.options` with the thread, the read that also gives the models). The phone keeps up to 24
 lists in memory, so the list opens at once and is read again in the background each time it opens.
@@ -46,7 +47,17 @@ other `/word` is sent as written, so the computer's own rules apply (a `/skill-n
 
 A picked skill is written `@name` in the message, as on desktop. On send the first `@name` of a known skill is taken
 out and the message goes with `mode: {type: "skill", skillId}`; the computer checks the skill. Type `@` for skills and
-the thread's files (`routed.files.search`); a file is written `@path` relative to the thread's folder.
+the thread's files (`routed.files.search`), anywhere after a space; a file is written `@path` relative to the thread's
+folder. The lists follow the caret on Android (iOS's field doesn't say where its caret is, so there they read the end
+of the text). A space ends the word; Back (Android) or Escape on a hardware keyboard closes a list until the next
+keystroke, and iOS also closes it when the field loses focus.
+
+In a bot chat `@` lists the owner's other bots on the chat's computer, with their faces (names that start with the
+typed text first, at most eight), as desktop's bot chat does. The chat's own view carries only its bot, so the chat
+reads the computer's bot list once the first `@` is typed. A pick shows `@Name` in the field; when the message goes,
+each `@Name` still standing becomes desktop's tag, `[@Name](mousse://bot/<id>)`, in the text (bot chats have no
+mention field), and the owner's bubble shows it as `@Name` again. Desktop also offers bots of the owner's other
+computers in a local bot chat; the phone offers the chat's computer's bots only.
 
 Bot chats get no list yet. Desktop keeps its bot commands (`/clear`, `/stop`, `/status`, `/pause`, `/resume`,
 `/memory`, `/forget`, `/reset`, `/model`) in its window and runs them through bot methods; a device cannot read that
@@ -55,7 +66,7 @@ table, after which the phone can run them through the bot methods devices alread
 
 ## Composer row
 
-The composer is one library component on both phones (`MessageComposer` in android/ui and ios/MousseUI), used by threads and bot chats. Inside the rounded field: the paperclip, the text, emoji, the mic, then send. While a turn runs and the field is empty, send is Stop, desktop's square in the accent colour. With words typed it queues, and Steer sits beside it as before. Below the field sit `/`, Model, Effort and Access. Slots above the text take attachments waiting to go and, later, a quoted reply.
+The composer is one library component on both phones (`MessageComposer` in android/ui and ios/MousseUI), used by threads and bot chats, laid out as WhatsApp's: one rounded field that grows only with the text (up to six lines) and the round send button outside it on the right. Inside the field: emoji, the text, the paperclip, the mic. Once the keyboard is up and the first letter is typed, emoji and the mic slide to the right and fade (180 ms, ease-out; at once with reduced motion), leaving the paperclip and more room for the text; they come back when the field is emptied. The circle is send (quiet when there is nothing to send), Stop while a turn runs and the field is empty (desktop's square in the accent colour), and Done while dictating. With words typed during a run it queues, and Steer sits in the field. The mic stays in the field rather than in the circle, so dictation is there during a run too. The slot above the text takes attachments waiting to go and a quoted reply.
 
 Emoji opens the emoji panel ([Emoji](mobile-design.md#emoji)) in the keyboard's place and at its height, so the composer doesn't move; its button turns into a keyboard to go back. A pick goes in at the caret on Android and at the end on iOS (SwiftUI's field doesn't say where its caret is); backspace takes off one whole emoji. Tapping the message field brings the keyboard back and closes the panel. Searching shows a short panel above the keyboard; the back arrow or the back key returns to the full panel. Recent is read when the panel opens, so it doesn't move while picking.
 

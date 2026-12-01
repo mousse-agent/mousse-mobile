@@ -15,9 +15,11 @@ public struct Suggestion: Identifiable {
     public var badge: String?
     /// The icon tile's colour; the accent when nil.
     public var tint: Color?
+    /// Drawn in the icon tile's place, such as a bot's face.
+    public var art: AnyView?
 
     public init(key: String, title: String, detail: String? = nil, icon: MousseIcon, hint: String? = nil,
-                badge: String? = nil, tint: Color? = nil) {
+                badge: String? = nil, tint: Color? = nil, art: AnyView? = nil) {
         self.key = key
         self.title = title
         self.detail = detail
@@ -25,6 +27,7 @@ public struct Suggestion: Identifiable {
         self.hint = hint
         self.badge = badge
         self.tint = tint
+        self.art = art
     }
 
     public var id: String { key }
@@ -133,7 +136,11 @@ private struct SuggestionRow: View {
     var body: some View {
         Button(action: pick) {
             HStack(spacing: MousseTokens.space3) {
-                IconTile(icon: item.icon, color: item.tint ?? MousseColor.accentText, size: 36)
+                if let art = item.art {
+                    art.frame(width: 36, height: 36)
+                } else {
+                    IconTile(icon: item.icon, color: item.tint ?? MousseColor.accentText, size: 36)
+                }
                 VStack(alignment: .leading, spacing: 1) {
                     (Text(item.title).foregroundColor(MousseColor.text)
                         + Text(item.hint.map { "  " + $0 } ?? "").foregroundColor(MousseColor.textMuted))
@@ -184,38 +191,5 @@ public struct ComposerHint: View {
         .background(MousseColor.accentTint, in: Capsule())
         // Solid underneath: it floats over the transcript.
         .background(MousseColor.raised, in: Capsule())
-    }
-}
-
-/// A small button for a composer's control row that opens a suggestion list, such as `/` for commands, so nobody has
-/// to find the key. Shown pressed while its list is open.
-public struct ComposerListButton: View {
-    let icon: MousseIcon
-    let label: String
-    let open: Bool
-    var enabled: Bool
-    let action: () -> Void
-
-    public init(icon: MousseIcon, label: String, open: Bool, enabled: Bool = true, action: @escaping () -> Void) {
-        self.icon = icon
-        self.label = label
-        self.open = open
-        self.enabled = enabled
-        self.action = action
-    }
-
-    public var body: some View {
-        Button(action: action) {
-            IconView(icon: icon, size: 18, color: open ? MousseColor.accentText : MousseColor.textSecondary)
-                .padding(4)
-                .background(open ? MousseColor.accentTint : Color.clear, in: Capsule())
-                .frame(minWidth: 36, minHeight: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
-        .opacity(enabled ? 1 : 0.5)
-        .accessibilityLabel(label)
-        .accessibilityAddTraits(open ? .isSelected : [])
     }
 }

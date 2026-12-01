@@ -47,8 +47,8 @@ WhatsApp's familiar layout, in Mousse's look (tokens, lit surfaces, bot faces):
 4. New thread: pick the project first (recent first, searchable, "No project" on top), then where it
    runs only when two or more reachable computers have it. The default is the computer this phone last
    started a thread on for that project, else the one with the project's newest thread, else the first
-   by name. An offline computer is never the default. The thread then opens with the model, effort and
-   access controls.
+   by name. An offline computer is never the default. The thread then opens on its welcome: the animated
+   Mousse mark, desktop's line for the time of day, and the model, effort and access controls.
 5. Unread is desktop's unseen "Done". Opening the thread on the phone calls `threads.markSeen`.
 6. Pin and archive go to the computer that owns the thread, once per request id. Archiving a working
    thread asks first, then sends `force`.

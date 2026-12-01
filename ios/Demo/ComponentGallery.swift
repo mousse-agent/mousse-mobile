@@ -339,15 +339,28 @@ struct ComponentGallery: View {
     private static let steer = Suggestion(key: "steer", title: "/steer", detail: "Inject guidance mid-turn",
                                           icon: MousseIcons.steer, hint: "<prompt>")
 
-    /// The composer empty and with attachments, the send button's kinds, and the paperclip's rows.
+    /// The composer empty, typing (emoji and the mic stepped aside) and with attachments, the send button's kinds, the
+    /// paperclip's rows, and an empty thread's mark.
     @ViewBuilder private var composers: some View {
-        let attach = IconButton(icon: MousseIcons.paperclip, label: "Attach") {}
+        let emoji = IconButton(icon: MousseIcons.smile, label: "Emoji") {}
         VStack(alignment: .leading, spacing: MousseTokens.space2) {
-            caption("Empty: the paperclip, the field and a quiet send")
-            MessageComposer(text: $draft, focused: $composerFocused) { EmptyView() } leading: { attach } trailing: {
-                EmptyView()
+            caption("Empty: emoji, the field, the paperclip and the mic, and the quiet send circle beside it")
+            MessageComposer(text: $draft, focused: $composerFocused) { EmptyView() } leading: { emoji } trailing: {
+                IconButton(icon: MousseIcons.paperclip, label: "Attach") {}
+                MicButton(listening: false) {}
             } action: {
                 SendButton(kind: .send, ready: false, busy: false) {}
+            } bottom: { EmptyView() }
+            caption("Typing: emoji and the mic have stepped aside")
+            MessageComposer(text: .constant("Summarise the release notes"), focused: $composerFocused) {
+                EmptyView()
+            } leading: {
+                Tucked(hidden: true, slide: 12, rest: MousseTokens.space4) { emoji }
+            } trailing: {
+                IconButton(icon: MousseIcons.paperclip, label: "Attach") {}
+                Tucked(hidden: true) { MicButton(listening: false) {} }
+            } action: {
+                SendButton(kind: .send, ready: true, busy: false) {}
             } bottom: { EmptyView() }
             caption("A picture and a file waiting, with words")
             MessageComposer(text: $words, focused: $composerFocused) {
@@ -355,15 +368,19 @@ struct ComponentGallery: View {
                     AttachmentChip(name: "Photo", removable: true) {}
                     AttachmentChip(name: "release-notes.pdf", removable: true, file: true, detail: "214 KB") {}
                 }
-            } leading: { attach } trailing: { EmptyView() } action: {
+            } leading: { emoji } trailing: {
+                IconButton(icon: MousseIcons.paperclip, label: "Attach") {}
+                MicButton(listening: false) {}
+            } action: {
                 SendButton(kind: .send, ready: true, busy: false) {}
             } bottom: { EmptyView() }
-            caption("While a turn runs: Stop, then Queue once there are words")
+            caption("Stop while a turn runs, Queue, Retry, sending, and Done while dictating")
             HStack(spacing: MousseTokens.space2) {
                 SendButton(kind: .stop, ready: true, busy: false) {}
                 SendButton(kind: .queue, ready: true, busy: false) {}
                 SendButton(kind: .retry, ready: true, busy: false) {}
                 SendButton(kind: .send, ready: true, busy: true) {}
+                SendButton(kind: .done, ready: true, busy: false) {}
             }
             caption("The paperclip's sheet, on a computer that doesn't take files yet")
             AttachOptions(options: [
@@ -372,6 +389,13 @@ struct ComponentGallery: View {
                 AttachOption(icon: MousseIcons.file, title: "Files", detail: "Your computer doesn’t accept files from phones yet.",
                              enabled: false) {},
             ]) { _ in }
+            caption("An empty thread's mark: drawn in, swaying, and filling as the draft grows")
+            HStack(spacing: MousseTokens.space4) {
+                AnimatedMousseMark(fill: 0)
+                AnimatedMousseMark(fill: 0.45)
+                AnimatedMousseMark(fill: 1)
+            }
+            .padding(.vertical, MousseTokens.space2)
         }
         .plainRow()
     }
@@ -396,12 +420,6 @@ struct ComponentGallery: View {
         ComposerSuggestions(sections: [], note: "Couldn’t load commands. The computer is offline.", noteTone: .danger) { _ in }
             .plainRow()
         ComposerHint(item: Self.steer) {}.plainRow()
-        HStack {
-            ComposerListButton(icon: MousseIcons.slash, label: "Commands and skills", open: false) {}
-            ComposerListButton(icon: MousseIcons.slash, label: "Commands and skills, open", open: true) {}
-            ComposerListButton(icon: MousseIcons.at, label: "Mentions, disabled", open: false, enabled: false) {}
-        }
-        .plainRow()
     }
 
     /// The emoji picker on the real list (what this iOS draws), with a recent row to start from.
@@ -440,9 +458,9 @@ struct ComponentGallery: View {
     }
 
     /// Recent loudness for the still pictures: quiet, then a voice.
-    private static let sampleLevels: [Float] = (0..<Dictation.levelCount).map { i in
+    private static let sampleLevels = LevelMeter.preview((0..<LevelMeter.waveBars).map { i in
         i < 5 ? 0.03 * Float(i) : 0.2 + 0.7 * abs(sin(Float(i) * 0.7) * cos(Float(i) * 0.23))
-    }
+    })
 
     @ViewBuilder private var dictation: some View {
         // Live first, so the UI walk's tap on "Dictate" finds it.
@@ -456,7 +474,7 @@ struct ComponentGallery: View {
         .plainRow()
         caption("ListeningBar, then finishing after Done").plainRow()
         ForEach([false, true], id: \.self) { finishing in
-            ListeningBar(seconds: finishing ? 83 : 7, levels: Self.sampleLevels, finishing: finishing, onCancel: {}, onDone: {})
+            ListeningBar(seconds: finishing ? 83 : 7, meter: Self.sampleLevels, onCancel: {}, onDone: {}, finishing: finishing)
                 .padding(4)
                 .lit(RoundedRectangle(cornerRadius: MousseTokens.radiusComposer, style: .continuous), kind: .composer)
                 .plainRow()
@@ -757,7 +775,7 @@ private struct DictationDemo: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
                 if dictation.listening {
-                    DictationListeningBar(dictation: dictation).padding(4)
+                    DictationListeningBar(dictation: dictation, withDone: true).padding(4)
                 } else {
                     HStack {
                         Spacer()

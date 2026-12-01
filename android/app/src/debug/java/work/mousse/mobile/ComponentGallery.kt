@@ -130,9 +130,23 @@ private fun Caption(text: String, modifier: Modifier = Modifier) {
 @Composable
 private fun Composers() = Padded {
     var draft by remember { mutableStateOf(TextFieldValue("")) }
-    val attach: @Composable RowScope.() -> Unit = { IconButton(MousseIcons.paperclip, "Attach", {}) }
-    Caption("Empty: the paperclip, the field and a quiet send")
-    MessageComposer(draft, { draft = it }, leading = attach, action = { SendButton(SendButtonKind.Send, false, false, {}) })
+    val emoji: @Composable RowScope.() -> Unit = { IconButton(MousseIcons.smile, "Emoji", {}) }
+    val tools: @Composable RowScope.() -> Unit = {
+        IconButton(MousseIcons.paperclip, "Attach", {})
+        MicButton(listening = false, onClick = {})
+    }
+    Caption("Empty: emoji, the field, the paperclip and the mic, and the quiet send circle beside it")
+    MessageComposer(draft, { draft = it }, leading = emoji, trailing = tools, action = { SendButton(SendButtonKind.Send, false, false, {}) })
+    Caption("Typing: emoji and the mic have stepped aside")
+    MessageComposer(
+        TextFieldValue("Summarise the release notes"), {},
+        leading = { Tucked(true, slide = 12.dp, rest = MousseTokens.space4) { IconButton(MousseIcons.smile, "Emoji", {}) } },
+        trailing = {
+            IconButton(MousseIcons.paperclip, "Attach", {})
+            Tucked(true) { MicButton(listening = false, onClick = {}) }
+        },
+        action = { SendButton(SendButtonKind.Send, true, false, {}) },
+    )
     Caption("A picture and a file waiting, with words")
     MessageComposer(
         TextFieldValue("Summarise the release notes"), {},
@@ -142,15 +156,16 @@ private fun Composers() = Padded {
                 AttachmentChip("release-notes.pdf", removable = true, onRemove = {}, file = true, detail = "214 KB")
             }
         },
-        leading = attach,
+        leading = emoji, trailing = tools,
         action = { SendButton(SendButtonKind.Send, true, false, {}) },
     )
-    Caption("While a turn runs: Stop, then Queue once there are words")
+    Caption("Stop while a turn runs, Queue, Retry, sending, and Done while dictating")
     Row(horizontalArrangement = Arrangement.spacedBy(MousseTokens.space2)) {
         SendButton(SendButtonKind.Stop, true, false, {})
         SendButton(SendButtonKind.Queue, true, false, {})
         SendButton(SendButtonKind.Retry, true, false, {})
         SendButton(SendButtonKind.Send, true, true, {})
+        SendButton(SendButtonKind.Done, true, false, {})
     }
     Caption("The paperclip's sheet, on a computer that doesn't take files yet")
     AttachOptions(
@@ -160,6 +175,12 @@ private fun Composers() = Padded {
             AttachOption(MousseIcons.file, "Files", "Your computer doesn’t accept files from phones yet.", enabled = false, onPick = {}),
         ),
     ) {}
+    Caption("An empty thread's mark: drawn in, swaying, and filling as the draft grows")
+    Row(horizontalArrangement = Arrangement.spacedBy(MousseTokens.space4)) {
+        AnimatedMousseMark({ 0f })
+        AnimatedMousseMark({ 0.45f })
+        AnimatedMousseMark({ 1f })
+    }
 }
 
 @Composable
@@ -182,13 +203,8 @@ private fun Suggestions() = Padded {
     ComposerSuggestions(emptyList(), {}, loading = true)
     ComposerSuggestions(emptyList(), {}, note = "Nothing matches. Send it as a message.")
     ComposerSuggestions(emptyList(), {}, note = "Couldn’t load commands. The computer is offline.", noteTone = Tone.Danger)
-    Caption("Hint after picking a command, and the list button closed and open")
+    Caption("Hint after picking a command")
     ComposerHint(steer, {})
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        ComposerListButton(MousseIcons.slash, "Commands and skills", false, {})
-        ComposerListButton(MousseIcons.slash, "Commands and skills, open", true, {})
-        ComposerListButton(MousseIcons.at, "Mentions, disabled", false, {}, enabled = false)
-    }
 }
 
 /** The emoji picker on the real list (what this phone draws), with a recent row to start from. */
@@ -235,7 +251,7 @@ private fun String.withoutLastCharacter(): String {
 }
 
 /** Recent loudness for the still pictures: quiet, then a voice. */
-private val sampleLevels = List(DICTATION_LEVELS) { i -> if (i < 5) 0.03f * i else 0.2f + 0.7f * abs(sin(i * 0.7f) * cos(i * 0.23f)) }
+private val sampleLevels = LevelMeter.preview(List(WAVE_BARS) { i -> if (i < 5) 0.03f * i else 0.2f + 0.7f * abs(sin(i * 0.7f) * cos(i * 0.23f)) })
 
 @Composable
 private fun Dictation() = Padded {
@@ -264,7 +280,7 @@ private fun Dictation() = Padded {
             }
         }
         if (dictation.listening) {
-            DictationListeningBar(dictation, Modifier.padding(4.dp))
+            DictationListeningBar(dictation, Modifier.padding(4.dp), withDone = true)
         } else {
             Row(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.End) {
                 MicButton(listening = false, onClick = dictation::start)
@@ -281,7 +297,7 @@ private fun Dictation() = Padded {
     Caption("ListeningBar, then finishing after Done")
     for (finishing in listOf(false, true)) {
         Box(Modifier.fillMaxWidth().lit(MousseShapes.composer, c.raised, LitKind.Composer).padding(4.dp)) {
-            ListeningBar(if (finishing) 83 else 7, sampleLevels, {}, {}, finishing = finishing)
+            ListeningBar(if (finishing) 83 else 7, sampleLevels, {}, onDone = {}, finishing = finishing)
         }
     }
     Caption("Messages")

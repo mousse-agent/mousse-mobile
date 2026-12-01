@@ -25,6 +25,11 @@ struct ThreadView: View {
     @State private var fullTextMissing = false
     @State private var openSteps: Set<String> = []
     @State private var showingFiles = false
+    /// The thread's model, effort and access, for the title bar's controls and an empty thread's welcome.
+    @State private var settings: ThreadSettings?
+    @State private var settingsOpen = false
+    /// The draft's length, for the empty thread's mark; only the mark watches it.
+    @State private var draft = DraftLength()
 
     private var confirmed: [String] { state?.messages.flatMap(\.sendKeys) ?? [] }
     private var outgoing: [MobileOutgoing] {
@@ -42,7 +47,115 @@ struct ThreadView: View {
         core.workspace(sessions, computer: computer, thread: thread.id)
     }
 
+    /// A loaded thread with nothing in it yet: the welcome shows instead of the transcript.
+    private func isEmpty(_ state: MobileConversation) -> Bool {
+        state.loaded && state.messages.isEmpty && outgoing.isEmpty && !state.hasEarlier && state.requests.isEmpty &&
+            state.failure == nil
+    }
+
     var body: some View {
+        Group {
+            if let state, isEmpty(state) {
+                // The welcome takes taps for its controls, so the empty transcript isn't laid over it.
+                ThreadWelcome(thread: thread.id, draft: draft, settings: settings, state: state)
+            } else {
+                transcript
+            }
+        }
+        .onChange(of: confirmed) { _ in confirmOutgoing() }
+        .onChange(of: outbox?.revision) { _ in confirmOutgoing() }
+        .task(id: state?.revision) {
+            // Replies are parsed off the main thread ahead of drawing, newest first.
+            guard let messages = state?.messages else { return }
+            await MarkdownCache.warm(messages.reversed().lazy.filter { $0.role == "assistant" }.prefix(80).map(\.text))
+        }
+        .task(id: composer.map(ObjectIdentifier.init)) {
+            if let composer {
+                await watchOutbox(composer) { outbox = $0 }
+            }
+        }
+        .task(id: settings.map(ObjectIdentifier.init)) { await settings?.watchCatalog() }
+        .safeAreaInset(edge: .bottom) {
+            if let composer, let state, state.loaded, let settings {
+                WatchingSettings(settings: settings) { watched in
+                    ThreadComposer(
+                        composer: composer,
+                        working: state.working,
+                        controls: watcher?.controls(),
+                        runId: state.runId,
+                        onFocusChange: { composing = $0 },
+                        computer: computer,
+                        newThread: newThread,
+                        settingsSaving: watched.saving,
+                        onDraft: { [draft] in draft.update($0) }
+                    )
+                }
+            }
+        }
+        .sheet(isPresented: $settingsOpen) {
+            if let settings, let state {
+                ThreadSettingsSheet(settings: settings, state: state) { settingsOpen = false }
+            }
+        }
+        .background {
+            NavigationLink(isActive: $showingFiles) {
+                WorkspaceFilesView(workspace: workspace)
+            } label: { EmptyView() }
+        }
+        .navigationTitle(thread.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .mousseDetailBar()
+        // A link in it opens over it; Back comes back (ThreadLinks.swift).
+        .opensThreadLinks(sessions: sessions, computer: computer)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                VStack(spacing: 1) {
+                    Text(thread.title).font(MousseType.headline).foregroundStyle(MousseColor.text).lineLimit(1)
+                    HStack(spacing: 4) {
+                        if state?.working == true {
+                            Spinner(size: 10, color: MousseColor.running)
+                            Text("Working").foregroundStyle(MousseColor.running)
+                            if !computerName.isEmpty { Text("·").foregroundStyle(MousseColor.textMuted) }
+                        }
+                        if !computerName.isEmpty { Text(computerName).foregroundStyle(MousseColor.textSecondary).lineLimit(1) }
+                    }
+                    .font(MousseType.caption)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
+            }
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
+                // An empty thread shows these controls inline; after its first message they live here.
+                if let settings, let state, !isEmpty(state) {
+                    ThreadSettingsButton(settings: settings, state: state) { settingsOpen = true }
+                }
+                IconButton(icon: MousseIcons.folder, label: "Files") { showingFiles = true }
+            }
+        }
+        .task(id: thread.id) {
+            composer = core.composer(sessions, computer: computer, thread: thread.id)
+            media = core.media(sessions, computer: computer, thread: thread.id)
+            do {
+                let reader = try core.thread(sessions, computer: computer, thread: thread.id)
+                watcher = reader
+                settings = ThreadSettings(controls: reader.controls(), computer: computer)
+                defer { reader.stop() }
+                await withTaskCancellationHandler {
+                    var next = reader.current()
+                    while !Task.isCancelled {
+                        state = next
+                        next = await reader.next(after: next.revision)
+                    }
+                } onCancel: {
+                    reader.stop()
+                }
+            } catch {
+                failed = true
+            }
+        }
+    }
+
+    private var transcript: some View {
         ScrollViewReader { scroll in
             List {
                 if let state {
@@ -57,9 +170,6 @@ struct ThreadView: View {
                         .plainRow(top: 8)
                     }
                     if !state.loaded && state.failure == nil { TranscriptSkeleton().plainRow() }
-                    if state.loaded && state.messages.isEmpty && outgoing.isEmpty && !state.hasEarlier && state.requests.isEmpty {
-                        StateView(icon: MousseIcons.chat, title: "No messages", message: "Send a message to start.").plainRow()
-                    }
                     if state.hasEarlier {
                         HStack {
                             Spacer()
@@ -151,83 +261,12 @@ struct ThreadView: View {
             .onChange(of: state?.viewingHistory) { history in
                 if history == false { scroll.scrollTo("latest-message", anchor: .bottom) }
             }
-        }
-        .onChange(of: confirmed) { _ in confirmOutgoing() }
-        .onChange(of: outbox?.revision) { _ in confirmOutgoing() }
-        .task(id: state?.revision) {
-            // Replies are parsed off the main thread ahead of drawing, newest first.
-            guard let messages = state?.messages else { return }
-            await MarkdownCache.warm(messages.reversed().lazy.filter { $0.role == "assistant" }.prefix(80).map(\.text))
-        }
-        .task(id: composer.map(ObjectIdentifier.init)) {
-            if let composer {
-                await watchOutbox(composer) { outbox = $0 }
-            }
-        }
-        .safeAreaInset(edge: .bottom) {
-            if let composer, let state, state.loaded {
-                let controls = watcher?.controls()
-                ThreadComposer(
-                    composer: composer,
-                    working: state.working,
-                    controls: controls,
-                    runId: state.runId,
-                    onFocusChange: { composing = $0 },
-                    settings: state,
-                    computer: computer,
-                    newThread: newThread
-                )
-            }
-        }
-        .background {
-            NavigationLink(isActive: $showingFiles) {
-                WorkspaceFilesView(workspace: workspace)
-            } label: { EmptyView() }
-        }
-        .navigationTitle(thread.title)
-        .navigationBarTitleDisplayMode(.inline)
-        .mousseDetailBar()
-        // A link in it opens over it; Back comes back (ThreadLinks.swift).
-        .opensThreadLinks(sessions: sessions, computer: computer)
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                VStack(spacing: 1) {
-                    Text(thread.title).font(MousseType.headline).foregroundStyle(MousseColor.text).lineLimit(1)
-                    HStack(spacing: 4) {
-                        if state?.working == true {
-                            Spinner(size: 10, color: MousseColor.running)
-                            Text("Working").foregroundStyle(MousseColor.running)
-                            if !computerName.isEmpty { Text("·").foregroundStyle(MousseColor.textMuted) }
-                        }
-                        if !computerName.isEmpty { Text(computerName).foregroundStyle(MousseColor.textSecondary).lineLimit(1) }
-                    }
-                    .font(MousseType.caption)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isHeader)
-            }
-            ToolbarItem(placement: .navigationBarTrailing) {
-                IconButton(icon: MousseIcons.folder, label: "Files") { showingFiles = true }
-            }
-        }
-        .task(id: thread.id) {
-            composer = core.composer(sessions, computer: computer, thread: thread.id)
-            media = core.media(sessions, computer: computer, thread: thread.id)
-            do {
-                let reader = try core.thread(sessions, computer: computer, thread: thread.id)
-                watcher = reader
-                defer { reader.stop() }
-                await withTaskCancellationHandler {
-                    var next = reader.current()
-                    while !Task.isCancelled {
-                        state = next
-                        next = await reader.next(after: next.revision)
-                    }
-                } onCancel: {
-                    reader.stop()
-                }
-            } catch {
-                failed = true
+            .onAppear {
+                // Back from the welcome (the first message went), or opened on a loaded thread: start at the end.
+                guard state?.loaded == true else { return }
+                scroll.scrollTo("latest-message", anchor: .bottom)
+                positioned = true
+                settleUntil = Date().addingTimeInterval(3)
             }
         }
     }

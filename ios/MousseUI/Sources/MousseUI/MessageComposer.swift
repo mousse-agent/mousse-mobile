@@ -1,14 +1,18 @@
 import SwiftUI
 
-/// Desktop's composer on a phone: one raised, rounded field that grows with the text, holding the caller's controls.
-/// `top` sits above the text (attachments waiting to go, a quoted reply), `leading` before it (attach), `trailing` after
-/// it (emoji, the microphone, a steer pill), then `action` (send or stop), and `bottom` under it all (the thread's model,
-/// effort and access). Focusing it runs desktop's rim glint once.
+/// Desktop's composer on a phone, laid out as WhatsApp's: one raised, rounded field that grows only with the text (up to
+/// `maxLines`), and the round `action` (send, stop or done) outside it on the right, as its own circle. `top` sits above
+/// the text (attachments waiting to go, a quoted reply), `leading` before it (emoji), `trailing` after it (attach, the
+/// microphone, a steer pill) and `bottom` under it (the listening bar while dictating). With no leading item the text
+/// starts 16pt in. Focusing it runs desktop's rim glint once.
 public struct MessageComposer<Top: View, Leading: View, Trailing: View, Action: View, Bottom: View>: View {
     @Binding var text: String
     let focused: FocusState<Bool>.Binding
     let enabled: Bool
     let placeholder: String
+    let maxLines: Int
+    /// A hardware keyboard's Escape in the field; returns whether it was used (closing a `/` or `@` list).
+    let onEscape: (() -> Bool)?
     let top: Top
     let leading: Leading
     let trailing: Trailing
@@ -19,7 +23,7 @@ public struct MessageComposer<Top: View, Leading: View, Trailing: View, Action: 
     @MotionStill private var still
 
     public init(text: Binding<String>, focused: FocusState<Bool>.Binding, enabled: Bool = true,
-                placeholder: String = "Message",
+                placeholder: String = "Message", maxLines: Int = 6, onEscape: (() -> Bool)? = nil,
                 @ViewBuilder top: () -> Top, @ViewBuilder leading: () -> Leading,
                 @ViewBuilder trailing: () -> Trailing, @ViewBuilder action: () -> Action,
                 @ViewBuilder bottom: () -> Bottom) {
@@ -27,6 +31,8 @@ public struct MessageComposer<Top: View, Leading: View, Trailing: View, Action: 
         self.focused = focused
         self.enabled = enabled
         self.placeholder = placeholder
+        self.maxLines = maxLines
+        self.onEscape = onEscape
         self.top = top()
         self.leading = leading()
         self.trailing = trailing()
@@ -35,18 +41,31 @@ public struct MessageComposer<Top: View, Leading: View, Trailing: View, Action: 
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
-            top
-            HStack(alignment: .bottom, spacing: 0) {
-                leading
-                field
-                trailing
-                action
+        let shape = RoundedRectangle(cornerRadius: MousseTokens.radiusComposer, style: .continuous)
+        HStack(alignment: .bottom, spacing: MousseTokens.composerGap) {
+            VStack(spacing: 0) {
+                top
+                // One line is the circle's height: the icons' targets sit in the rounded ends, the text between them.
+                HStack(alignment: .bottom, spacing: 0) {
+                    if Leading.self == EmptyView.self {
+                        Color.clear.frame(width: MousseTokens.space4, height: 1)
+                    } else {
+                        HStack(spacing: 0) { leading }.frame(minHeight: MousseTokens.touch)
+                    }
+                    field
+                    if Trailing.self == EmptyView.self {
+                        Color.clear.frame(width: MousseTokens.space3, height: 1)
+                    } else {
+                        HStack(spacing: 0) { trailing }.frame(minHeight: MousseTokens.touch)
+                    }
+                }
+                bottom
             }
-            .padding(4)
-            bottom
+            .frame(maxWidth: .infinity)
+            .clipShape(shape)
+            .lit(shape, kind: .composer, glintAt: glintAt)
+            action
         }
-        .lit(RoundedRectangle(cornerRadius: MousseTokens.radiusComposer, style: .continuous), kind: .composer, glintAt: glintAt)
         .onChange(of: focused.wrappedValue) { isFocused in
             guard isFocused && !still else { return }
             var snap = Transaction()
@@ -59,27 +78,92 @@ public struct MessageComposer<Top: View, Leading: View, Trailing: View, Action: 
     }
 
     @ViewBuilder private var field: some View {
+        let prompt = Text(placeholder).foregroundColor(MousseColor.placeholder)
         Group {
             if #available(iOS 16, *) {
-                TextField(placeholder, text: $text, axis: .vertical).lineLimit(1...6)
+                TextField("", text: $text, prompt: prompt, axis: .vertical).lineLimit(1...max(1, maxLines))
             } else {
-                TextField(placeholder, text: $text)
+                TextField("", text: $text, prompt: prompt)
             }
         }
         .focused(focused)
         .font(MousseType.body)
         .foregroundStyle(MousseColor.text)
         .tint(MousseColor.accent)
+        .textInputAutocapitalization(.sentences)
+        .escapeKey(onEscape)
         .padding(.vertical, 12)
-        .frame(minHeight: 44)
+        .frame(minHeight: MousseTokens.touch)
         .disabled(!enabled)
         .accessibilityLabel(placeholder)
     }
 }
 
-/// What the round button at the composer's end does.
+private extension View {
+    /// Escape on a hardware keyboard (iOS 17 and later).
+    @ViewBuilder func escapeKey(_ handle: (() -> Bool)?) -> some View {
+        if #available(iOS 17, *), let handle {
+            onKeyPress(.escape) { handle() ? .handled : .ignored }
+        } else {
+            self
+        }
+    }
+}
+
+/// How long a composer tool takes to step aside for the text, or to come back.
+public let tuckDuration: Double = 0.18
+
+/// A composer tool that steps aside for the text: while `hidden` it fades out and slides `slide` towards the trailing
+/// side while its width folds to `rest`, in `tuckDuration` with an ease-out, and comes back the same way. Under Reduce
+/// Motion it changes at once. A hidden tool leaves the accessibility tree and takes no taps; the caller also turns its
+/// button off.
+public struct Tucked<Content: View>: View {
+    let hidden: Bool
+    let slide: CGFloat
+    let rest: CGFloat
+    let content: Content
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The tool's own width, measured once it is drawn.
+    @State private var natural: CGFloat?
+
+    public init(hidden: Bool, slide: CGFloat = 16, rest: CGFloat = 0, @ViewBuilder content: () -> Content) {
+        self.hidden = hidden
+        self.slide = slide
+        self.rest = rest
+        self.content = content()
+    }
+
+    public var body: some View {
+        content
+            .fixedSize()
+            .background(GeometryReader { proxy in
+                Color.clear.preference(key: TuckedWidthKey.self, value: proxy.size.width)
+            })
+            .opacity(hidden ? 0 : 1)
+            // Gone before it has moved far, so it never sits over the text that takes its place.
+            .animation(reduceMotion ? nil : .easeOut(duration: tuckDuration * 0.6), value: hidden)
+            .offset(x: hidden ? slide : 0)
+            .frame(width: width, alignment: .leading)
+            .onPreferenceChange(TuckedWidthKey.self) { natural = $0 }
+            .animation(reduceMotion ? nil : .timingCurve(0, 0, 0.2, 1, duration: tuckDuration), value: hidden)
+            .allowsHitTesting(!hidden)
+            .accessibilityHidden(hidden)
+    }
+
+    private var width: CGFloat? {
+        guard let natural else { return hidden ? rest : nil }
+        return hidden ? min(rest, natural) : natural
+    }
+}
+
+private struct TuckedWidthKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+/// What the round button beside the composer does.
 public enum SendButtonKind {
-    case send, queue, retry, stop
+    case send, queue, retry, stop, done
 
     public var label: String {
         switch self {
@@ -87,13 +171,16 @@ public enum SendButtonKind {
         case .queue: return "Queue message"
         case .retry: return "Retry"
         case .stop: return "Stop"
+        case .done: return "Done"
         }
     }
 }
 
-/// Desktop's round send button. Empty, it is a quiet neutral circle; once there is something to send it is the accent
-/// gradient lit like desktop's (a sheen from the top, a light top edge, a dark bottom edge and a soft accent glow). Stop,
-/// while a turn runs and nothing is typed, is a neutral circle with the accent's square.
+/// Desktop's round send button as WhatsApp's circle beside the field, at the field's height. Empty, it is a quiet raised
+/// circle lit like the field; once there is something to send it is the accent gradient lit like desktop's (a sheen from
+/// the top, a light top edge, a dark bottom edge and a soft accent glow). Stop, while a turn runs and nothing is typed,
+/// is the raised circle with the accent's square. Done, while dictating, is desktop's recorder Done: the text colour
+/// with a check.
 public struct SendButton: View {
     let kind: SendButtonKind
     let ready: Bool
@@ -108,7 +195,7 @@ public struct SendButton: View {
     }
 
     public var body: some View {
-        let filled = ready && kind != .stop
+        let filled = ready && kind != .stop && kind != .done
         Button(action: action) {
             ZStack {
                 if filled {
@@ -121,23 +208,26 @@ public struct SendButton: View {
                     // The inset light along the top and the shade along the bottom (--ui-specular-accent).
                     EdgeArc(from: 200, to: 340).stroke(MousseColor.sendEdgeTop, lineWidth: 1)
                     EdgeArc(from: 20, to: 160).stroke(MousseColor.sendEdgeBottom, lineWidth: 1)
+                } else if kind == .done {
+                    Circle().fill(busy ? MousseColor.text.opacity(0.12) : MousseColor.text)
                 } else {
-                    Circle().fill(MousseColor.pressed)
+                    Color.clear.lit(Circle(), kind: .composer)
                 }
                 if busy {
                     Spinner(size: 16, color: filled ? MousseColor.onAccent : MousseColor.textSecondary)
                 } else if kind == .stop {
                     // Desktop's square fills about a third of the circle.
-                    IconView(icon: MousseIcons.stop, size: 30, color: ready ? MousseColor.accentText : MousseColor.textMuted)
+                    IconView(icon: MousseIcons.stop, size: 38, color: ready ? MousseColor.accentText : MousseColor.textMuted)
+                } else if kind == .done {
+                    IconView(icon: MousseIcons.check, size: 20, color: MousseColor.raised, weight: 2.4)
                 } else {
-                    IconView(icon: kind == .retry ? MousseIcons.refresh : MousseIcons.send, size: 19,
+                    IconView(icon: kind == .retry ? MousseIcons.refresh : MousseIcons.send, size: 21,
                              color: filled ? MousseColor.onAccent : MousseColor.textMuted.opacity(ready ? 1 : 0.7),
                              weight: 2.2)
                 }
             }
-            .frame(width: MousseTokens.sendButton, height: MousseTokens.sendButton)
-            .frame(width: 44, height: 44)
-            .contentShape(Rectangle())
+            .frame(width: MousseTokens.sendCircle, height: MousseTokens.sendCircle)
+            .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .disabled(!ready || busy)

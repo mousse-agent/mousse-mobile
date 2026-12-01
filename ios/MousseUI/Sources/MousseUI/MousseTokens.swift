@@ -12,12 +12,14 @@ public enum MousseTokens {
     public static let radiusControl: CGFloat = 10
     public static let radiusCard: CGFloat = 12
     public static let radiusBubble: CGFloat = 16
-    public static let radiusComposer: CGFloat = 18
+    public static let radiusComposer: CGFloat = 24
     public static let radiusSheet: CGFloat = 22
     public static let radiusCode: CGFloat = 8
     public static let touch: CGFloat = 48
     public static let iconButton: CGFloat = 40
     public static let sendButton: CGFloat = 36
+    public static let sendCircle: CGFloat = 48
+    public static let composerGap: CGFloat = 4
     public static let faceList: CGFloat = 40
     public static let faceHeader: CGFloat = 32
     public static let faceMessage: CGFloat = 28

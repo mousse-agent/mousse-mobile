@@ -15,12 +15,14 @@ object MousseTokens {
     val radiusControl = 10.dp
     val radiusCard = 12.dp
     val radiusBubble = 16.dp
-    val radiusComposer = 18.dp
+    val radiusComposer = 24.dp
     val radiusSheet = 22.dp
     val radiusCode = 8.dp
     val touch = 48.dp
     val iconButton = 40.dp
     val sendButton = 36.dp
+    val sendCircle = 48.dp
+    val composerGap = 4.dp
     val faceList = 40.dp
     val faceHeader = 32.dp
     val faceMessage = 28.dp

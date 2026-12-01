@@ -37,10 +37,13 @@ struct PickedFile {
     let size: UInt64
 }
 
-/// Desktop's composer on a phone (MessageComposer): the paperclip, the field and send in one raised, rounded field that
-/// grows with the text, send turning into Stop while a turn runs. `safeAreaInset` keeps it directly on the keyboard. The
-/// paperclip opens Photos, Camera and Files. Below the field sit `/` and the thread's model, effort and access when the
-/// computer offers them.
+/// Desktop's composer on a phone, laid out as WhatsApp's (MessageComposer): one line, the emoji button at its start,
+/// the paperclip and the microphone at its end, and the round send button beside it, turning into Stop while a turn runs
+/// and into Done while dictating. `safeAreaInset` keeps it directly on the keyboard. Once the keyboard is up and the
+/// first letter is typed, emoji and the microphone step aside for the text; they come back when the field is emptied.
+/// The paperclip opens Photos, Camera and Files. `/` at the start of a message lists the computer's commands and skills,
+/// `/` after a space or a line break its skills, and `@` its skills and files; in a bot chat `@` lists the other bots
+/// to tag (`mentionBots`). The thread's model, effort and access live in its title bar's controls.
 struct ThreadComposer: View {
     let composer: MobileComposer
     let working: Bool
@@ -49,20 +52,29 @@ struct ThreadComposer: View {
     var enabled = true
     var photoLimit = 16
     var onFocusChange: (Bool) -> Void = { _ in }
-    var settings: MobileConversation?
     var computer = ""
     /// Opens the new-thread sheet, for `/new`; the command is left out without it.
     var newThread: (() -> Void)? = nil
+    var placeholder = "Message"
+    /// A model or access change is on its way: sends wait for it.
+    var settingsSaving = false
+    /// A bot chat's other bots, for `@`.
+    var mentionBots: BotMentionFeed? = nil
+    /// Gets the draft's length as it changes (an empty thread's mark fills with it).
+    var onDraft: ((Int) -> Void)? = nil
     @FocusState private var messageFocused: Bool
     @State private var commands: ComposerCommands?
     @State private var listShowing = false
+    @StateObject private var bots = BotMentions()
+    @State private var botListShowing = false
+    /// The keyboard is on screen (a hardware keyboard's bar counts).
+    @State private var keyboardShown = false
     /// Where the composer's top is on screen, for the room the list has above it.
     @State private var composerTop: CGFloat = 0
     @Environment(\.verticalSizeClass) private var verticalSize
     /// Typing in landscape on an iPhone leaves no room above the composer (the navigation bar covers it), so the list
     /// takes the control row's place inside the composer instead.
     private var listInside: Bool { verticalSize == .compact }
-    @State private var savingSettings = false
     @State private var text = ""
     @State private var photos: [MobilePhoto] = []
     @State private var files: [PickedFile] = []
@@ -103,7 +115,18 @@ struct ThreadComposer: View {
     private var noWords: Bool {
         (commands?.skill(in: text)?.text ?? text).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
-    private var ready: Bool { enabled && !savingSettings && !sending && !listening && (pending || !noWords || attached) }
+    private var ready: Bool { enabled && !settingsSaving && !sending && !listening && (pending || !noWords || attached) }
+    /// Typing with the keyboard up: emoji and the microphone step aside so the text has the room (not while the emoji
+    /// panel is open, where the button is the way back to the keyboard).
+    private var typing: Bool { messageFocused && keyboardShown && !text.isEmpty && !emojiOpen && !listening }
+
+    /// Closes a `/` or `@` list until the next keystroke; says whether one was open.
+    private func closeLists() -> Bool {
+        let open = listShowing || botListShowing
+        commands?.dismiss()
+        bots.dismiss()
+        return open
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -116,8 +139,11 @@ struct ThreadComposer: View {
             // Recent is read when the panel opens, so it doesn't move under the finger while picking.
             recentPicks = EmojiRecents().load()
         }
-        // The keyboard came back for the message field (a tap on it): the panel gives way.
-        .onChange(of: messageFocused) { focused in if focused { emojiOpen = false } }
+        // The keyboard came back for the message field (a tap on it): the panel gives way. Leaving the field closes a
+        // `/` or `@` list until the next keystroke.
+        .onChange(of: messageFocused) { focused in
+            if focused { emojiOpen = false } else { _ = closeLists() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
             guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
             let screen = UIScreen.main.bounds.height
@@ -125,6 +151,10 @@ struct ThreadComposer: View {
                 .safeAreaInsets.bottom ?? 0
             let height = screen - frame.minY - home
             if height > 100 { keyboardHeights[verticalSize == .compact] = height }
+            keyboardShown = frame.minY < screen - 1 && frame.height > 0
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboardShown = false
         }
     }
 
@@ -152,7 +182,7 @@ struct ThreadComposer: View {
     private var composerBody: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let notice {
-                Text(notice).font(MousseType.footnote).foregroundStyle(MousseColor.danger).padding(.leading, 6)
+                Text(notice).font(MousseType.footnote).foregroundStyle(MousseColor.danger).padding(.leading, 10)
             }
             if let message = dictation.message {
                 DictationNote(message: message, settings: dictation.settingsNeeded,
@@ -166,9 +196,12 @@ struct ThreadComposer: View {
                     Button("Discard pending message") { discarding = true }
                         .font(MousseType.footnote).foregroundStyle(MousseColor.danger).frame(minHeight: 44)
                 }
+                .padding(.leading, 4)
             }
-            MessageComposer(text: $text, focused: $messageFocused, enabled: !locked && !listening) {
-                if listInside { commandList(room: nil).padding([.horizontal, .top], 4) }
+            MessageComposer(text: $text, focused: $messageFocused, enabled: !locked && !listening, placeholder: placeholder,
+                            // Escape on a hardware keyboard closes a `/` or `@` list, as on desktop.
+                            onEscape: closeLists) {
+                if listInside { lists(room: nil).padding([.horizontal, .top], 4) }
                 if attached {
                     AttachmentRow {
                         ForEach(photos, id: \.path) { photo in
@@ -186,15 +219,8 @@ struct ThreadComposer: View {
                     }
                 }
             } leading: {
-                if photoLimit > 0 {
-                    IconButton(icon: MousseIcons.paperclip, label: "Attach") { attaching = true }
-                        .disabled(locked)
-                        .opacity(locked ? 0.4 : 1)
-                } else {
-                    Spacer().frame(width: 12)
-                }
-            } trailing: {
-                if !listening {
+                // Emoji at the start, as WhatsApp's; folded away it leaves the text its usual margin.
+                Tucked(hidden: typing || listening, slide: 12, rest: MousseTokens.space4) {
                     IconButton(icon: emojiOpen ? MousseIcons.keyboard : MousseIcons.smile,
                                label: emojiOpen ? "Keyboard" : "Emoji") {
                         if emojiOpen {
@@ -205,36 +231,43 @@ struct ThreadComposer: View {
                             emojiOpen = true
                         }
                     }
-                    .disabled(locked)
+                    .disabled(locked || typing || listening)
                     .opacity(locked ? 0.4 : 1)
-                    MicButton(listening: false, enabled: !locked) { startDictation() }
                 }
+            } trailing: {
                 if canSteer {
                     Button("Steer") { steer() }
-                        .font(MousseType.subhead).foregroundStyle(savingSettings || sending ? MousseColor.textMuted : MousseColor.accentText)
+                        .font(MousseType.subhead).foregroundStyle(settingsSaving || sending ? MousseColor.textMuted : MousseColor.accentText)
                         .padding(.horizontal, 12).padding(.vertical, 7)
                         .background(MousseColor.accentTint, in: Capsule())
                         .frame(minHeight: 44)
-                        .disabled(savingSettings || sending)
+                        .padding(.trailing, 2)
+                        .disabled(settingsSaving || sending)
+                }
+                if photoLimit > 0 && !listening {
+                    IconButton(icon: MousseIcons.paperclip, label: "Attach") { attaching = true }
+                        .disabled(locked)
+                        .opacity(locked ? 0.4 : 1)
+                }
+                if listening {
+                    // The dictated text keeps clear of the rounded end.
+                    Color.clear.frame(width: MousseTokens.space3, height: 1)
+                } else {
+                    Tucked(hidden: typing) {
+                        MicButton(listening: false, enabled: !locked && !typing) { startDictation() }
+                    }
                 }
             } action: {
-                SendButton(kind: pending ? .retry : stopping ? .stop : working ? .queue : .send,
-                           ready: stopping ? !sending : ready, busy: sending) {
-                    if stopping { stop() } else { send() }
+                SendButton(kind: listening ? .done : pending ? .retry : stopping ? .stop : working ? .queue : .send,
+                           ready: listening ? true : stopping ? !sending : ready,
+                           busy: listening ? dictation.finishing : sending) {
+                    if listening { dictation.finish() } else if stopping { stop() } else { send() }
                 }
             } bottom: {
-                // While dictating, desktop's recorder takes the controls' place: the time, the wave, Cancel and Done.
+                // While dictating, desktop's recorder fills the field's bottom line: the time, the wave and Cancel; Done
+                // is the round button.
                 if listening {
-                    DictationListeningBar(dictation: dictation).padding(.horizontal, 4).padding(.bottom, 4)
-                } else if let controls, let settings, !(listInside && listShowing) {
-                    HStack(alignment: .top, spacing: 0) {
-                        if let commands {
-                            ComposerCommandButton(commands: commands, enabled: enabled && !sending && !pending)
-                        }
-                        ComposerSettings(controls: controls, state: settings, computer: computer,
-                                         enabled: enabled && !sending && !pending, saving: $savingSettings)
-                    }
-                    .padding(.horizontal, 4).padding(.bottom, 2)
+                    DictationListeningBar(dictation: dictation).padding(.trailing, 2)
                 }
             }
             .sheet(isPresented: $attaching, onDismiss: {
@@ -255,7 +288,7 @@ struct ThreadComposer: View {
                 Task { await add(urls, allowed) }
             }
         }
-        .padding(.horizontal, MousseTokens.space3)
+        .padding(.horizontal, MousseTokens.space2)
         .padding(.top, 6)
         .padding(.bottom, MousseTokens.space2)
         // The list hangs above the composer from a line along its top, over the transcript, so the field and keyboard
@@ -267,9 +300,9 @@ struct ThreadComposer: View {
                 })
                 .overlay(alignment: .bottom) {
                 if !listInside {
-                    commandList(room: roomAbove)
+                    lists(room: roomAbove)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, MousseTokens.space3)
+                        .padding(.horizontal, MousseTokens.space2)
                         .padding(.bottom, 2)
                 }
             }
@@ -277,13 +310,20 @@ struct ThreadComposer: View {
         // Opaque down to the screen's edge, so the transcript never shows under the composer or the home indicator.
         .background(MousseColor.canvas.ignoresSafeArea(.container, edges: .bottom))
         .onChange(of: messageFocused, perform: onFocusChange)
-        .onAppear { pending = composer.hasPending() }
+        .onAppear {
+            pending = composer.hasPending()
+            onDraft?(text.count)
+        }
         .task(id: controls.map(ObjectIdentifier.init)) {
-            if let controls, settings != nil, commands?.controls !== controls {
+            if let controls, commands?.controls !== controls {
                 commands = ComposerCommands(controls: controls, computer: computer, canStartThread: newThread != nil)
             }
         }
-        .onChange(of: text) { _ in commands?.typed() }
+        .onChange(of: text) { value in
+            commands?.typed()
+            bots.typed()
+            onDraft?(value.count)
+        }
         .onChange(of: dictation.listening) { now in
             if now { emojiOpen = false }
             if now { heardInto = text } else if let base = heardInto { text = base; heardInto = nil }
@@ -414,24 +454,6 @@ struct ThreadComposer: View {
         files = []
     }
 
-    @ViewBuilder private var field: some View {
-        Group {
-            if #available(iOS 16, *) {
-                TextField("Message", text: $text, axis: .vertical).lineLimit(1...6)
-            } else {
-                TextField("Message", text: $text)
-            }
-        }
-        .focused($messageFocused)
-        .font(MousseType.body)
-        .foregroundStyle(MousseColor.text)
-        .tint(MousseColor.accent)
-        .padding(.vertical, 12)
-        .frame(minHeight: 44)
-        .disabled(locked)
-        .accessibilityLabel("Message")
-    }
-
     /// The room between the composer's top and the navigation bar.
     private var roomAbove: CGFloat? {
         guard composerTop > 0 else { return nil }
@@ -439,6 +461,20 @@ struct ThreadComposer: View {
             .flatMap(\.windows).first { $0.isKeyWindow }
         let navigationBar: CGFloat = 44
         return composerTop - (window?.safeAreaInsets.top ?? 47) - navigationBar - 8
+    }
+
+    /// The lists above the field: the `/` and `@` list of a thread, or a bot chat's `@` list of bots to tag.
+    private func lists(room: CGFloat?) -> some View {
+        VStack(spacing: 0) {
+            commandList(room: room)
+            if let mentionBots, enabled, !pending {
+                BotMentionList(mentions: bots, text: $text, feed: mentionBots, onShowing: { botListShowing = $0 },
+                               room: room) { edited in
+                    text = edited
+                    messageFocused = true
+                }
+            }
+        }
     }
 
     /// The `/` and `@` list, or the hint for a picked command, when the thread's computer offers them.
@@ -490,14 +526,16 @@ struct ThreadComposer: View {
     }
 
     private func send() {
-        let message: String
+        let typed: String
         if pending || attached {
-            message = text
+            typed = text
         } else if let instead = runCommand(text) {
-            message = instead
+            typed = instead
         } else {
             return
         }
+        // A bot picked from the `@` list goes as desktop's tag.
+        let message = mentionBots == nil ? typed : bots.expand(typed)
         // A picked skill is written `@name`; it goes with the message as its skill, as on desktop.
         let skill = pending ? nil : commands?.skill(in: message)
         sending = true
@@ -518,6 +556,7 @@ struct ThreadComposer: View {
                 notice = reply.reason ?? failure.label
             } else {
                 text = ""
+                bots.sent()
                 dropAttachments()
             }
         }
@@ -652,7 +691,7 @@ struct OutgoingMessage: View {
         VStack(alignment: .trailing, spacing: 4) {
             if !row.text.isEmpty || photosLeft > 0 || row.files > 0 {
                 VStack(alignment: .leading, spacing: 6) {
-                    if !row.text.isEmpty { Text(row.text).font(MousseType.body).foregroundStyle(MousseColor.text) }
+                    if !row.text.isEmpty { Text(plainBotTags(text: row.text)).font(MousseType.body).foregroundStyle(MousseColor.text) }
                     if photosLeft > 0 {
                         HStack(spacing: 6) {
                             IconView(icon: MousseIcons.image, size: 16, color: MousseColor.textSecondary)

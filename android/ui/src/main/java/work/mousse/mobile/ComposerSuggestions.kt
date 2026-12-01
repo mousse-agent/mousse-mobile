@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -66,6 +67,8 @@ data class Suggestion(
     val badge: String? = null,
     /** The icon tile's colour; the accent when null. */
     val tint: Color? = null,
+    /** Drawn in the icon tile's place, such as a bot's face. */
+    val art: (@Composable () -> Unit)? = null,
 )
 
 /** A titled run of rows; a null title shows the rows without a heading. */
@@ -152,7 +155,9 @@ private fun SuggestionRow(item: Suggestion, pick: () -> Unit) {
             .padding(horizontal = MousseTokens.space3, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconTile(item.icon, item.tint ?: c.accentText, size = 36.dp)
+        val art = item.art
+        if (art != null) Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) { art() }
+        else IconTile(item.icon, item.tint ?: c.accentText, size = 36.dp)
         Spacer(Modifier.width(MousseTokens.space3))
         Column(Modifier.weight(1f)) {
             Text(
@@ -203,30 +208,6 @@ fun ComposerHint(item: Suggestion, onDismiss: () -> Unit, modifier: Modifier = M
             style = Mousse.type.footnote, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
         )
         IconButton(MousseIcons.close, "Remove ${item.title}", onDismiss, iconSize = 15.dp)
-    }
-}
-
-/**
- * A small button for a composer's control row that opens a suggestion list, such as `/` for commands, so nobody has
- * to find the key. Shown pressed while its list is open.
- */
-@Composable
-fun ComposerListButton(icon: MousseIcon, label: String, open: Boolean, onClick: () -> Unit, enabled: Boolean = true) {
-    val c = Mousse.colors
-    Box(
-        Modifier.heightIn(min = MousseTokens.touch)
-            .clip(MousseShapes.pill)
-            .clickable(enabled = enabled, role = Role.Button, onClickLabel = label, onClick = onClick)
-            .semantics { contentDescription = label; selected = open }
-            .padding(horizontal = 6.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            Modifier.clip(MousseShapes.pill).background(if (open) c.accentTint else Color.Transparent).padding(4.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(icon, if (open) c.accentText else c.textSecondary.fade(if (enabled) 1f else 0.5f), size = 18.dp)
-        }
     }
 }
 

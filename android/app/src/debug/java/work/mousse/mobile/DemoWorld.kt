@@ -422,6 +422,8 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
             post(if (skill == null) text else "[$skill] $text", photos.size, files.size)
         override suspend fun send(text: String, photos: List<MobilePhoto>) = post(text, photos.size, 0)
         private suspend fun post(text: String, photos: Int, files: Int): MobileSendResult {
+            // What would go to the computer, for checking a walk (a bot tag's wire form, say) with logcat.
+            android.util.Log.i("MousseDemo", "sent: $text")
             val key = "demo-${++sent}"
             val row = MobileOutgoing(key, text, photos.toUInt(), files.toUInt(), emptyList(), MobileOutgoingStatus.SENDING, listOf(key), null)
             outbox.update { MobileOutbox(it.revision + 1u, it.rows + row) }

@@ -62,21 +62,32 @@ export const plan = [
   { name: "thread-approval", route: "studio/thread/t-approval" },
   { name: "thread-failed", route: "studio/thread/t-failed" },
   { name: "thread-stopped", route: "studio/thread/t-stopped" },
-  { name: "thread-empty", route: "studio/thread/t-empty" },
+  // A new thread: the animated mark drawing itself in, the welcome line and the thread's controls inline.
+  { name: "thread-empty", route: "studio/thread/t-empty", steps: [{ record: { name: "welcome", seconds: 4 } }] },
+  { name: "welcome-model", route: "studio/thread/t-empty", steps: [{ tap: "^Model, ", settle: 1000 }] },
   // Rows Mousse, a bot and another agent wrote with the user's role: quiet notice lines and labelled bubbles, never
-  // the person's own; then the command's output opened in place. Its composer shows the model's default effort.
+  // the person's own; then the command's output opened in place. Its title-bar controls show the model's default effort.
   { name: "thread-notices", route: "studio/thread/t-notices" },
   { name: "thread-notice-open", route: "studio/thread/t-notices", steps: [{ tap: "^Notice from Mousse: Command", settle: 1000 }] },
   { name: "thread-long", route: "studio/thread/t-long" },
   { name: "thread-loading", route: "laptop/thread/t-loading" },
   { name: "thread-offline", route: "studio/thread/t-offline" },
   { name: "thread-files", route: "studio/thread/t-files", settle: 1800 },
-  { name: "composer-keyboard", route: "studio/thread/t-markdown", steps: [{ tap: "^Message$", settle: 1200 }, { type: "Looks good, ship it" }] },
-  { name: "model-picker", route: "studio/thread/t-markdown", steps: [{ tap: "^Model", settle: 1200 }] },
+  // The one-line composer: idle, focused with the keyboard, then typing, when emoji and the mic step aside.
+  { name: "composer-idle", route: "studio/thread/t-markdown" },
+  {
+    name: "composer-keyboard", route: "studio/thread/t-markdown",
+    steps: [{ tap: "^Message$", settle: 1200 }, { shot: "focused" }, { record: { name: "tuck", seconds: 3, steps: [{ type: "Looks good, ship it" }] } }],
+  },
+  // The title bar's controls: the sheet, then each section open.
+  { name: "controls", route: "studio/thread/t-markdown", steps: [{ tap: "^Thread controls", settle: 1200 }] },
+  { name: "controls-model", route: "studio/thread/t-markdown", steps: [{ tap: "^Thread controls", settle: 1200 }, { tap: "^Model, ", settle: 900 }] },
+  { name: "controls-effort", route: "studio/thread/t-markdown", steps: [{ tap: "^Thread controls", settle: 1200 }, { tap: "^Effort, ", settle: 900 }] },
+  { name: "controls-access", route: "studio/thread/t-markdown", steps: [{ tap: "^Thread controls", settle: 1200 }, { tap: "^Access, ", settle: 900 }] },
   { name: "slash-list", route: "studio/thread/t-markdown", steps: [{ tap: "^Message$", settle: 1200 }, { type: "/" }, { wait: 600 }] },
   { name: "slash-filter", route: "studio/thread/t-markdown", steps: [{ tap: "^Message$", settle: 1200 }, { type: "/st" }, { wait: 600 }] },
-  { name: "slash-button", route: "studio/thread/t-running", steps: [{ tap: "^Commands and skills$", settle: 1000 }] },
-  { name: "slash-hint", route: "studio/thread/t-running", steps: [{ tap: "^Commands and skills$", settle: 1000 }, { tap: "^/steer", settle: 1000 }] },
+  { name: "slash-skills", route: "studio/thread/t-markdown", steps: [{ tap: "^Message$", settle: 1200 }, { type: "check this /" }, { wait: 600 }] },
+  { name: "slash-hint", route: "studio/thread/t-running", steps: [{ tap: "^Message$", settle: 1200 }, { type: "/ste" }, { wait: 600 }, { tap: "^/steer", settle: 1000 }] },
   { name: "mention", route: "studio/thread/t-markdown", steps: [{ tap: "^Message$", settle: 1200 }, { type: "@" }, { wait: 900 }] },
   { name: "attach", route: "studio/thread/t-markdown", steps: [{ tap: "^Attach$", settle: 1500 }] },
   { name: "attach-refused", route: "laptop/thread/t-markdown", steps: [{ tap: "^Attach$", settle: 1500 }] },
@@ -84,7 +95,9 @@ export const plan = [
   // The composer's emoji panel in the keyboard's place, then its search with the keyboard under a short panel.
   { name: "composer-emoji", route: "studio/thread/t-markdown", steps: [{ tap: "^Emoji$", settle: 1500 }, { shot: "panel" }, { tap: "^Search emoji$", settle: 1200 }, { type: "fire" }] },
   // Dictation in the composer on the demo's fake recognizer: the words stream in, then Done keeps them.
-  { name: "composer-listening", route: "studio/thread/t-markdown", steps: [{ tap: "^Dictate$", settle: 2000 }, { shot: "listening" }, { tap: "^Done$", settle: 1500 }] },
+  { name: "composer-listening", route: "studio/thread/t-markdown", steps: [{ tap: "^Dictate$", settle: 2000 }, { shot: "listening" }, { record: { name: "wave", seconds: 3 } }, { tap: "^Done$", settle: 1500 }] },
+  // A bot chat's `@`: the owner's other bots, to tag as desktop does.
+  { name: "bot-mention", route: "studio/bot/b-plusie", steps: [{ tap: "^Message Plusie$", settle: 1200 }, { type: "ask @" }, { wait: 800 }] },
   { name: "files", route: "studio/thread/t-markdown", steps: [{ tap: "^Files$", settle: 1000 }] },
   { name: "file-text", route: "studio/thread/t-markdown", steps: [{ tap: "^Files$", settle: 1000 }, { tap: "^README\\.md$", settle: 1000 }] },
   {
@@ -102,7 +115,7 @@ export const plan = [
       record: {
         name: "send", seconds: 4,
         steps: [
-          { tap: "^Message$", settle: 1000 },
+          { tap: "^Message Scout$", settle: 1000 },
           { type: "Anything urgent today?" },
           { shot: "keyboard" },
           { tap: "^Send$" },

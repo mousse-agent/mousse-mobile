@@ -60,6 +60,13 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.MutableIntState
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -107,6 +114,7 @@ import uniffi.mousse_mobile_core.MobilePhoto
 import uniffi.mousse_mobile_core.MobileThreadActions
 import uniffi.mousse_mobile_core.MobileThreadMedia
 import uniffi.mousse_mobile_core.fileRefusal
+import uniffi.mousse_mobile_core.plainBotTags
 import uniffi.mousse_mobile_core.setSendTracing
 import uniffi.mousse_mobile_core.slashQuery
 import uniffi.mousse_mobile_core.visibleOutgoing
@@ -117,10 +125,13 @@ private const val remoteFilesRefusal = "That isn’t a picture. Attach it with F
 internal class PickedFile(val file: MobileFile, val size: Long)
 
 /**
- * Desktop's composer on a phone (MessageComposer): the paperclip, the field and send in one raised, rounded field that
- * grows with the text, send turning into Stop while a turn runs. It sits directly on the keyboard. The paperclip opens
- * Photos, Camera and Files. Below the field sit `/` and the thread's model, effort and access when the computer offers
- * them.
+ * Desktop's composer on a phone, laid out as WhatsApp's (MessageComposer): one line, the emoji button at its start,
+ * the paperclip and the microphone at its end, and the round send button beside it, turning into Stop while a turn
+ * runs and into Done while dictating. It sits directly on the keyboard. Once the keyboard is up and the first letter is
+ * typed, emoji and the microphone step aside for the text; they come back when the field is emptied. The paperclip opens
+ * Photos, Camera and Files. `/` at the start of a message lists the computer's commands and skills, `/` after a space
+ * or a line break its skills, and `@` its skills and files; in a bot chat `@` lists the other bots to tag
+ * ([mentionBots]). The thread's model, effort and access live in its title bar's controls.
  */
 @Composable
 internal fun ThreadComposer(
@@ -130,17 +141,26 @@ internal fun ThreadComposer(
     runId: String? = null,
     enabled: Boolean = true,
     photoLimit: Int = 16,
-    settings: MobileConversation? = null,
     computer: String = "",
     newThread: (() -> Unit)? = null,
+    placeholder: String = "Message",
+    /** A model or access change is on its way: sends wait for it. */
+    settingsSaving: Boolean = false,
+    /** A bot chat's other bots, for `@`. */
+    mentionBots: BotMentionFeed? = null,
+    /** Gets the draft's length as it changes (an empty thread's mark fills with it). */
+    draft: MutableIntState? = null,
 ) {
     val c = Mousse.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var field by remember(composer) { mutableStateOf(TextFieldValue("")) }
     val text = field.text
-    val commands = if (controls != null && settings != null) rememberComposerCommands(controls, computer, newThread != null) else null
+    SideEffect { draft?.intValue = text.length }
+    val commands = if (controls != null) rememberComposerCommands(controls, computer, newThread != null) else null
+    val bots = if (mentionBots != null) remember(composer) { BotMentions() } else null
     val focus = remember { FocusRequester() }
+    var messageFocused by remember { mutableStateOf(false) }
     // Dictation (the phone's own recognizer): what is heard streams into the field where the caret was, the final
     // text replaces it, and Cancel puts the field back as it was.
     var heardInto by remember(composer) { mutableStateOf<TextFieldValue?>(null) }
@@ -191,7 +211,6 @@ internal fun ThreadComposer(
     var attaching by remember(composer) { mutableStateOf(false) }
     var policy by remember(composer) { mutableStateOf<MobileFilePolicy?>(null) }
     var pending by remember(composer) { mutableStateOf(composer.hasPending()) }
-    var savingSettings by remember(composer) { mutableStateOf(false) }
     var sending by remember(composer) { mutableStateOf(false) }
     var notice by remember(composer) { mutableStateOf<String?>(null) }
     var discarding by remember(composer) { mutableStateOf(false) }
@@ -315,7 +334,18 @@ internal fun ThreadComposer(
         !listening && commands?.command(text) == null
     // As on desktop, a picked skill needs words to go with it.
     val words = commands?.skillIn(text)?.second ?: text
-    val ready = enabled && !savingSettings && !sending && !listening && (pending || words.isNotBlank() || attached)
+    val ready = enabled && !settingsSaving && !sending && !listening && (pending || words.isNotBlank() || attached)
+    // Typing with the keyboard up: emoji and the microphone step aside so the text has the room (not while the emoji
+    // panel is open, where the button is the way back to the keyboard).
+    val typing = messageFocused && keyboardShown && text.isNotEmpty() && !emojiOpen && !listening
+    // A `/` or `@` list is showing: Back and Escape close it until the next keystroke.
+    val listShowing = !locked && (commands?.view(field)?.let { it is CommandView.Slash || it is CommandView.Mention } == true ||
+        bots?.query(field) != null)
+    fun closeLists() {
+        commands?.dismiss()
+        bots?.dismiss()
+    }
+    BackHandler(enabled = listShowing) { closeLists() }
 
     fun steer(draft: String = text) {
         val run = runId ?: return
@@ -373,7 +403,9 @@ internal fun ThreadComposer(
     }
 
     fun send() {
-        val message = if (pending || attached) text else runCommand(text) ?: return
+        val typed = if (pending || attached) text else runCommand(text) ?: return
+        // A bot picked from the `@` list goes as desktop's tag.
+        val message = bots?.expand(typed) ?: typed
         // A picked skill is written `@name`; it goes with the message as its skill, as on desktop.
         val skill = if (pending) null else commands?.skillIn(message)
         sending = true
@@ -391,6 +423,7 @@ internal fun ThreadComposer(
                 notice = result.reason ?: failure?.label
                 if (failure == null) {
                     field = TextFieldValue("")
+                    bots?.sent()
                     dropAttachments()
                 }
             } finally {
@@ -409,14 +442,14 @@ internal fun ThreadComposer(
     ) {
     Column(
         Modifier.fillMaxWidth()
-            .padding(start = MousseTokens.space3, end = MousseTokens.space3, top = 6.dp, bottom = MousseTokens.space2),
+            .padding(start = MousseTokens.space2, end = MousseTokens.space2, top = 6.dp, bottom = MousseTokens.space2),
     ) {
         notice?.let {
-            Text(it, style = Mousse.type.footnote, color = c.danger, modifier = Modifier.padding(start = 6.dp, bottom = 6.dp))
+            Text(it, style = Mousse.type.footnote, color = c.danger, modifier = Modifier.padding(start = 10.dp, bottom = 6.dp))
         }
         dictation.message?.let { DictationNote(it, dictation.settingsNeeded, dictation::openSettings, dictation::dismissMessage) }
         if (enabled && pending && !sending) {
-            Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(MousseIcons.alert, c.warning, size = 16.dp)
                 Spacer(Modifier.width(6.dp))
                 Text("Not sent yet", style = Mousse.type.footnote, color = c.textSecondary, modifier = Modifier.weight(1f))
@@ -440,18 +473,38 @@ internal fun ThreadComposer(
                 onHintDismiss = { field = it },
             )
         }
+        if (bots != null && mentionBots != null && enabled && !pending) {
+            BotMentionList(bots, field, mentionBots) { edited ->
+                field = edited
+                focus.requestFocus()
+            }
+        }
         MessageComposer(
             // Focus coming to the message field from elsewhere (such as the emoji search) closes the panel; the
             // keyboard stays up then, so the keyboard rule below doesn't see it.
-            modifier = Modifier.onFocusChanged { if (it.hasFocus) emojiOpen = false },
+            modifier = Modifier.onFocusChanged {
+                messageFocused = it.hasFocus
+                if (it.hasFocus) emojiOpen = false
+            },
             value = field,
             onValueChange = {
-                if (it.text != field.text) commands?.typed()
+                if (it.text != field.text) {
+                    commands?.typed()
+                    bots?.typed()
+                }
                 field = it
             },
             // The field waits while dictation writes into it.
             enabled = !locked && !listening,
+            placeholder = placeholder,
             focusRequester = focus,
+            // Escape on a hardware keyboard closes a `/` or `@` list, as on desktop.
+            textModifier = Modifier.onPreviewKeyEvent { event ->
+                if (listShowing && event.key == Key.Escape && event.type == KeyEventType.KeyDown) {
+                    closeLists()
+                    true
+                } else false
+            },
             top = if (!attached) null else {
                 {
                     AttachmentRow {
@@ -467,11 +520,9 @@ internal fun ThreadComposer(
                     }
                 }
             },
-            leading = if (photoLimit > 0) {
-                { IconButton(MousseIcons.paperclip, "Attach", { attaching = true }, enabled = !locked) }
-            } else null,
-            trailing = {
-                if (!listening) {
+            leading = {
+                // Emoji at the start, as WhatsApp's; folded away it leaves the text its usual margin.
+                Tucked(typing || listening, slide = 12.dp, rest = MousseTokens.space4) {
                     IconButton(
                         if (emojiOpen) MousseIcons.keyboard else MousseIcons.smile,
                         if (emojiOpen) "Keyboard" else "Emoji",
@@ -485,53 +536,58 @@ internal fun ThreadComposer(
                                 emojiOpen = true
                             }
                         },
-                        enabled = !locked,
+                        enabled = !locked && !typing && !listening,
                     )
-                    MicButton(listening = false, onClick = dictation::start, enabled = !locked)
                 }
+            },
+            trailing = {
                 if (canSteer) {
-                    Box(Modifier.heightIn(min = MousseTokens.touch), contentAlignment = Alignment.Center) {
+                    Box(Modifier.heightIn(min = MousseTokens.touch).padding(end = 2.dp), contentAlignment = Alignment.Center) {
                         Text(
                             "Steer",
                             style = Mousse.type.subhead,
-                            color = if (savingSettings || sending) c.textMuted else c.accentText,
+                            color = if (settingsSaving || sending) c.textMuted else c.accentText,
                             modifier = Modifier.clip(MousseShapes.pill).background(c.accentTint)
-                                .clickable(enabled = !savingSettings && !sending, role = Role.Button) { steer() }
+                                .clickable(enabled = !settingsSaving && !sending, role = Role.Button) { steer() }
                                 .padding(horizontal = 12.dp, vertical = 7.dp),
                         )
                     }
+                }
+                if (photoLimit > 0 && !listening) {
+                    IconButton(MousseIcons.paperclip, "Attach", { attaching = true }, enabled = !locked)
+                }
+                if (!listening) {
+                    Tucked(typing) { MicButton(listening = false, onClick = dictation::start, enabled = !locked && !typing) }
                 }
             },
             action = {
                 SendButton(
                     kind = when {
+                        listening -> SendButtonKind.Done
                         pending -> SendButtonKind.Retry
                         stopping -> SendButtonKind.Stop
                         working -> SendButtonKind.Queue
                         else -> SendButtonKind.Send
                     },
-                    ready = if (stopping) !sending else ready,
-                    busy = sending,
-                    onClick = { if (stopping) stop() else send() },
+                    ready = when {
+                        listening -> true
+                        stopping -> !sending
+                        else -> ready
+                    },
+                    busy = if (listening) dictation.finishing else sending,
+                    onClick = {
+                        when {
+                            listening -> dictation.finish()
+                            stopping -> stop()
+                            else -> send()
+                        }
+                    },
                 )
             },
-            // While dictating, desktop's recorder takes the controls' place: the time, the wave, Cancel and Done.
+            // While dictating, desktop's recorder fills the field's line: the time, the wave and Cancel; Done is the
+            // round button.
             bottom = if (listening) {
-                { DictationListeningBar(dictation, Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp)) }
-            } else if (controls != null && settings != null) {
-                {
-                    // Typing in landscape leaves only a strip above the keyboard, so these fold away. They fold by size
-                    // and stay composed, so a sheet they opened keeps its search field's focus.
-                    val folded = typingInLandscape()
-                    Box(if (folded) Modifier.height(0.dp).clipToBounds().clearAndSetSemantics { } else Modifier) {
-                        ComposerSettings(controls, settings, computer, enabled && !sending && !pending, savingSettings, { savingSettings = it }) {
-                            if (commands != null) {
-                                ComposerListButton(MousseIcons.slash, "Commands and skills", commands.browsing != null,
-                                    { commands.toggleBrowsing() }, enabled = enabled && !sending && !pending)
-                            }
-                        }
-                    }
-                }
+                { DictationListeningBar(dictation, Modifier.padding(end = 2.dp)) }
             } else null,
         )
     }
@@ -753,7 +809,7 @@ internal fun OutgoingMessage(row: MobileOutgoing, ownerTint: Boolean = false) {
                 .background(if (ownerTint) c.ownerBubble else c.bubble)
                 .padding(horizontal = 14.dp, vertical = 10.dp),
         ) {
-            if (row.text.isNotEmpty()) Text(row.text, style = Mousse.type.body, color = c.text)
+            if (row.text.isNotEmpty()) Text(plainBotTags(row.text), style = Mousse.type.body, color = c.text)
             if (photosLeft > 0u) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = if (row.text.isNotEmpty()) 6.dp else 0.dp)) {
                 Icon(MousseIcons.image, c.textSecondary, size = 16.dp)
                 Spacer(Modifier.width(6.dp))
