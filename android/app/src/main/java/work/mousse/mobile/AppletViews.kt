@@ -248,10 +248,18 @@ private fun appletWebView(context: Context, html: String, report: (MobileAppletE
     web.setBackgroundColor(AndroidColor.TRANSPARENT)
     web.isVerticalScrollBarEnabled = false
     web.webViewClient = object : WebViewClient() {
+        // The page itself is the one load let through: it arrives as a data: URL, once, for the main frame.
+        private var pageLoaded = false
+
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
 
-        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse =
-            WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            if (!pageLoaded && request.isForMainFrame && request.url.scheme == "data") {
+                pageLoaded = true
+                return null
+            }
+            return WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+        }
 
         // A page that crashes its renderer only loses itself, never the app.
         @RequiresApi(26)
