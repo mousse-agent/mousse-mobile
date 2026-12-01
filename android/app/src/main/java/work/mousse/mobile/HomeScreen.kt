@@ -125,6 +125,7 @@ internal fun HomeScreen(
         save = { it.toList() }, restore = { it.toMutableStateList() },
     )) { start.stack.toMutableStateList() }
     var creating by rememberSaveable { mutableStateOf(start.newThread) }
+    var creatingIn by rememberSaveable { mutableStateOf(start.newProject) }
     // Each screen keeps its own saved state (filter, search, scroll) while screens open over it; a closed one's goes.
     val screens = rememberSaveableStateHolder()
     val top = stack.lastOrNull()?.let(Above::parse)
@@ -138,7 +139,7 @@ internal fun HomeScreen(
     }
 
     if (creating) {
-        NewThreadFlow(view, home, start.newProject, dismiss = { creating = false }) { computer, thread ->
+        NewThreadFlow(view, home, creatingIn, dismiss = { creating = false }) { computer, thread ->
             creating = false
             open(Above.Thread(computer, thread.id, thread.title))
         }
@@ -162,9 +163,17 @@ internal fun HomeScreen(
         screens.SaveableStateProvider(shown?.route ?: "home") {
             CompositionLocalProvider(LocalHomeWrites provides writes) {
                 when (shown) {
-                    null -> HomeTabs(view, home, tab, { tab = it }, start, open, openThread, newThread = { creating = true })
-                    is Above.Thread -> ThreadScreen(sessions, shown.computer, shown.id, shown.title,
-                        view.computers.firstOrNull { it.id == shown.computer }?.status(), back)
+                    null -> HomeTabs(view, home, tab, { tab = it }, start, open, openThread,
+                        newThread = { creatingIn = null; creating = true })
+                    // A thread link in it opens that thread over it; Back comes back (ThreadLinks.kt). A new thread from
+                    // it starts in the same project, asking where only when more than one computer has it.
+                    is Above.Thread -> ThreadLinkHost(sessions, shown.computer) {
+                        ThreadScreen(sessions, shown.computer, shown.id, shown.title,
+                            view.computers.firstOrNull { it.id == shown.computer }?.status(), back, newThread = {
+                                creatingIn = view.threads.firstOrNull { it.computer == shown.computer && it.id == shown.id }?.projectKey
+                                creating = true
+                            })
+                    }
                     is Above.Bot -> BotsScreen(sessions, shown.computer,
                         view.computers.firstOrNull { it.id == shown.computer }?.name.orEmpty(), shown.id, shown.name, back) {}
                     Above.Settings -> SettingsScreen(sessions, view, back, pair) { open(Above.Computer(it)) }

@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,7 +50,13 @@ internal fun NewThreadFlow(
 ) {
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
-    var chosen by remember { mutableStateOf(startProject) }
+    // Opened for a project (a thread's own, or a route): ask where only when two or more connected computers have it.
+    var chosen by remember {
+        mutableStateOf(startProject?.takeIf { key ->
+            val places = if (key == NO_PROJECT) view.anywhere else view.projects.firstOrNull { it.key == key }?.places.orEmpty()
+            places.count { it.available } > 1
+        })
+    }
     var creating by remember { mutableStateOf<MobileProjectPlace?>(null) }
     var failure by remember { mutableStateOf<String?>(null) }
     val several = view.computers.size > 1
@@ -79,6 +86,9 @@ internal fun NewThreadFlow(
             }
         }
     }
+
+    // With one such computer it starts there at once, as picking the project does; with none it says so.
+    LaunchedEffect(Unit) { if (startProject != null && chosen == null) pick(startProject) }
 
     val step = chosen
     if (step == null) {
