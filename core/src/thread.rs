@@ -402,8 +402,10 @@ fn message(value: &Value) -> Result<MobileMessage, RpcError> {
                 !(line.starts_with("[Attached files: ") && line.ends_with(']'))
             })
             .collect::<Vec<_>>()
-            .join("
-");
+            .join(
+                "
+",
+            );
         shown_text.trim_end()
     } else {
         text

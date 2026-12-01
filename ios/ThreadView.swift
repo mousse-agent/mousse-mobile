@@ -257,7 +257,7 @@ struct ThreadView: View {
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
             // Your messages in a row sit close together, as in a chat.
-            .padding(.leading, 48).padding(.top, messageGap(grouped: index > 0 && rows[index - 1].role == "user")).padding(.bottom, 2)
+            .padding(.leading, 48).padding(.top, messageGap(grouped: ownMessage(row) && index > 0 && ownMessage(rows[index - 1]))).padding(.bottom, 2)
         case "assistant":
             VStack(alignment: .leading, spacing: 8) {
                 if !text.isEmpty { MarkdownView(text: text, streaming: streaming).textSelection(.enabled) }
@@ -510,3 +510,6 @@ private struct TranscriptSkeleton: View {
         .accessibilityLabel("Loading conversation…")
     }
 }
+
+/// A message the person typed: not a notice from Mousse, nor one an agent or a bot sent.
+private func ownMessage(_ row: MobileMessage) -> Bool { row.role == "user" && row.notice == nil && row.sender == nil }
