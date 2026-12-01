@@ -12,6 +12,7 @@ struct ComponentGallery: View {
     private static let parts = [
         Part(id: "buttons", title: "Buttons"), Part(id: "icons", title: "Icon buttons and icons"),
         Part(id: "fields", title: "Text and search fields"), Part(id: "status", title: "Status chips and marks"),
+        Part(id: "links", title: "Link chips"),
         Part(id: "lists", title: "Lists"), Part(id: "states", title: "States and loading"),
         Part(id: "progress", title: "Progress"), Part(id: "surfaces", title: "Lit surfaces"),
         Part(id: "composer", title: "Composer"), Part(id: "suggestions", title: "Composer suggestions"),
@@ -81,6 +82,7 @@ struct ComponentGallery: View {
         case "icons": icons
         case "fields": fields
         case "status": statuses
+        case "links": linkChips
         case "lists": lists
         case "states": states
         case "progress": progress
@@ -160,6 +162,24 @@ struct ComponentGallery: View {
             MousseField(label: "Disabled") { TextField("", text: .constant("Can’t change this")) }.disabled(true)
             SearchField(label: "Search threads", text: $search)
             SearchField(label: "Search threads", text: $searching)
+        }
+        .plainRow()
+    }
+
+    /// Links in a message as chips (LinkChip): a thread with its state, one the phone can't open, a bot, a computer-only link.
+    @ViewBuilder private var linkChips: some View {
+        let looks = [
+            LinkChipLook(icon: MousseIcons.chat, label: "Fix flaky pairing test", status: "Working", tone: .running),
+            LinkChipLook(icon: MousseIcons.chat, label: "Pick a chart library", status: "Needs you", tone: .needsYou),
+            LinkChipLook(icon: MousseIcons.chat, label: "Upgrade Gradle to 9", status: "Failed", tone: .danger),
+            LinkChipLook(icon: MousseIcons.chat, label: "A very long thread title that keeps going past the chip's width", status: "Done", tone: .success),
+            LinkChipLook(icon: MousseIcons.lock, label: "Plusie’s run", status: "Can’t open here", quiet: true),
+            LinkChipLook(icon: MousseIcons.offline, label: "Nightly build", status: "Offline", quiet: true),
+            LinkChipLook(icon: MousseIcons.bot, label: "Plusie"),
+            LinkChipLook(icon: MousseIcons.computer, label: "Mousse Plus sign-up", status: "On computer", quiet: true),
+        ]
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(looks.indices, id: \.self) { index in LinkChip(look: looks[index], href: "mousse://thread/t-running") {} }
         }
         .plainRow()
     }

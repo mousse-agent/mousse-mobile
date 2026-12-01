@@ -19,6 +19,9 @@ mod records;
 #[path = "thread_media.rs"]
 mod thread_media;
 pub use thread_media::*;
+#[path = "thread_peek.rs"]
+mod thread_peek;
+pub use thread_peek::*;
 pub(crate) mod rpc;
 #[path = "send.rs"]
 mod send;

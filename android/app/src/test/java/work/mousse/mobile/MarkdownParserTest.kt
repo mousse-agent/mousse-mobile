@@ -53,6 +53,18 @@ class MarkdownParserTest {
             Triple("see https://x.y/z.", "see https://x.y/z.", listOf(MdSpan(4, 17, MdStyle.Link, "https://x.y/z"))),
             Triple("(https://a.b/c_(d))", "(https://a.b/c_(d))", listOf(MdSpan(1, 18, MdStyle.Link, "https://a.b/c_(d)"))),
             Triple("a https:// b and xhttps://a.b", "a https:// b and xhttps://a.b", emptyList()),
+            // Mousse addresses: bare, in <...>, or a link's target; the address in a link's own words is not a second link.
+            Triple("open mousse://thread/t-1.", "open mousse://thread/t-1.", listOf(MdSpan(5, 24, MdStyle.Link, "mousse://thread/t-1"))),
+            Triple("<mousse://bot/b-1> hi", "mousse://bot/b-1 hi", listOf(MdSpan(0, 16, MdStyle.Link, "mousse://bot/b-1"))),
+            Triple("[Pair fix](mousse://thread/t-1)", "Pair fix", listOf(MdSpan(0, 8, MdStyle.Link, "mousse://thread/t-1"))),
+            Triple("[mousse://thread/t-1](mousse://thread/t-1)", "mousse://thread/t-1", listOf(MdSpan(0, 19, MdStyle.Link, "mousse://thread/t-1"))),
+            Triple("`mousse://thread/t-1`", "mousse://thread/t-1", listOf(MdSpan(0, 19, MdStyle.Code))),
+            Triple("xmousse://thread/t-1 and mousse://thread/t-ü and mousse://", "xmousse://thread/t-1 and mousse://thread/t-ü and mousse://", emptyList()),
+            // A pairing link counts only as a Markdown link, where someone chose to make it one.
+            Triple("a mousse://pair#T1 or <mousse://pair#T1>", "a mousse://pair#T1 or <mousse://pair#T1>", emptyList()),
+            Triple("[Pair](mousse://pair#T1)", "Pair", listOf(MdSpan(0, 4, MdStyle.Link, "mousse://pair#T1"))),
+            Triple("(mousse://thread/t-1)s", "(mousse://thread/t-1)s", listOf(MdSpan(1, 20, MdStyle.Link, "mousse://thread/t-1"))),
+            Triple("a_mousse://thread/t-1", "a_mousse://thread/t-1", emptyList()),
         )
         for ((input, text, spans) in cases) {
             val parsed = parseInline(input)

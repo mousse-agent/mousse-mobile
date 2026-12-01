@@ -85,8 +85,11 @@ struct HomeView: View {
     let sessions: MobileSessions
     let pair: () -> Void
     var start = HomeStart()
+    /// Opens pairing with a pairing link tapped in a message.
+    var pairLink: (URL) -> Void = { _ in }
     @Environment(\.coreObjects) private var core
     @State private var model: HomeModel?
+    @State private var opener: LinkOpener?
     @State private var failed = false
 
     var body: some View {
@@ -103,16 +106,23 @@ struct HomeView: View {
             }
         }
         .navigationViewStyle(.stack)
+        // Links in any text, and links from outside the app, open over the screen they came from (MessageLinks.swift).
+        .environment(\.linkOpener, opener)
         .onAppear {
             Speed.coldStartMark("home shown")
             guard model == nil, !failed else { return }
-            do { model = HomeModel(home: try core.home(sessions)) } catch { failed = true }
+            do {
+                let model = HomeModel(home: try core.home(sessions))
+                self.model = model
+                opener = LinkOpener(links: core.links(sessions), model: model, sessions: sessions, pair: pair, pairWith: pairLink)
+            } catch { failed = true }
         }
         // On the navigation view, not its root: pushing a thread doesn't stop the watch.
         .task(id: model.map(ObjectIdentifier.init)) { await model?.watch() }
         .onDisappear {
             model?.home.stop()
             model = nil
+            opener = nil
         }
     }
 }
@@ -248,6 +258,8 @@ private struct HomeScreen: View {
     @State private var query = ""
     @State private var filter: String
     @State private var selected: [String]
+    @State private var notice: LinkNotice?
+    @Environment(\.linkOpener) private var opener
 
     init(model: HomeModel, sessions: MobileSessions, pair: @escaping () -> Void, start: HomeStart) {
         self.model = model
@@ -306,6 +318,12 @@ private struct HomeScreen: View {
                       then: shown == start.stack.first ? Array(start.stack.dropFirst()) : [])
         })
         .newThreadSheet($asking, model: model) { above = $0 }
+        // A link from outside the app, also one that started it, opens here once the home is up.
+        .onReceive(LinkInbox.shared.$pending) { link in
+            guard let link, let opener, LinkInbox.shared.take(link) else { return }
+            opener.open(link, from: nil, push: { above = $0 }, say: { notice = $0 })
+        }
+        .linkNotice($notice)
     }
 
     private func openThread(_ row: MobileHomeThread) {

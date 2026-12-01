@@ -26,7 +26,9 @@ import java.io.File
 import uniffi.mousse_mobile_core.IdentityException
 import uniffi.mousse_mobile_core.InvitationArrival
 import uniffi.mousse_mobile_core.MobilePairing
+import uniffi.mousse_mobile_core.MobileLinkKind
 import uniffi.mousse_mobile_core.MobileSessions
+import uniffi.mousse_mobile_core.parseMousseLink
 
 class MainActivity : ComponentActivity() {
     private val identity by lazy { runCatching { openMobileIdentity(this) } }
@@ -70,7 +72,9 @@ class MainActivity : ComponentActivity() {
         sessions?.let { lifecycle.addObserver(SessionSignals(this, it)) }
         showingPairing = savedInstanceState?.getBoolean("showingPairing") == true
         pairing = screen
-        receiveLink(intent)
+        // A link is used once: Android hands the first intent back when the app is recreated or opened from Recents.
+        val replayed = savedInstanceState != null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (!replayed) receiveLink(intent)
         setContent {
             MousseApp(screen, sessions, showingPairing, { showingPairing = it })
         }
@@ -91,12 +95,25 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    /**
+     * A `mousse://` link opened from outside the app (a browser, notes, another chat), also from a cold start. A pairing
+     * link opens pairing, which asks before anything is joined. A thread or bot link waits in [LinkInbox] until the home
+     * is up, then opens there; anything the core doesn't read as a Mousse address is dropped. A link only navigates.
+     */
     private fun receiveLink(intent: Intent) {
-        val link = intent.data ?: return
-        if (intent.action == Intent.ACTION_VIEW && link.scheme == "mousse" && link.host == "pair") {
-            intent.data = null
-            showingPairing = true
-            pairing?.preview(link.toString(), InvitationArrival.LINK_OR_PASTE)
+        val data = intent.data ?: return
+        if (intent.action != Intent.ACTION_VIEW || !data.scheme.equals("mousse", ignoreCase = true)) return
+        intent.data = null
+        val link = parseMousseLink(data.toString()) ?: return
+        when (link.kind) {
+            MobileLinkKind.PAIR -> {
+                showingPairing = true
+                pairing?.preview(link.href, InvitationArrival.LINK_OR_PASTE)
+            }
+            else -> {
+                if (pairing?.busy != true) showingPairing = false
+                LinkInbox.post(link)
+            }
         }
     }
 }
@@ -157,7 +174,10 @@ internal fun MousseApp(
                     }
                     home == null -> StateView(MousseIcons.alert, "Couldn’t open the home.", tone = Tone.Danger)
                     else -> homeState.SaveableStateProvider("home") {
-                        HomeScreen(sessions, home, writes, pair = { setShowingPairing(true) }, start = start)
+                        HomeScreen(sessions, home, writes, pair = { setShowingPairing(true) }, start = start, pairLink = { link ->
+                            pairing.preview(link, InvitationArrival.LINK_OR_PASTE)
+                            setShowingPairing(true)
+                        })
                     }
                 }
                 SheetLayer(sheets)

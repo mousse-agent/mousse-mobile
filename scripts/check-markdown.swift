@@ -57,6 +57,18 @@ struct MarkdownCheck {
             ("see https://x.y/z.", "see https://x.y/z.", [MdSpan(start: 4, end: 17, style: .link, url: "https://x.y/z")]),
             ("(https://a.b/c_(d))", "(https://a.b/c_(d))", [MdSpan(start: 1, end: 18, style: .link, url: "https://a.b/c_(d)")]),
             ("a https:// b and xhttps://a.b", "a https:// b and xhttps://a.b", []),
+            // Mousse addresses: bare, in <...>, or a link's target; the address in a link's own words is not a second link.
+            ("open mousse://thread/t-1.", "open mousse://thread/t-1.", [MdSpan(start: 5, end: 24, style: .link, url: "mousse://thread/t-1")]),
+            ("<mousse://bot/b-1> hi", "mousse://bot/b-1 hi", [MdSpan(start: 0, end: 16, style: .link, url: "mousse://bot/b-1")]),
+            ("[Pair fix](mousse://thread/t-1)", "Pair fix", [MdSpan(start: 0, end: 8, style: .link, url: "mousse://thread/t-1")]),
+            ("[mousse://thread/t-1](mousse://thread/t-1)", "mousse://thread/t-1", [MdSpan(start: 0, end: 19, style: .link, url: "mousse://thread/t-1")]),
+            ("`mousse://thread/t-1`", "mousse://thread/t-1", [MdSpan(start: 0, end: 19, style: .code)]),
+            ("xmousse://thread/t-1 and mousse://thread/t-\u{fc} and mousse://", "xmousse://thread/t-1 and mousse://thread/t-\u{fc} and mousse://", []),
+            // A pairing link counts only as a Markdown link, where someone chose to make it one.
+            ("a mousse://pair#T1 or <mousse://pair#T1>", "a mousse://pair#T1 or <mousse://pair#T1>", []),
+            ("[Pair](mousse://pair#T1)", "Pair", [MdSpan(start: 0, end: 4, style: .link, url: "mousse://pair#T1")]),
+            ("(mousse://thread/t-1)s", "(mousse://thread/t-1)s", [MdSpan(start: 1, end: 20, style: .link, url: "mousse://thread/t-1")]),
+            ("a_mousse://thread/t-1", "a_mousse://thread/t-1", []),
         ]
         for (input, text, spans) in inline {
             let parsed = parseInline(input)

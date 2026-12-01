@@ -43,6 +43,17 @@ export const plan = [
   { name: "pairing-waiting", route: "pairing/waiting" },
   { name: "pairing-failed", route: "pairing/failed" },
   { name: "thread-markdown", route: "studio/thread/t-markdown", steps: [{ shot: "latest" }, { swipe: "down" }] },
+  // mousse:// links as chips (MessageLinks.kt): every kind in one reply, a hidden thread opening over it, a thread
+  // the phone can't read saying why, and a bot mention opening its chat.
+  {
+    name: "thread-links", route: "studio/thread/t-links",
+    steps: [
+      { wait: 900 }, { shot: "chips" },
+      { tap: "^Release 0.1.3 test build", settle: 1500 }, { shot: "opened" }, { back: true },
+      { tap: "^Plusie.s run", settle: 1000 }, { shot: "cant-open" }, { back: true },
+      { tap: "^Plusie$", settle: 1500 },
+    ],
+  },
   {
     name: "thread-running", route: "studio/thread/t-running",
     steps: [{ record: { name: "working", seconds: 3 } }],

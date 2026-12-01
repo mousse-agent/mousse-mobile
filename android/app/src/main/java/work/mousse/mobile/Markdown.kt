@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import uniffi.mousse_mobile_core.parseMousseLink
 import kotlinx.coroutines.withContext
 
 /**
@@ -126,9 +127,9 @@ internal fun Markdown(
     val blocks = rememberBlocks(text)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         for (block in blocks) when (block) {
-            is MdBlock.Paragraph -> Text(inline(block.text), style = style, color = color)
-            is MdBlock.Heading -> Text(
-                inline(block.text),
+            is MdBlock.Paragraph -> InlineText(block.text, style, color)
+            is MdBlock.Heading -> InlineText(
+                block.text,
                 style = style.copy(
                     fontSize = when (block.level) { 1 -> 21.sp; 2 -> 19.sp; 3 -> 17.sp; else -> style.fontSize },
                     lineHeight = when (block.level) { 1 -> 27.sp; 2 -> 25.sp; else -> style.lineHeight },
@@ -143,10 +144,10 @@ internal fun Markdown(
                     else -> Text(block.marker, style = style, color = Mousse.colors.textMuted,
                         modifier = Modifier.width(if (block.marker == "•") 18.dp else 26.dp))
                 }
-                Text(
-                    inline(block.text), style = style,
-                    color = if (block.marker == "[x]") Mousse.colors.textSecondary else color,
-                    modifier = Modifier.weight(1f),
+                InlineText(
+                    block.text, style,
+                    if (block.marker == "[x]") Mousse.colors.textSecondary else color,
+                    Modifier.weight(1f),
                 )
             }
             is MdBlock.Code -> CodeBlock(block.language, block.code, highlighted = !streaming || block !== blocks.last())
@@ -192,10 +193,16 @@ internal fun inline(source: String): AnnotatedString {
                 MdStyle.Code -> addStyle(SpanStyle(fontFamily = mono, fontSize = 0.88.em, background = c.pressed, color = c.text), span.start, span.end)
                 MdStyle.Link -> {
                     val url = span.url.orEmpty()
-                    if (url.startsWith("http://") || url.startsWith("https://")) {
-                        addLink(LinkAnnotation.Url(url, TextLinkStyles(SpanStyle(color = c.accentText))), span.start, span.end)
-                    } else {
-                        addStyle(SpanStyle(color = c.accentText), span.start, span.end)
+                    val link = LinkAnnotation.Url(url, TextLinkStyles(SpanStyle(color = c.accentText)))
+                    when {
+                        url.startsWith("http://") || url.startsWith("https://") -> addLink(link, span.start, span.end)
+                        // A Mousse address the core reads is a place in the app: a chip in InlineText, and a link the
+                        // screen's UriHandler opens in the app where text has no chips (ThreadLinks.kt).
+                        url.startsWith(MOUSSE_SCHEME, ignoreCase = true) -> if (parseMousseLink(url) != null) {
+                            addStringAnnotation(MOUSSE_LINK, url, span.start, span.end)
+                            addLink(link, span.start, span.end)
+                        }
+                        else -> addStyle(SpanStyle(color = c.accentText), span.start, span.end)
                     }
                 }
             }
