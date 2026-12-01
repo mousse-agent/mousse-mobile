@@ -130,15 +130,10 @@ public struct EmojiPicker: View {
                 .disableAutocorrection(true)
                 .accessibilityLabel("Search emoji")
             if !query.isEmpty {
-                Button { query = "" } label: {
-                    IconView(icon: MousseIcons.close, size: 14, color: MousseColor.textSecondary)
-                        .frame(width: 32, height: 32).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
+                IconButton(icon: MousseIcons.close, label: "Clear search", size: 14) { query = "" }
             }
         }
-        .padding(.leading, 12).padding(.trailing, query.isEmpty ? 12 : 4)
+        .padding(.leading, 12).padding(.trailing, query.isEmpty ? 12 : 0)
         .frame(minHeight: 40)
         .background(MousseColor.pressed, in: Capsule())
     }

@@ -1,6 +1,7 @@
 //! The emoji a phone composer offers: Unicode's fully-qualified emoji (Emoji 15.1, `emoji-test.txt`) in Unicode's
 //! groups and order, without skin-tone or hair variants (as desktop), embedded once for both phones. The list is
-//! written by `scripts/generate-emoji.py`; its Unicode License v3 notice sits next to it in `emoji/`.
+//! written by `scripts/generate-emoji.py`; its Unicode License v3 notice is `assets/licenses/UNICODE-LICENSE.txt`,
+//! which both apps ship.
 //!
 //! Each phone draws emoji with its system font, so it asks only for the ones that font has: iOS by the Emoji version
 //! its OS supports ([`emoji_version_for_ios`]), Android by checking each glyph once.

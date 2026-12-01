@@ -2,8 +2,8 @@
 
 The core embeds the result (core/src/emoji/emoji.txt) and serves it to both phones. Kept: fully-qualified emoji in
 Unicode's order, without the skin-tone and hair variants (as desktop) and without the Component group, each with its
-group, name and Emoji version. The source is Unicode data under the Unicode License v3; the notice travels next to the
-generated file (core/src/emoji/UNICODE-LICENSE.txt).
+group, name and Emoji version. The source is Unicode data under the Unicode License v3; the notice is in
+assets/licenses/UNICODE-LICENSE.txt, which both apps ship.
 
     python3 scripts/generate-emoji.py                        # download the pinned source and write the file
     python3 scripts/generate-emoji.py --source emoji-test.txt  # the same from a local copy of the source
@@ -26,7 +26,7 @@ SOURCE_URL = f"https://www.unicode.org/Public/emoji/{VERSION}/emoji-test.txt"
 SOURCE_SHA256 = "d876ee249aa28eaa76cfa6dfaa702847a8d13b062aa488d465d0395ee8137ed9"
 root = Path(__file__).resolve().parents[1]
 OUT = root / "core/src/emoji/emoji.txt"
-LICENSE = root / "core/src/emoji/UNICODE-LICENSE.txt"
+LICENSE = root / "assets/licenses/UNICODE-LICENSE.txt"
 
 # Unicode's group name -> (id, title). Component holds the bare skin tones and hair parts and is left out.
 GROUPS = {
@@ -96,7 +96,7 @@ def header(body: str) -> str:
     return (
         f"# Emoji {VERSION} from Unicode's emoji-test.txt (sha256 {SOURCE_SHA256}).\n"
         "# Made by scripts/generate-emoji.py; do not edit. Unicode data under the Unicode License v3:\n"
-        "# see UNICODE-LICENSE.txt next to this file.\n"
+        "# see assets/licenses/UNICODE-LICENSE.txt, which both apps ship.\n"
         "# Lines: @<group id>\\t<title>, then <emoji>\\t<Emoji version>\\t<name>.\n"
         f"# body-sha256 {digest}\n"
     )

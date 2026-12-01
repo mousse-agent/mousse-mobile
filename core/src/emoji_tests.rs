@@ -171,9 +171,10 @@ fn search_answers_are_bounded() {
     for blank in ["", "   ", "’ : !"] {
         assert!(emoji_search(blank.into(), 10, None).is_empty(), "{blank:?}");
     }
-    // A query is cut at 64 characters: a long run of a word still finds it.
-    let long = format!("fire {}", "x".repeat(10_000));
-    assert!(emoji_search(long, 10, None).is_empty());
+    // A query is cut at 64 characters and the rest ignored. Control: the word after the cut matches nothing, so this
+    // finds "fire" only because the cut drops it.
+    let cut = format!("{}zzqx", "fire ".repeat(13));
+    assert_eq!(emoji_search(cut, 1, None)[0].name, "fire");
     let padded = format!("fire{}", " ".repeat(10_000));
     assert_eq!(emoji_search(padded, 1, None)[0].name, "fire");
 }

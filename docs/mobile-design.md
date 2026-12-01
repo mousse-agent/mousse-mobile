@@ -170,7 +170,9 @@ desktop), each with its name and Emoji version. `scripts/generate-emoji.py`
 writes it to `core/src/emoji/emoji.txt` (about 1,900 emoji, 49 KB), which the
 core embeds and serves to both phones (`emoji_groups`, `emoji_search`).
 Unicode's data is under the Unicode License v3; the notice is in
-`core/src/emoji/UNICODE-LICENSE.txt` next to it. CI has no network, so the
+`assets/licenses/UNICODE-LICENSE.txt` and travels with the apps (Android
+packs `assets/`; `scripts/build-ios.sh` copies `assets/licenses` into the
+app). CI has no network, so the
 generated file is committed and `--check` only proves it is what the script
 wrote.
 

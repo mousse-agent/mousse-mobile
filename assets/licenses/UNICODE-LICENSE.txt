@@ -1,4 +1,4 @@
-The emoji list in emoji.txt is derived from emoji-test.txt, Emoji version 15.1,
+The phone's emoji list (core/src/emoji/emoji.txt in the source) is derived from emoji-test.txt, Emoji version 15.1,
 https://www.unicode.org/Public/emoji/15.1/emoji-test.txt, which is under the
 following licence.
 
