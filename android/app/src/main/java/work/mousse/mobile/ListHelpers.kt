@@ -8,11 +8,11 @@ import uniffi.mousse_mobile_core.ComputerStatusKind
 /** The core's activity words, shown with desktop's status marks. */
 internal fun threadStatus(activity: String?): ThreadStatus? = when (activity) {
     "Working" -> ThreadStatus("Working", Tone.Running, null)
-    "Input" -> ThreadStatus("Needs you", Tone.NeedsYou, MousseIcons.question)
-    "Waiting" -> ThreadStatus("Waiting", Tone.Neutral, MousseIcons.info)
-    "Paused" -> ThreadStatus("Paused", Tone.Warning, MousseIcons.info)
-    "Done" -> ThreadStatus("Done", Tone.Success, MousseIcons.check)
-    "Failed" -> ThreadStatus("Failed", Tone.Danger, MousseIcons.alert)
+    "Input" -> ThreadStatus("Needs you", Tone.NeedsYou, MousseIcons.needsInput)
+    "Waiting" -> ThreadStatus("Waiting", Tone.Neutral, MousseIcons.waiting)
+    "Paused" -> ThreadStatus("Paused", Tone.Warning, MousseIcons.paused)
+    "Done" -> ThreadStatus("Done", Tone.Success, MousseIcons.done)
+    "Failed" -> ThreadStatus("Failed", Tone.Danger, MousseIcons.failed)
     null -> null
     else -> ThreadStatus(activity, Tone.Neutral, null)
 }

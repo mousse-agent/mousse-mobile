@@ -144,7 +144,7 @@ struct ComputerView: View {
                         }
                         ForEach(Array(reach.enumerated()), id: \.offset) { _, route in
                             HStack(spacing: MousseTokens.space3) {
-                                IconTile(icon: route.kind == "network" ? MousseIcons.computer : MousseIcons.link)
+                                IconTile(icon: reachIcon(route.kind))
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(reachWords([route]) ?? "").font(MousseType.rowTitle).foregroundStyle(MousseColor.text)
                                     Text(route.host).font(MousseType.footnote).foregroundStyle(MousseColor.textSecondary).lineLimit(1)

@@ -125,12 +125,15 @@ internal fun ComposerSettings(
         Row(verticalAlignment = Alignment.CenterVertically) {
             leading()
             val modelName = model?.label ?: selection?.id
+            // The provider's mark, as desktop's model button: the chosen model's provider, else the saved one's.
+            val mark = providerIcon(model?.instance ?: model?.provider ?: selection?.instance ?: selection?.provider, selection?.id)
             SettingButton(
                 modelName ?: "Model", modelName?.let { "Model, $it" } ?: "Model", available, { open(SettingsPicker.Model) },
-                Modifier.weight(1f, fill = false), icon = MousseIcons.sparkle, iconTint = c.accentText,
+                Modifier.weight(1f, fill = false), icon = mark, iconTint = c.text,
             )
             if (showEffort) {
-                SettingButton(effort ?: "Effort", effort?.let { "Effort, $it" } ?: "Effort", available, { open(SettingsPicker.Effort) })
+                SettingButton(effort ?: "Effort", effort?.let { "Effort, $it" } ?: "Effort", available, { open(SettingsPicker.Effort) },
+                    icon = effortIcon(selection?.effort))
             }
             val accessName = access?.let(::accessLabel)
             SettingButton(
@@ -140,7 +143,7 @@ internal fun ComposerSettings(
                     else -> accessName ?: "Access"
                 },
                 accessName?.let { "Access, $it" } ?: "Access", available, { open(SettingsPicker.Access) },
-                icon = MousseIcons.shield, iconTint = if (access == "full") c.warning else c.textSecondary,
+                icon = accessIcon(access), iconTint = if (access == "full") c.warning else c.textSecondary,
             )
         }
         if (failure != null) {
@@ -169,17 +172,19 @@ internal fun ComposerSettings(
                 val recents = if (query.isBlank()) recent.getString(computer, null).orEmpty().split('\n')
                     .mapNotNull(byKey::get) else emptyList()
                 val groups = visible.groupBy { it.providerLabel }.toSortedMap()
+                // Each provider's mark over its models, as desktop's picker: by instance, so a second account keeps its logo.
+                fun markOf(item: MobileModel) = providerIcon(item.instance ?: item.provider)
                 val selectedKey = model?.let(::modelKey)
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 480.dp).padding(top = MousseTokens.space2)) {
                     if (recents.isNotEmpty()) {
-                        item { SectionLabel("Recent") }
+                        item { SectionLabel("Recent", icon = MousseIcons.recent) }
                         items(recents) { item ->
                             val selected = selectedKey == modelKey(item)
                             ModelRow(item, selected, item.providerLabel) { saveModel(item, selection?.effort?.takeIf { selected }) }
                         }
                     }
                     for ((provider, models) in groups) {
-                        item { SectionLabel(provider) }
+                        item { SectionLabel(provider, icon = markOf(models.first())) }
                         val duplicateLabels = models.groupingBy { it.label }.eachCount()
                         items(models) { item ->
                             val selected = selectedKey == modelKey(item)
@@ -195,10 +200,10 @@ internal fun ComposerSettings(
             shown == SettingsPicker.Effort -> {
                 if (model == null || model.efforts.isEmpty()) SheetNote("This model has no effort choices.")
                 else {
-                    ChoiceRow("Default", { saveModel(model, null) }, selected = selection?.effort == null)
+                    ChoiceRow("Default", { saveModel(model, null) }, selected = selection?.effort == null, icon = effortIcon(null))
                     model.efforts.forEach { option ->
                         ChoiceRow(option.replaceFirstChar { it.uppercase() }, { saveModel(model, option) },
-                            selected = selection?.effort == option)
+                            selected = selection?.effort == option, icon = effortIcon(option))
                     }
                 }
             }
@@ -206,7 +211,7 @@ internal fun ComposerSettings(
                 if (choices.isEmpty()) SheetNote("Access settings are unavailable on this computer.")
                 choices.forEach { mode ->
                     ChoiceRow(accessLabel(mode), { save { controls.setAccess(mode, it) } },
-                        detail = accessDescription(mode), selected = mode == access)
+                        detail = accessDescription(mode), selected = mode == access, icon = accessIcon(mode))
                 }
             }
         }
@@ -249,7 +254,7 @@ private fun SettingButton(
 @Composable
 private fun ModelRow(model: MobileModel, selected: Boolean, detail: String?, select: () -> Unit) {
     ChoiceRow(model.label, select, Modifier.semantics { contentDescription = model.label + ", " + model.providerLabel },
-        detail = detail, selected = selected)
+        detail = detail, selected = selected, icon = providerIcon(model.instance ?: model.provider, model.id))
 }
 
 private fun modelKey(model: MobileModel) = listOf(model.provider, model.instance.orEmpty(), model.id).joinToString("\u001f")

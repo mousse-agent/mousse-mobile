@@ -94,7 +94,7 @@ internal fun WorkspaceFilesScreen(workspace: MobileWorkspace, back: () -> Unit) 
                                 entry.name,
                                 onClick = { if (entry.directory) path = entry.path else file = entry.path },
                                 leading = {
-                                    IconTile(if (entry.directory) MousseIcons.folder else MousseIcons.file,
+                                    IconTile(fileIcon(entry.name, entry.directory),
                                         if (entry.directory) c.accentText else c.textSecondary, size = 32.dp)
                                 },
                                 trailing = if (entry.directory) ({ Chevron() }) else null,
@@ -138,7 +138,7 @@ private fun WorkspaceFile(workspace: MobileWorkspace, path: String) {
     val bitmap = image
     val name = path.substringAfterLast('/')
     when {
-        error != null -> StateView(MousseIcons.file, error.orEmpty(), tone = Tone.Danger)
+        error != null -> StateView(fileIcon(name), error.orEmpty(), tone = Tone.Danger)
         text != null -> {
             val lines = remember(text) { text.lineSequence().toList() }
             val gutter = lines.size.toString().length

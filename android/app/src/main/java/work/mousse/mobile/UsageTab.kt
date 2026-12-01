@@ -86,6 +86,8 @@ private fun ProviderCard(provider: MobileUsageProvider, now: Long, several: Bool
     GroupCard(Modifier.padding(horizontal = MousseTokens.space4, vertical = 6.dp)) {
         Column(Modifier.fillMaxWidth().padding(MousseTokens.space4)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(providerIcon(provider.provider), c.text, size = 20.dp)
+                Spacer(Modifier.width(MousseTokens.space2))
                 Text(provider.name, style = Mousse.type.headline, color = c.text, modifier = Modifier.weight(1f))
                 provider.tightest?.let { Text("${it.left.roundToInt()}% left", style = Mousse.type.subhead.copy(fontWeight = FontWeight.SemiBold), color = shareInk(it.left)) }
             }

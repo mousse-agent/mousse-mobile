@@ -26,7 +26,7 @@ struct WorkspaceFilesView: View {
                             }
                         } label: {
                             HStack(spacing: 12) {
-                                IconTile(icon: file.directory ? MousseIcons.folder : MousseIcons.file,
+                                IconTile(icon: fileIcon(file.name, directory: file.directory),
                                          color: file.directory ? MousseColor.accentText : MousseColor.textSecondary, size: 32)
                                 Text(file.name).font(MousseType.callout).foregroundStyle(MousseColor.text).lineLimit(2)
                             }
@@ -64,7 +64,7 @@ private struct WorkspaceFileView: View {
     var body: some View {
         Group {
             if let error {
-                StateView(icon: MousseIcons.file, title: error, tone: .danger)
+                StateView(icon: fileIcon(file.name), title: error, tone: .danger)
             } else if let text {
                 WorkspaceTextView(text: text).ignoresSafeArea(edges: .bottom)
             } else if let image {

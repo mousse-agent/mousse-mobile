@@ -13,6 +13,35 @@ files are stale or a listed text and surface pair misses its contrast target
 (4.5:1 for text, 3:1 for large text and controls). The generator tests its own
 contrast check before trusting it.
 
+## Icons
+
+There is one icon catalogue and one icon component on each phone. `Icon`
+(Compose) and `IconView` (SwiftUI) draw any `MousseIcon`: a line icon from
+`MousseIcons` or a provider's logo from `MousseMarks`. Screens never draw their
+own glyphs.
+
+- **Line icons** (`design/mobile-icons.json`) are ours, on a 24-unit grid with a
+  1.75 round stroke. Paths take full SVG syntax, arcs included. They cover
+  effort, access modes, tool steps, file types, computers, connection paths,
+  thread states and settings rows, with desktop's meanings.
+- **Provider marks** are desktop's logos (`design/provider-icons`, licences in
+  its `NOTICE.md`). The generator (`scripts/mobile_svg.py`) turns each SVG into
+  native vectors: every path command, fills, fill rules, linear and radial
+  gradients with their transforms. One-ink marks follow the text colour, except
+  Claude and Anthropic in Claude orange, as on desktop; coloured logos keep
+  their colours. Antigravity's blurred colour blobs become soft round radial
+  gradients, since the phones have no cheap blur. Gradient transforms are
+  folded into plain end points and gradients keep to 5 stops, and Android
+  draws each logo once on the CPU at its pixel size and shows it as a bitmap:
+  the emulator's GPU crashed drawing them directly.
+- **Which icon** (`design/mobile-icon-map.json`): desktop's provider id rules
+  (`providerKey`: `claude:work` is Claude, `codex` is OpenAI, an `acp:` entry
+  only by its exact registry id, a local server generic), its model maker rules
+  (`modelBrand`, for a thread with a model but no provider), file types by
+  extension, and the cases that pin them. The generator, the Android unit test
+  (`IconMapTest`) and `scripts/check-icons.swift` all check those cases.
+- Debug builds show the whole catalogue on the demo route `icons`.
+
 Colours are `[light, dark]`:
 
 - Dark is desktop's default Blacksphere Plus theme: a black canvas, `#111113`

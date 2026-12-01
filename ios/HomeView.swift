@@ -583,6 +583,11 @@ struct ThreadRow: View {
                     .fixedSize().padding(.leading, 5)
                 Text(" · ").font(MousseType.callout).foregroundStyle(MousseColor.textMuted).fixedSize()
             }
+            // The thread's chosen model, as its provider's mark (desktop's row details); none until one is chosen.
+            if row.provider != nil || row.model != nil {
+                IconView(icon: providerIcon(row.provider, model: row.model), size: 14, color: MousseColor.textSecondary)
+                    .padding(.trailing, 5)
+            }
             RowLine(text: place)
         } trailing: {
             HStack(spacing: 6) {

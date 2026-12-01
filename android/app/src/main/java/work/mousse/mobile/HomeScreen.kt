@@ -466,6 +466,11 @@ internal fun ThreadRow(
                 Text(status.second, style = Mousse.type.callout, color = status.first.tone.color(), maxLines = 1)
                 Text(" · ", style = Mousse.type.callout, color = c.textMuted)
             }
+            // The thread's chosen model, as its provider's mark (desktop's row details); none until one is chosen.
+            if (row.provider != null || row.model != null) {
+                Icon(providerIcon(row.provider, row.model), c.textSecondary, size = 14.dp)
+                Spacer(Modifier.width(5.dp))
+            }
             RowLine(where)
         },
         trailing = {

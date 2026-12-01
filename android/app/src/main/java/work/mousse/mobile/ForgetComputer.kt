@@ -28,7 +28,7 @@ internal fun ForgetComputerButton(sessions: MobileSessions, computer: ComputerSt
     var failure by remember(computer.identity) { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxWidth().padding(horizontal = MousseTokens.space4)) {
         GroupCard {
-            ListRow("Forget computer", leading = { IconTile(MousseIcons.close, Mousse.colors.danger) }, onClick = { asking = true },
+            ListRow("Forget computer", leading = { IconTile(MousseIcons.trash, Mousse.colors.danger) }, onClick = { asking = true },
                 titleColor = Mousse.colors.danger)
         }
         failure?.let { SheetNote(it, tone = Tone.Danger) }
