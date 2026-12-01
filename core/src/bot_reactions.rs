@@ -153,13 +153,33 @@ pub(super) struct Reactions {
     outcomes: Mutex<HashMap<String, MobileActionFailure>>,
     pub(super) changed: watch::Sender<u64>,
     busy: tokio::sync::Mutex<()>,
+    /// Its computer was forgotten: it holds nothing and never writes again, so a send still on its way can't bring the
+    /// file back.
+    forgotten: AtomicBool,
+}
+
+type Open = HashMap<PathBuf, Weak<Reactions>>;
+/// Every chat's reactions some screen has open.
+static OPEN: OnceLock<Mutex<Open>> = OnceLock::new();
+
+/// Drops the reactions of a computer being forgotten, before its folder goes: none is sent or saved after this.
+pub(crate) fn forget_reactions(sandbox: &Path, computer: &str) {
+    let root = super::send::outbox_root(sandbox, computer);
+    let mut open = OPEN.get_or_init(Mutex::default).lock().unwrap();
+    open.retain(|path, held| {
+        if !path.starts_with(&root) {
+            return held.strong_count() > 0;
+        }
+        if let Some(reactions) = held.upgrade() {
+            reactions.forget();
+        }
+        false
+    });
 }
 
 impl Reactions {
     /// The chat's reactions, shared by every screen that has it open.
     pub(super) fn shared(sandbox: &Path, computer: &str, bot: &str) -> Arc<Self> {
-        type Open = HashMap<PathBuf, Weak<Reactions>>;
-        static OPEN: OnceLock<Mutex<Open>> = OnceLock::new();
         let digest = Sha256::digest(bot.as_bytes());
         let name: String = digest[..16]
             .iter()
@@ -198,7 +218,25 @@ impl Reactions {
             outcomes: Mutex::new(HashMap::new()),
             changed: watch::channel(0).0,
             busy: tokio::sync::Mutex::new(()),
+            forgotten: AtomicBool::new(false),
         }
+    }
+
+    fn forget(&self) {
+        let mut entries = self.entries.lock().unwrap();
+        self.forgotten.store(true, Ordering::SeqCst);
+        entries.clear();
+        drop(entries);
+        *self.notice.lock().unwrap() = None;
+        self.bump();
+    }
+
+    /// Writes the wishes to keep, unless the computer was forgotten. Call it holding `entries`, which `forget` takes too.
+    fn store(&self, entries: &[Entry]) -> io::Result<()> {
+        if self.forgotten.load(Ordering::SeqCst) {
+            return Err(io::Error::other("forgotten"));
+        }
+        save(&self.path, entries)
     }
 
     fn bump(&self) {
@@ -239,7 +277,8 @@ impl Reactions {
                 });
             }
         }
-        save(&self.path, &next).map_err(|_| failure(CallFailureKind::DidNotAnswer, NOT_SAVED))?;
+        self.store(&next)
+            .map_err(|_| failure(CallFailureKind::DidNotAnswer, NOT_SAVED))?;
         *entries = next;
         drop(entries);
         *self.notice.lock().unwrap() = None;
@@ -271,7 +310,7 @@ impl Reactions {
             .ok_or_else(|| io::Error::other("no such wish"))?;
         entry.wish.dispatched = true;
         entry.phase = Phase::Sending;
-        save(&self.path, &next)?;
+        self.store(&next)?;
         *entries = next;
         Ok(())
     }
@@ -301,27 +340,38 @@ impl Reactions {
             }
         }
         // A failed write leaves it marked sent on disk: after a restart the stream settles it.
-        let _ = save(&self.path, &entries);
+        let _ = self.store(&entries);
         drop(entries);
         self.bump();
     }
 
-    /// The chat's stream brought this message's row; its view's revision is `at` before the row shows.
+    /// The chat's stream brought this message's row; its view's revision is `at` before the row shows. It settles a
+    /// wish the computer answered or whose answer was lost; a row that came while one was on its way may be older.
     pub(super) fn seen(&self, message: &str, at: u64) {
         for entry in self.entries.lock().unwrap().iter_mut() {
-            if entry.wish.message == message && entry.phase != Phase::Waiting {
+            if entry.wish.message == message && settled_by_stream(entry) {
                 entry.seen = Some(at);
             }
         }
     }
 
-    /// The chat's stream brought a whole new snapshot: every sent wish is settled by it.
-    pub(super) fn seen_all(&self, at: u64) {
-        for entry in self.entries.lock().unwrap().iter_mut() {
-            if entry.phase != Phase::Waiting {
+    /// The chat connected and its stream brought a whole new snapshot: it settles every wish the computer answered or
+    /// whose answer was lost. A computer that doesn't take reactions from this phone never gets the waiting ones, so
+    /// they go and the chat shows the computer's own.
+    pub(super) fn connected(&self, at: u64, can_react: bool) {
+        let mut entries = self.entries.lock().unwrap();
+        for entry in entries.iter_mut() {
+            if settled_by_stream(entry) {
                 entry.seen = Some(at);
             }
         }
+        if can_react || !entries.iter().any(|entry| entry.phase == Phase::Waiting) {
+            return;
+        }
+        entries.retain(|entry| entry.phase != Phase::Waiting);
+        let _ = self.store(&entries);
+        drop(entries);
+        self.bump();
     }
 
     /// Drops what the chat now shows from its computer. Returns whether anything went.
@@ -332,7 +382,7 @@ impl Reactions {
         if entries.len() == before {
             return false;
         }
-        let _ = save(&self.path, &entries);
+        let _ = self.store(&entries);
         drop(entries);
         self.bump();
         true
@@ -361,6 +411,10 @@ impl Reactions {
         self.awaited.lock().unwrap().remove(request);
         self.outcomes.lock().unwrap().remove(request)
     }
+}
+
+fn settled_by_stream(entry: &Entry) -> bool {
+    matches!(entry.phase, Phase::Lost | Phase::Confirmed(_))
 }
 
 /// Wishes still kept on disk: all but those the computer confirmed.
@@ -497,24 +551,62 @@ async fn send(
         .call_app_for(computer, true, Duration::from_secs(20), |app| {
             let claimed = &claimed;
             async move {
-                Ok(async {
-                    if reactions.claim(&wish.request).is_err() {
-                        return Err(None);
-                    }
-                    claimed.store(true, Ordering::SeqCst);
-                    let params = json!({"botId":bot,"messageId":wish.message,"emoji":wish.emoji});
-                    let mut header = rpc::call_header(&wish.request, WIRE, params, 12_000);
-                    header["idem"] = format!("{WIRE}:{}", wish.request).into();
-                    rpc::exchange_on("mousse.botrpc", &app.transport, header)
-                        .await
-                        .map_err(Some)
-                }
+                Ok(dispatch(
+                    reactions,
+                    wish,
+                    claimed,
+                    || rpc::open_lane("mousse.botrpc", &app.transport),
+                    |channel| {
+                        let params =
+                            json!({"botId":bot,"messageId":wish.message,"emoji":wish.emoji});
+                        let mut header = rpc::call_header(&wish.request, WIRE, params, 12_000);
+                        header["idem"] = format!("{WIRE}:{}", wish.request).into();
+                        rpc::exchange_in(channel, header)
+                    },
+                )
                 .await)
             }
         })
         .await;
-    let outcome = match result {
-        Ok(Ok(reply)) => {
+    match result {
+        Ok(sent) => sent,
+        // The call ran out of time: on its way only if it was marked sent.
+        Err(_) if claimed.load(Ordering::SeqCst) => {
+            reactions.finish(&wish.request, Outcome::Lost);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// Opens the call's stream, then marks the wish sent on disk, then sends it, and settles it by the answer. A stream that
+/// doesn't open leaves it unsent for the next connection. False when it never left this phone.
+async fn dispatch<C, Open, Opened, Send, Sent>(
+    reactions: &Reactions,
+    wish: &Wish,
+    claimed: &AtomicBool,
+    open: Open,
+    send: Send,
+) -> bool
+where
+    Open: FnOnce() -> Opened,
+    Opened: std::future::Future<Output = Result<C, RpcError>>,
+    Send: FnOnce(C) -> Sent,
+    Sent: std::future::Future<Output = Result<Value, RpcError>>,
+{
+    let Ok(channel) = open().await else {
+        return false;
+    };
+    if reactions.claim(&wish.request).is_err() {
+        reactions.finish(
+            &wish.request,
+            Outcome::Refused(failure(CallFailureKind::DidNotAnswer, NOT_SAVED)),
+        );
+        return false;
+    }
+    claimed.store(true, Ordering::SeqCst);
+    let outcome = match send(channel).await {
+        Ok(reply) => {
             let row = &reply["message"];
             if row["id"].as_str() == Some(wish.message.as_str()) {
                 Outcome::Applied(reaction_of(row))
@@ -522,19 +614,10 @@ async fn send(
                 Outcome::Lost
             }
         }
-        Ok(Err(Some(error))) if definitive_refusal(&error) => {
+        Err(error) if definitive_refusal(&error) => {
             Outcome::Refused(MobileActionFailure::from(error))
         }
-        Ok(Err(Some(_))) => Outcome::Lost,
-        Ok(Err(None)) => {
-            reactions.finish(
-                &wish.request,
-                Outcome::Refused(failure(CallFailureKind::DidNotAnswer, NOT_SAVED)),
-            );
-            return false;
-        }
-        Err(_) if claimed.load(Ordering::SeqCst) => Outcome::Lost,
-        Err(_) => return false,
+        Err(_) => Outcome::Lost,
     };
     reactions.finish(&wish.request, outcome);
     true

@@ -280,7 +280,7 @@ fn a_lost_reply_waits_for_the_stream_to_bring_the_row() {
     reactions.show(&mut shown);
     assert!(shown.messages[0].reaction_pending);
     // A new snapshot settles it, whatever it shows: it was not set.
-    reactions.seen_all(7);
+    reactions.connected(7, true);
     assert!(
         !reactions.settle(&unchanged),
         "not before the snapshot shows"
@@ -289,4 +289,180 @@ fn a_lost_reply_waits_for_the_stream_to_bring_the_row() {
     assert!(phases(&reactions).is_empty());
     assert!(!file(&dir).exists());
     let _ = fs::remove_dir_all(dir);
+}
+
+fn sent(dispatched: bool) -> Result<(), RpcError> {
+    if dispatched {
+        Ok(())
+    } else {
+        Err(RpcError::protocol())
+    }
+}
+
+#[tokio::test]
+async fn a_wish_is_marked_sent_only_once_its_stream_is_open() {
+    let dir = folder();
+    let path = file(&dir);
+    let reactions = Reactions::open(path.clone());
+    let request = reactions.wish("m1", Some("👍")).unwrap();
+    let wish = reactions.next_to_send().unwrap();
+    // The stream doesn't open: nothing left, so it stays unsent for the next connection, also after a restart.
+    let claimed = AtomicBool::new(false);
+    let went = dispatch(
+        &reactions,
+        &wish,
+        &claimed,
+        || async { sent(false) },
+        |_: ()| async { Ok(json!({})) },
+    )
+    .await;
+    assert!(!went && !claimed.load(Ordering::SeqCst));
+    assert_eq!(
+        Reactions::open(path.clone())
+            .next_to_send()
+            .unwrap()
+            .request,
+        request
+    );
+    assert_eq!(reactions.next_to_send().unwrap().request, request);
+    // Must-fail control: once the stream is open it is marked sent on disk before it goes, and a lost answer never
+    // sends it again.
+    let went = dispatch(
+        &reactions,
+        &wish,
+        &claimed,
+        || async { sent(true) },
+        |_: ()| async {
+            assert_eq!(
+                phases(&Reactions::open(file(&dir))),
+                vec![("m1".into(), Some("👍".into()), Phase::Lost)],
+                "marked sent before it leaves"
+            );
+            Err(RpcError::protocol())
+        },
+    )
+    .await;
+    assert!(went && claimed.load(Ordering::SeqCst));
+    assert_eq!(
+        phases(&reactions),
+        vec![("m1".into(), Some("👍".into()), Phase::Lost)]
+    );
+    assert!(reactions.next_to_send().is_none());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn the_computers_answer_settles_a_sent_wish() {
+    let dir = folder();
+    let reactions = Reactions::open(file(&dir));
+    let claimed = AtomicBool::new(false);
+    reactions.wish("m1", Some("👍")).unwrap();
+    let wish = reactions.next_to_send().unwrap();
+    let reply = json!({"message":{"id":"m1","author":"bot","text":"Done.","reaction":"👍"}});
+    dispatch(
+        &reactions,
+        &wish,
+        &claimed,
+        || async { sent(true) },
+        |_: ()| async move { Ok(reply) },
+    )
+    .await;
+    assert_eq!(
+        phases(&reactions),
+        vec![(
+            "m1".into(),
+            Some("👍".into()),
+            Phase::Confirmed(Some("👍".into()))
+        )]
+    );
+    // Must-fail control: a refusal drops it and says why.
+    reactions.wish("m2", None).unwrap();
+    let wish = reactions.next_to_send().unwrap();
+    dispatch(
+        &reactions,
+        &wish,
+        &claimed,
+        || async { sent(true) },
+        |_: ()| async {
+            Err(rpc::refusal(
+                &json!({"code":"not_reactable","message":NOT_REACTABLE}),
+            ))
+        },
+    )
+    .await;
+    assert!(!phases(&reactions)
+        .iter()
+        .any(|(message, ..)| message == "m2"));
+    let mut shown = view(1, vec![message("m2", false, None)]);
+    reactions.show(&mut shown);
+    assert_eq!(shown.reaction_failure.unwrap().reason, NOT_REACTABLE);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_computer_that_does_not_take_reactions_drops_the_waiting_ones() {
+    let dir = folder();
+    let path = file(&dir);
+    let reactions = Reactions::open(path.clone());
+    reactions.wish("m1", Some("👍")).unwrap();
+    // Must-fail control: a computer that takes them keeps them waiting to be sent.
+    reactions.connected(3, true);
+    assert_eq!(
+        phases(&reactions),
+        vec![("m1".into(), Some("👍".into()), Phase::Waiting)]
+    );
+    reactions.connected(4, false);
+    assert!(phases(&reactions).is_empty());
+    assert!(!path.exists());
+    let mut shown = view(5, vec![message("m1", false, Some("😂"))]);
+    reactions.show(&mut shown);
+    assert_eq!(shown.messages[0].reaction.as_deref(), Some("😂"));
+    assert!(!shown.messages[0].reaction_pending);
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_row_that_came_while_a_wish_was_on_its_way_does_not_settle_it() {
+    let dir = folder();
+    let reactions = Reactions::open(file(&dir));
+    let request = reactions.wish("m1", Some("👍")).unwrap();
+    reactions.claim(&request).unwrap();
+    // An older row of the message comes while the wish is on its way, then the computer confirms it.
+    reactions.seen("m1", 4);
+    reactions.connected(4, true);
+    reactions.finish(&request, Outcome::Applied(Some("👍".into())));
+    assert!(!reactions.settle(&view(5, vec![message("m1", false, None)])));
+    let mut shown = view(5, vec![message("m1", false, None)]);
+    reactions.show(&mut shown);
+    assert_eq!(shown.messages[0].reaction.as_deref(), Some("👍"));
+    // Must-fail control: a row brought after the answer settles it.
+    reactions.seen("m1", 5);
+    assert!(reactions.settle(&view(6, vec![message("m1", false, None)])));
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_forgotten_computers_reactions_never_write_again() {
+    let dir = folder();
+    let sandbox = dir.join("sandbox");
+    let reactions = Reactions::shared(&sandbox, "computer-a", "bot-1");
+    let other = Reactions::shared(&sandbox, "computer-b", "bot-1");
+    let request = reactions.wish("m1", Some("👍")).unwrap();
+    reactions.claim(&request).unwrap();
+    other.wish("m1", Some("❤️")).unwrap();
+    forget_reactions(&sandbox, "computer-a");
+    let root = super::super::send::outbox_root(&sandbox, "computer-a");
+    fs::remove_dir_all(&root).unwrap();
+    // The send still on its way ends after Forget: it writes nothing back.
+    reactions.finish(&request, Outcome::Lost);
+    assert!(!root.exists());
+    assert!(phases(&reactions).is_empty());
+    assert!(reactions.wish("m2", Some("👍")).is_err());
+    // Paired again, the chat starts empty.
+    assert!(Reactions::shared(&sandbox, "computer-a", "bot-1")
+        .next_to_send()
+        .is_none());
+    // Must-fail control: another computer's reactions are untouched.
+    assert!(other.next_to_send().is_some());
+    fs::remove_dir_all(dir).unwrap();
 }

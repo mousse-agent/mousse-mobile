@@ -1149,7 +1149,7 @@ async fn follow(
             let at = send.borrow().revision;
             match message {
                 Some(message) => reactions.seen(message, at),
-                None => reactions.seen_all(at),
+                None => reactions.connected(at, access.3),
             }
         }
     };

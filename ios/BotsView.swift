@@ -96,7 +96,7 @@ struct BotsView: View {
                     QuickReactions(emoji: botQuickReactions(), mine: mine, onMore: { allReactions = true }, onPick: pick)
                 }
             }
-            .padding(.bottom, 4)
+            .padding(.top, 8)
         }
     }
 
@@ -113,14 +113,18 @@ struct BotsView: View {
 
     /// Your message in your tinted bubble, or the bot's reply across the chat; each with any card under it. Messages in a
     /// row from one side (`grouped`) sit close together. A long press selects it and a swipe to the right replies to it;
-    /// a reply shows what it answers unless that is the message right above it, as on desktop.
+    /// a reply shows what it answers unless that is the message right above it, as on desktop. A selected bot message's
+    /// quick reactions sit just above it, outside the message's own taps, which would otherwise unselect it.
     @ViewBuilder private func messageRow(_ message: MobileBotMessage, grouped: Bool, above: String?,
                                          jump: @escaping (String) -> Void) -> some View {
-        SwipeToReply(enabled: state?.canSend == true && !selection.showing, onReply: { replying = replyTo(message) }) {
-            messageBody(message, grouped: grouped, above: above, jump: jump)
+        VStack(alignment: .leading, spacing: 0) {
+            reactionPicker(message)
+            SwipeToReply(enabled: state?.canSend == true && !selection.showing, onReply: { replying = replyTo(message) }) {
+                messageBody(message, grouped: grouped, above: above, jump: jump)
+            }
+            .selectableMessage(selected: selection.ids.contains(message.id), selecting: selection.active,
+                               enabled: !message.text.isEmpty && selection.textOf != message.id) { selection.toggle(message.id) }
         }
-        .selectableMessage(selected: selection.ids.contains(message.id), selecting: selection.active,
-                           enabled: !message.text.isEmpty && selection.textOf != message.id) { selection.toggle(message.id) }
     }
 
     @ViewBuilder private func messageBody(_ message: MobileBotMessage, grouped: Bool, above: String?,
@@ -154,7 +158,6 @@ struct BotsView: View {
             .padding(.top, messageGap(grouped: grouped))
         } else {
             BotReply(text: message.text, placeholder: message.placeholder, grouped: grouped, picking: picking, onQuote: quote) {
-                reactionPicker(message)
                 if let quoted { replyQuote(quoted, jump: jump) }
             } extra: {
                 if let pictures { MessageMedia(items: message.media, reader: pictures, message: message.id) }
