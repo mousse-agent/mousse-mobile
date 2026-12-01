@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -33,15 +34,22 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 
-/** A picture on its own, on black: pinch or double-tap to zoom, drag to look around. */
+/**
+ * A picture on its own, on black: pinch or double-tap to zoom, drag to look around. It shows the message's picture at
+ * once and swaps in a sharper decode ([sharper], read from the phone's copy) when there is one.
+ */
 @Composable
-internal fun PictureViewer(picture: Bitmap, name: String, close: () -> Unit) {
+internal fun PictureViewer(picture: Bitmap, name: String, sharper: (suspend () -> Bitmap?)? = null, close: () -> Unit) {
     Dialog(close, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         var scale by remember { mutableFloatStateOf(1f) }
         var offset by remember { mutableStateOf(Offset.Zero) }
+        var shown by remember(picture) { mutableStateOf(picture) }
+        LaunchedEffect(picture) {
+            sharper?.invoke()?.takeIf { it.width > picture.width }?.let { shown = it }
+        }
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             Image(
-                picture.asImageBitmap(), name,
+                shown.asImageBitmap(), name,
                 Modifier.fillMaxSize()
                     .pointerInput(Unit) {
                         detectTransformGestures { _, pan, zoom, _ ->

@@ -20,6 +20,10 @@ struct MousseApp: App {
     init() {
         Speed.processStarted()
         MousseStyle.applyChrome()
+        // Copies of pictures and files from the computers, bounded by the core (count and size).
+        if let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
+            mediaCacheOpen(dir: caches.appendingPathComponent("media", isDirectory: true).path)
+        }
     }
 
     var body: some Scene {

@@ -528,9 +528,15 @@ async fn check_lost_send_reply(bot: bool) {
     }
     let media = mousse_mobile_core::MobileThreadMedia::new(reopened, pin, "thread".into());
     let item = mousse_mobile_core::MobileMedia {
+        kind: mousse_mobile_core::MobileMediaKind::Picture,
         name: "picture".into(),
         index: Some(0),
         source: None,
+        path: None,
+        url: None,
+        mime: None,
+        size: None,
+        note: None,
     };
     let genuine = media.clone().image("message".into(), item.clone()).await;
     assert_eq!(genuine.bytes, b"test picture bytes");

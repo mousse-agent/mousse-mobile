@@ -24,7 +24,8 @@
         { "id": "t-11", "title": "Write the Play Store listing", "project": null, "activity": "Done · 3 days ago" },
         { "id": "t-12", "title": "Profile the thread list", "project": "mousse", "activity": "Done · last week" },
         { "id": "t-13", "title": "Bump uniffi", "project": "mousse-mobile", "activity": "Done · last week" },
-        { "id": "t-14", "title": "Dark mode contrast pass", "project": "mousse-client", "activity": "Done · last week" }
+        { "id": "t-14", "title": "Dark mode contrast pass", "project": "mousse-client", "activity": "Done · last week" },
+        { "id": "t-files", "title": "Check the crash logs", "project": "mousse-mobile", "activity": "Done · last week" }
       ]
     },
     "laptop": { "loaded": false, "threads": [] },
@@ -145,6 +146,27 @@
         { "id": "l2", "role": "assistant", "text": "It should. A very long unbroken word: supercalifragilisticexpialidocious-and-then-some-more-characters-to-force-a-break." }
       ]
     },
+    "t-files": {
+      "sending": { "text": "And this is what I see now", "pictures": ["owner-screenshot.png"] },
+      "loaded": true,
+      "messages": [
+        {
+          "id": "x1", "role": "user", "text": "The app crashed after I sent this. Logs attached.\n\n[Attached files: crash.log (12.5 KB)]",
+          "media": [
+            { "kind": "picture", "name": "crash-screen.png", "index": 0 },
+            { "kind": "file", "name": "crash.log", "size": 12800, "note": "Open it on your computer" }
+          ]
+        },
+        {
+          "id": "x2", "role": "assistant", "text": "The crash is in the picture decoder. Here is the screen I reproduced it on, and the guide it should follow:",
+          "media": [
+            { "kind": "picture", "name": "Reproduced", "source": "C:/work/shots/android-before-after-chat.png" },
+            { "kind": "link", "name": "Layout guide", "url": "https://m3.material.io/foundations/layout" },
+            { "kind": "picture", "name": "shots/old.png", "note": "Open it on your computer" }
+          ]
+        }
+      ]
+    },
     "t-offline": { "loaded": false, "failure": "offline", "reason": "Studio Mac is offline. Showing nothing until it reconnects.", "messages": [] },
     "t-loading": { "loaded": false, "messages": [] }
   },
@@ -209,7 +231,32 @@
     },
     "b-scout": {
       "messages": [
-        { "id": "d1", "owner": false, "text": "Morning! Three new issues overnight, none urgent." }
+        { "id": "d1", "owner": false, "text": "Morning! Three new issues overnight, none urgent." },
+        {
+          "id": "d2", "owner": true, "text": "This screen looks off on my phone. Can you check?",
+          "media": [
+            { "kind": "picture", "name": "owner-screenshot.png", "path": "attachments/owner-screenshot.png", "mime": "image/png" },
+            { "kind": "file", "name": "phone-logs.zip", "path": "attachments/phone-logs.zip", "mime": "application/zip" }
+          ]
+        },
+        {
+          "id": "d3", "owner": false, "text": "Found it: long names were cut off. Before and after on Android:",
+          "media": [ { "kind": "picture", "name": "Chat screen", "path": "gallery/0.1.2/android-before-after-chat.png" } ]
+        },
+        {
+          "id": "d4", "owner": false, "text": "The spacing follows the layout guide. The old capture is on your desktop, outside my files folder.",
+          "media": [
+            { "kind": "link", "name": "Layout guide", "url": "https://m3.material.io/foundations/layout" },
+            { "kind": "picture", "name": "Old capture", "note": "Not in the bot’s files folder · open it on your computer" }
+          ]
+        },
+        {
+          "id": "d5", "owner": false, "text": "The full report, and the mock-up I meant to attach:",
+          "media": [
+            { "kind": "file", "name": "report.pdf", "path": "reports/report.pdf", "mime": "application/pdf" },
+            { "kind": "picture", "name": "Mock-up", "path": "gallery/missing.png" }
+          ]
+        }
       ]
     }
   },
@@ -235,7 +282,17 @@
     "docs/mobile-design.md": "# Mobile design\n\nNative screens, one shared Rust core.\n",
     "docs/phone-controls.md": "# Phone controls\n\nStop, steer and answer from the phone.\n"
   },
-  "images": { "release-timing.png": "release-timing.png" },
+  "images": {
+    "release-timing.png": "release-timing.png",
+    "crash-screen.png": "owner-screenshot.png",
+    "C:/work/shots/android-before-after-chat.png": "android-before-after-chat.png",
+    "attachments/owner-screenshot.png": "owner-screenshot.png",
+    "gallery/0.1.2/android-before-after-chat.png": "android-before-after-chat.png"
+  },
+  "botFiles": {
+    "attachments/phone-logs.zip": { "size": 482133, "mime": "application/zip" },
+    "reports/report.pdf": { "size": 1288490, "mime": "application/pdf" }
+  },
   "projects": [
     { "id": "p-mobile", "name": "mousse-mobile" },
     { "id": "p-net", "name": "mousse-net" },

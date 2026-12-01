@@ -59,6 +59,7 @@ export const plan = [
   { name: "thread-long", route: "studio/thread/t-long" },
   { name: "thread-loading", route: "laptop/thread/t-loading" },
   { name: "thread-offline", route: "studio/thread/t-offline" },
+  { name: "thread-files", route: "studio/thread/t-files", settle: 1800 },
   { name: "composer-keyboard", route: "studio/thread/t-markdown", steps: [{ tap: "^Message$", settle: 1200 }, { type: "Looks good, ship it" }] },
   { name: "model-picker", route: "studio/thread/t-markdown", steps: [{ tap: "^Model", settle: 1200 }] },
   { name: "slash-list", route: "studio/thread/t-markdown", steps: [{ tap: "^Message$", settle: 1200 }, { type: "/" }, { wait: 600 }] },
@@ -80,6 +81,10 @@ export const plan = [
     steps: [{ record: { name: "thinking", seconds: 3 } }],
   },
   { name: "bot-answer", route: "studio/bot/b-plusie", themes: ["light"], steps: [{ tap: "^Publish now$", settle: 1200 }] },
+  // Pictures and files in a bot chat: a picture from the bot's files folder, a web link, one outside the folder,
+  // a file chip, a picture that fails; then the owner's own attachment, and the picture full screen.
+  { name: "bot-media", route: "studio/bot/b-scout", settle: 1800, steps: [{ shot: "latest" }, { swipe: "down" }, { wait: 1200 }] },
+  { name: "bot-media-viewer", route: "studio/bot/b-scout", settle: 1800, steps: [{ tap: "^Chat screen$", settle: 1500 }] },
   {
     name: "bot-send", route: "studio/bot/b-scout", themes: ["dark"],
     steps: [{

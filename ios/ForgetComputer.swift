@@ -42,6 +42,8 @@ struct ForgetComputerButton: View {
             try sessions.forget(computer: computer.identity)
             UserDefaults.standard.removeObject(forKey: "phone-model-recents." + computer.identity)
             threadPictures.removeAllObjects()
+            // The kept copies are named by a hash, so all go: they are only a cache.
+            mediaCacheClear()
             done()
         } catch {
             failure = "Couldn’t forget this computer."

@@ -70,6 +70,11 @@ is needed.
   should grow on the phone and settle as a single reply.
 - **Text and photos:** Send text with pictures chosen in the native photo
   picker. The desktop should receive one message with the selected photos.
+- **Pictures and files in chats:** In a bot chat, check a picture the bot names
+  by its path in its files folder, a web picture (a link), a picture you
+  attached, a file chip (Save it and open it), and full screen with pinch zoom.
+  In a thread, check a picture you sent and one a reply shows by its path.
+  Turn the computer off: pictures seen before still show.
 - **Interrupted upload:** Cut the connection during a large photo upload and
   restore it. The upload should resume and deliver the message once.
 - **Bots:** Share a bot with the phone on desktop. Open Bots, tap the bot and

@@ -457,3 +457,18 @@ fn rows_cached_before_notices_still_read() {
     let row: MobileMessage = serde_json::from_value(old).unwrap();
     assert!(row.notice.is_none() && row.sender.is_none() && !row.steered);
 }
+
+#[test]
+fn attached_files_show_as_chips_not_as_a_line_of_text() {
+    let row = message(&json!({"id":"u","role":"user",
+        "content":"Logs attached.\n[Attached files: crash.log (12.5 KB)]"}))
+    .unwrap();
+    assert_eq!(row.text, "Logs attached.");
+    assert_eq!(row.media.len(), 1);
+    assert_eq!(row.media[0].name, "crash.log");
+    // Must-fail control: a reply that quotes the line keeps it as words.
+    let reply = message(&json!({"id":"a","role":"assistant",
+        "content":"[Attached files: crash.log (12.5 KB)]"}))
+    .unwrap();
+    assert_eq!(reply.text, "[Attached files: crash.log (12.5 KB)]");
+}

@@ -52,6 +52,8 @@ internal fun ForgetComputerButton(sessions: MobileSessions, computer: ComputerSt
                     synchronized(pictureCache) {
                         pictureCache.snapshot().keys.filter { computer.identity in it }.forEach { pictureCache.remove(it) }
                     }
+                    // The kept copies are named by a hash, so all go: they are only a cache.
+                    uniffi.mousse_mobile_core.mediaCacheClear()
                     done()
                 } catch (_: Exception) {
                     failure = "Couldn’t forget this computer."

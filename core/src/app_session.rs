@@ -2,6 +2,9 @@
 #[path = "bot_cards.rs"]
 mod bot_cards;
 pub use bot_cards::*;
+#[path = "bot_media.rs"]
+mod bot_media;
+pub use bot_media::*;
 #[path = "bots.rs"]
 mod bots;
 pub use bots::*;

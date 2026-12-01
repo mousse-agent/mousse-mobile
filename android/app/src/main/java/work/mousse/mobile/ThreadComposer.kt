@@ -736,29 +736,39 @@ internal fun sendTrace(stage: String) {
     }
 }
 
-/** A message on its way: your bubble at once, with Sending…, Sent or Failed to send under it. */
+/**
+ * A message on its way: your bubble at once, with its pictures from this phone's copies, and Sending…, Sent or Failed
+ * to send under it.
+ */
 @Composable
 internal fun OutgoingMessage(row: MobileOutgoing, ownerTint: Boolean = false) {
     LaunchedEffect(row.id) { sendTrace("outbox row composed") }
     val c = Mousse.colors
+    val shown = row.pictures.size.toUInt()
+    val photosLeft = if (row.photos > shown) row.photos - shown else 0u
     Column(Modifier.fillMaxWidth().padding(horizontal = MousseTokens.space4, vertical = 6.dp), horizontalAlignment = Alignment.End) {
-        Column(
+        if (row.text.isNotEmpty() || photosLeft > 0u || row.files > 0u) Column(
             Modifier.widthIn(max = 520.dp).fillMaxWidth(0.86f).wrapEnd()
                 .clip(if (ownerTint) OwnerBubbleShape else MousseShapes.bubble)
                 .background(if (ownerTint) c.ownerBubble else c.bubble)
                 .padding(horizontal = 14.dp, vertical = 10.dp),
         ) {
             if (row.text.isNotEmpty()) Text(row.text, style = Mousse.type.body, color = c.text)
-            if (row.photos > 0u) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = if (row.text.isNotEmpty()) 6.dp else 0.dp)) {
+            if (photosLeft > 0u) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = if (row.text.isNotEmpty()) 6.dp else 0.dp)) {
                 Icon(MousseIcons.image, c.textSecondary, size = 16.dp)
                 Spacer(Modifier.width(6.dp))
-                Text(if (row.photos == 1u) "Photo" else "${row.photos} photos", style = Mousse.type.footnote, color = c.textSecondary)
+                Text(if (photosLeft == 1u) "Photo" else "$photosLeft photos", style = Mousse.type.footnote, color = c.textSecondary)
             }
-            if (row.files > 0u) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = if (row.text.isNotEmpty() || row.photos > 0u) 6.dp else 0.dp)) {
+            if (row.files > 0u) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = if (row.text.isNotEmpty() || photosLeft > 0u) 6.dp else 0.dp)) {
                 Icon(MousseIcons.paperclip, c.textSecondary, size = 16.dp)
                 Spacer(Modifier.width(6.dp))
                 Text(if (row.files == 1u) "File" else "${row.files} files", style = Mousse.type.footnote, color = c.textSecondary)
             }
+        }
+        if (row.pictures.isNotEmpty()) {
+            val items = remember(row.pictures) { row.pictures.map(::localPicture) }
+            MessageMedia(items, localMediaReader, row.id,
+                Modifier.padding(top = if (row.text.isNotEmpty() || photosLeft > 0u || row.files > 0u) 6.dp else 0.dp))
         }
         Row(Modifier.padding(top = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             when (row.status) {
@@ -784,6 +794,9 @@ internal fun OutgoingMessage(row: MobileOutgoing, ownerTint: Boolean = false) {
 
 /** Right-aligns a bubble that is narrower than its row. */
 internal fun Modifier.wrapEnd(): Modifier = this.wrapContentWidth(Alignment.End)
+
+/** The room above a message: small within a run of messages from one side, more where the side changes. */
+internal fun messageGap(grouped: Boolean) = if (grouped) 3.dp else 14.dp
 
 internal val OwnerBubbleShape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp, 18.dp, 5.dp, 18.dp)
 
@@ -886,89 +899,5 @@ private fun copyPhoto(context: Context, uri: Uri): Pair<MobilePhoto?, String?> {
     } catch (_: IllegalArgumentException) {
         file.delete()
         null to "That photo couldn’t be opened."
-    }
-}
-
-internal val pictureCache = object : android.util.LruCache<List<String>, Bitmap>(24 * 1024 * 1024) {
-    override fun sizeOf(key: List<String>, value: Bitmap): Int = value.allocationByteCount
-}
-
-internal fun cachePicture(key: List<String>, decoded: Bitmap) {
-    synchronized(pictureCache) {
-        while (pictureCache.snapshot().size >= 16) {
-            pictureCache.remove(pictureCache.snapshot().keys.first())
-        }
-        pictureCache.put(key, decoded)
-    }
-}
-
-internal fun thumbnail(bytes: ByteArray): Bitmap? {
-    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-    if (options.outWidth <= 0 || options.outHeight <= 0) return null
-    var sample = 1
-    while (maxOf(options.outWidth, options.outHeight) / sample > 1024) sample *= 2
-    options.inSampleSize = sample
-    options.inJustDecodeBounds = false
-    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-}
-
-/** A picture in the transcript: a rounded thumbnail that opens full screen. */
-@Composable
-internal fun ThreadPicture(media: MobileThreadMedia, owner: String, thread: String, message: String, item: MobileMedia, open: (Bitmap, String) -> Unit) {
-    val c = Mousse.colors
-    if (item.index == null && item.source == null) {
-        Row(Modifier.clip(MousseShapes.control).background(c.sunken).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(MousseIcons.file, c.textSecondary, size = 18.dp)
-            Spacer(Modifier.width(8.dp))
-            Column {
-                Text(item.name, style = Mousse.type.subhead, color = c.text)
-                Text("Open this on the computer.", style = Mousse.type.footnote, color = c.textSecondary)
-            }
-        }
-        return
-    }
-    val key = listOf(owner, thread, message, item.index?.toString().orEmpty(), item.source.orEmpty())
-    var bitmap by remember(key) { mutableStateOf<Bitmap?>(pictureCache.get(key)) }
-    var reason by remember(key) { mutableStateOf<String?>(null) }
-    var retry by remember(key) { mutableStateOf(0) }
-    LaunchedEffect(key, retry) {
-        if (bitmap != null) return@LaunchedEffect
-        reason = null
-        val reply = media.image(message, item)
-        reason = reply.reason
-        if (reason != null) return@LaunchedEffect
-        val decoded = withContext(Dispatchers.Default) { thumbnail(reply.bytes) }
-        if (decoded == null) {
-            reason = "Can’t be read"
-        } else {
-            cachePicture(key, decoded)
-            bitmap = decoded
-        }
-    }
-    val current = bitmap
-    val problem = reason
-    val name = item.name.ifBlank { "Picture" }
-    when {
-        current != null -> {
-            val ratio = (current.width.toFloat() / current.height.coerceAtLeast(1)).coerceIn(0.5f, 2.4f)
-            Image(
-                current.asImageBitmap(), name,
-                Modifier.size(if (ratio >= 1f) 260.dp else 260.dp * ratio, if (ratio >= 1f) 260.dp / ratio else 260.dp).clip(MousseShapes.card)
-                    .border(1.dp, c.line, MousseShapes.card)
-                    .clickable(role = Role.Image, onClickLabel = "Open picture") { open(current, name) },
-                contentScale = ContentScale.Crop,
-            )
-        }
-        problem != null -> Row(
-            Modifier.clip(MousseShapes.control).background(c.sunken).clickable(role = Role.Button) { retry++ }.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(MousseIcons.refresh, c.textSecondary, size = 16.dp)
-            Spacer(Modifier.width(8.dp))
-            Text("Picture can’t load · $problem", style = Mousse.type.footnote, color = c.textSecondary)
-        }
-        else -> Box(Modifier.size(180.dp, 120.dp).clip(MousseShapes.card).background(c.skeleton)
-            .semantics { contentDescription = "Loading picture…" })
     }
 }

@@ -175,3 +175,27 @@ fn streamed_applet_source_stays_out_of_the_transcript() {
     );
     assert!(live_text("~~~mousse-applet\n{privateSource}").is_empty());
 }
+
+#[test]
+fn a_bot_chat_shows_its_pictures_and_files_instead_of_a_placeholder() {
+    let mut state = Projection::default();
+    let folder = r"C:\Users\me\.mousse\profiles\p\bots\files\bot-5f6a410ce4c1";
+    let snapshot = json!({"kind":"mousse.bot","version":1,"bot":row_value("bot-5f6a410ce4c1"),
+    "page":{"messages":[
+        {"seq":1,"id":"sent","author":"owner","text":"Here",
+            "attachments":[{"name":"shot.png","mime":"image/png","image":true,"path":"attachments/shot.png"}]},
+        {"seq":2,"id":"reply","author":"bot","text":format!("Done:\n\n![Chat]({folder}/gallery/chat.png)"),
+            "cards":[{"type":"gallery","files":[{"name":"chat.png","path":"gallery/chat.png"}]}],
+            "plainFrom":7}
+    ]}});
+    state.snapshot(&snapshot, Some("bot-5f6a410ce4c1")).unwrap();
+    let sent = &state.messages[&1];
+    assert_eq!(sent.placeholder, None);
+    assert_eq!(sent.media[0].path.as_deref(), Some("attachments/shot.png"));
+    let reply = &state.messages[&2];
+    // A gallery's picture shows once, and a message of only galleries needs no "open on your computer".
+    assert_eq!(reply.placeholder, None);
+    assert_eq!(reply.media.len(), 1);
+    assert_eq!(reply.media[0].path.as_deref(), Some("gallery/chat.png"));
+    assert_eq!(reply.text, "Done:\n\n");
+}

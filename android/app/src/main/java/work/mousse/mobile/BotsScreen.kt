@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -121,6 +122,7 @@ internal fun BotsScreen(
     val profile = view?.bots?.firstOrNull { it.id == botId }
     val chatFace = profile?.let { rememberBotPicture(computer, it, reader) }
     val composer = remember(sessions, computer, botId) { core.botComposer(sessions, computer, botId) }
+    val pictures = remember(sessions, computer, botId) { botMediaReader(core.botMedia(sessions, computer, botId), computer, botId) }
     val confirmed = remember(view?.messages) { view?.messages.orEmpty().flatMap { it.sendKeys } }
     val outgoing = rememberOutgoing(composer, confirmed)
     val transcript = rememberLazyListState()
@@ -196,8 +198,13 @@ internal fun BotsScreen(
                 LazyColumn(Modifier.fillMaxSize(), state = transcript, reverseLayout = true, contentPadding = PaddingValues(vertical = 10.dp)) {
                     items(outgoing.asReversed(), key = { "out-" + it.id }) { OutgoingMessage(it, ownerTint = true) }
                     view.activity?.let { status -> item(key = "activity") { BotActivity(status) } }
-                    view.reply?.let { reply -> item(key = "reply") { BotReply(profile, chatFace, reply, null, streaming = true) } }
-                    items(view.messages.asReversed(), key = { it.id }) { message ->
+                    view.reply?.let { reply ->
+                        item(key = "reply") { BotReply(reply, null, streaming = true, grouped = view.messages.lastOrNull()?.owner == false) }
+                    }
+                    val newestFirst = view.messages.asReversed()
+                    itemsIndexed(newestFirst, key = { _, message -> message.id }) { index, message ->
+                        // Messages in a row from one side sit close together; a change of side gets room.
+                        val grouped = newestFirst.getOrNull(index + 1)?.owner == message.owner
                         LaunchedEffect(message.id) {
                             if (message.sendKeys.isNotEmpty()) sendTrace("host row composed")
                         }
@@ -205,21 +212,22 @@ internal fun BotsScreen(
                             message.card?.let { card -> reader?.let { answers -> BotCard(card) { choice -> answers.answer(card.id, choice) } } }
                         }
                         if (message.owner) {
-                            Column(Modifier.fillMaxWidth().padding(horizontal = MousseTokens.space4, vertical = 6.dp), horizontalAlignment = Alignment.End) {
+                            Column(Modifier.fillMaxWidth().padding(horizontal = MousseTokens.space4).padding(top = messageGap(grouped)),
+                                horizontalAlignment = Alignment.End) {
                                 if (message.text.isNotEmpty()) SelectionContainer(Modifier.widthIn(max = 520.dp).fillMaxWidth(0.86f).wrapEnd()) {
                                     Text(message.text, style = Mousse.type.body, color = c.text,
                                         modifier = Modifier.clip(OwnerBubbleShape).background(c.ownerBubble).padding(horizontal = 14.dp, vertical = 10.dp))
                                 }
+                                MessageMedia(message.media, pictures, message.id, Modifier.padding(top = 6.dp))
                                 message.placeholder?.let { Placeholder(it) }
-                                if (message.text.isNotEmpty()) CopyButton { message.text }
                                 card()
                             }
                         } else {
-                            BotReply(profile, chatFace, message.text, message.placeholder) {
+                            BotReply(message.text, message.placeholder, grouped = grouped) {
+                                MessageMedia(message.media, pictures, message.id)
                                 card()
                                 val links = remember(message.text) { threadLinks(message.text) }
                                 ThreadLinkRows(links, describe)
-                                if (message.text.isNotEmpty()) CopyButton { message.text }
                             }
                         }
                     }
@@ -279,28 +287,22 @@ private fun botLine(bot: MobileBotRow): BotLine? = when (bot.state) {
 }
 
 /**
- * A bot's reply: its face in a 28dp gutter and the text without a bubble, as the phone client drew it. Faces beside
- * messages only blink; the header's face carries the bot's state.
+ * A bot's reply: the text without a bubble, across the chat's width. A chat with one bot shows its face once, in the
+ * header, as one-to-one chats do; it isn't repeated beside each message.
  */
 @Composable
 private fun BotReply(
-    profile: MobileBotRow?,
-    picture: android.graphics.Bitmap?,
     text: String,
     placeholder: String?,
     streaming: Boolean = false,
+    grouped: Boolean = false,
     extra: @Composable () -> Unit = {},
 ) {
-    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = MousseTokens.space4, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.Top) {
-        Box(Modifier.width(MousseTokens.faceMessage)) {
-            if (profile != null) BotFace(profile, picture, MousseTokens.faceMessage, motion = FaceMotion.Blink)
-        }
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f).padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (text.isNotEmpty()) SelectionContainer { Markdown(text, streaming = streaming) }
-            placeholder?.let { Placeholder(it) }
-            extra()
-        }
+    Column(Modifier.fillMaxWidth().padding(horizontal = MousseTokens.space4).padding(top = messageGap(grouped)),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (text.isNotEmpty()) SelectionContainer { Markdown(text, streaming = streaming) }
+        placeholder?.let { Placeholder(it) }
+        extra()
     }
 }
 
@@ -334,7 +336,7 @@ private fun Placeholder(text: String) {
 
 @Composable
 private fun BotActivity(status: String) {
-    Row(Modifier.padding(start = 12.dp + MousseTokens.faceMessage + 10.dp, top = 6.dp, bottom = 6.dp),
+    Row(Modifier.padding(start = MousseTokens.space4, top = 10.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
         WorkingDots(Mousse.colors.accentText)
         Spacer(Modifier.width(8.dp))

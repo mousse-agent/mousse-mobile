@@ -142,8 +142,8 @@ headings, bold, italic, strikethrough, inline code, links and bare links,
 ordered, nested and task lists, quotes (with Markdown inside), tables that
 scroll sideways, rules and fenced code. `$$` math and Mermaid blocks show their
 source in a labelled code block, as the phone has no renderer for them. Image
-markup is left out; a message's pictures show as thumbnails that open full
-screen.
+markup is left out of the words; the message's pictures and files show under
+them (see Pictures and files).
 
 Code blocks have desktop's github-light and github-dark colours from our own
 lexer (`CodeHighlight.kt`, `CodeHighlight.swift`), Copy code, and scroll
@@ -181,6 +181,37 @@ Emoji are drawn with the system font, so each phone shows only what that font
 has: Android checks each emoji's glyph once (`Paint.hasGlyph`), and iOS asks
 for the Emoji version its release draws (`emoji_version_for_ios`: iOS 17.4
 draws 15.1). Recent picks stay on the phone (at most 32, newest first).
+
+## Pictures and files
+
+Threads and bot chats share one component (`Attachments.kt`,
+`Attachments.swift`) for everything a message carries, read the way desktop
+serves it to another device:
+
+| What | Where it comes from | On the phone |
+| --- | --- | --- |
+| A thread message's own pictures | `thread.messageImage` | Picture |
+| A picture a reply shows by its path | `thread.replyImage` | Picture |
+| A file attached to a thread message | no route | Chip: name, size, "Open it on your computer" |
+| A bot chat file (owner's attachment, a tool's screenshot, a gallery card's pictures) | `bots.chat.file`, inside the bot's files folder | Picture, or a file chip with Save |
+| A picture a bot names by a full path in its files folder | `bots.chat.file` | Picture |
+| A picture a bot names by a path anywhere else | refused by desktop | Note: name and why |
+| A web picture (`https:`) | never loaded, as on desktop | Link that opens in the browser |
+| A `data:` picture | the message itself | Picture |
+
+A picture shows a placeholder while it loads, then at its own shape (at most
+260 points, the ratio kept between 1:2 and 2.4:1), decoded at most 1024 pixels
+on its longer side; tap it for full screen with pinch and double-tap zoom,
+where a sharper decode (2560 pixels) replaces it. A failure says why and taps to
+try again. SVG never shows. The core reads pictures (16 MiB at most) and files
+(25 MiB) a page at a time over the paired connection, two at a time, and keeps
+copies on disk, bounded by count and size (400 files, 96 MiB; least recently
+used first). A copy is used when its size and first page still match, or when
+the computer can't be reached; forgetting a computer clears them. Decoded
+pictures stay in a memory cache bounded by count and size.
+
+Applets and cards other than galleries stay a placeholder that says to open
+them on the computer.
 
 ## Bot faces
 

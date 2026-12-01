@@ -36,6 +36,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Speed.processStarted()
+        // Copies of pictures and files from the computers, bounded by the core (count and size).
+        uniffi.mousse_mobile_core.mediaCacheOpen(java.io.File(cacheDir, "media").path)
         if (BuildConfig.DEBUG && intent.getStringExtra("demo") != null) {
             // Debug-only fixture mode for the agent UI loop (docs/agent-ui-loop.md).
             startActivity(Intent(intent).setClassName(this, "work.mousse.mobile.DemoActivity"))

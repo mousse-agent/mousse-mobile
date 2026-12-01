@@ -323,11 +323,12 @@ struct ThreadComposer: View {
             .ignoresSafeArea()
         }
         .onDisappear {
-            // The camera covers the screen, which counts as leaving it; the picked things stay for when it closes.
-            if !sending && !shooting { dropAttachments() }
-            // Leaving stops listening and keeps what was heard; a full-screen cover (a picture) counts as leaving.
-            // The camera's cover doesn't.
-            if !shooting { dictation.finish() }
+            // The camera or a picture covers the screen, which counts as leaving it; the picked things stay for when
+            // it closes.
+            let covered = shooting || PictureCover.open
+            if !sending && !covered { dropAttachments() }
+            // Leaving stops listening and keeps what was heard; a cover doesn't.
+            if !covered { dictation.finish() }
         }
     }
 
@@ -644,25 +645,35 @@ struct OutgoingMessage: View {
     let row: MobileOutgoing
     var ownerTint = false
 
+    /// Pictures the bubble can't show from this phone's copies, counted in words instead.
+    private var photosLeft: UInt32 { row.photos > UInt32(row.pictures.count) ? row.photos - UInt32(row.pictures.count) : 0 }
+
     var body: some View {
         VStack(alignment: .trailing, spacing: 4) {
-            VStack(alignment: .leading, spacing: 6) {
-                if !row.text.isEmpty { Text(row.text).font(MousseType.body).foregroundStyle(MousseColor.text) }
-                if row.photos > 0 {
-                    HStack(spacing: 6) {
-                        IconView(icon: MousseIcons.image, size: 16, color: MousseColor.textSecondary)
-                        Text(row.photos == 1 ? "Photo" : "\(row.photos) photos").font(MousseType.footnote).foregroundStyle(MousseColor.textSecondary)
+            if !row.text.isEmpty || photosLeft > 0 || row.files > 0 {
+                VStack(alignment: .leading, spacing: 6) {
+                    if !row.text.isEmpty { Text(row.text).font(MousseType.body).foregroundStyle(MousseColor.text) }
+                    if photosLeft > 0 {
+                        HStack(spacing: 6) {
+                            IconView(icon: MousseIcons.image, size: 16, color: MousseColor.textSecondary)
+                            Text(photosLeft == 1 ? "Photo" : "\(photosLeft) photos").font(MousseType.footnote).foregroundStyle(MousseColor.textSecondary)
+                        }
+                    }
+                    if row.files > 0 {
+                        HStack(spacing: 6) {
+                            IconView(icon: MousseIcons.paperclip, size: 16, color: MousseColor.textSecondary)
+                            Text(row.files == 1 ? "File" : "\(row.files) files").font(MousseType.footnote).foregroundStyle(MousseColor.textSecondary)
+                        }
                     }
                 }
-                if row.files > 0 {
-                    HStack(spacing: 6) {
-                        IconView(icon: MousseIcons.paperclip, size: 16, color: MousseColor.textSecondary)
-                        Text(row.files == 1 ? "File" : "\(row.files) files").font(MousseType.footnote).foregroundStyle(MousseColor.textSecondary)
-                    }
-                }
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .background(ownerTint ? MousseColor.ownerBubble : MousseColor.bubble, in: BubbleShape(owner: ownerTint))
             }
-            .padding(.horizontal, 14).padding(.vertical, 10)
-            .background(ownerTint ? MousseColor.ownerBubble : MousseColor.bubble, in: BubbleShape(owner: ownerTint))
+            if !row.pictures.isEmpty {
+                // Your pictures at once, from this phone's copies, until the computer's copy replaces the message.
+                MessageMedia(items: row.pictures.map(localPicture), reader: .local, message: row.id)
+                    .padding(.top, 2)
+            }
             HStack(spacing: 4) {
                 switch row.status {
                 case .sending:
@@ -684,6 +695,9 @@ struct OutgoingMessage: View {
         .onAppear { sendTrace("outbox row appeared") }
     }
 }
+
+/// The room above a message: small within a run of messages from one side, more where the side changes.
+func messageGap(grouped: Bool) -> CGFloat { grouped ? 3 : 14 }
 
 /// A message bubble; your messages in a bot chat keep the phone client's tucked corner.
 struct BubbleShape: Shape {
@@ -776,89 +790,6 @@ let threadPictures: NSCache<NSString, UIImage> = {
     return cache
 }()
 
-/// A picture in the transcript: a rounded thumbnail that opens full screen.
-struct ThreadPicture: View {
-    let media: MobileThreadMedia
-    let owner: String
-    let thread: String
-    let message: String
-    let item: MobileMedia
-    /// Called once the picture is drawn at its real size, so the transcript can keep its end in view.
-    var shown: () -> Void = {}
-    @State private var picture: UIImage?
-    @State private var reason: String?
-    @State private var retry = 0
-    @State private var viewing = false
-
-    private var key: String {
-        [owner, thread, message, item.index.map(String.init) ?? "", item.source ?? ""]
-            .map { "\($0.utf8.count):\($0)" }.joined()
-    }
-
-    var body: some View {
-        Group {
-            if item.index == nil && item.source == nil {
-                HStack(spacing: 8) {
-                    IconView(icon: MousseIcons.file, size: 18)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(item.name).font(MousseType.subhead).foregroundStyle(MousseColor.text)
-                        Text("Open this on the computer.").font(MousseType.footnote).foregroundStyle(MousseColor.textSecondary)
-                    }
-                }
-                .padding(12)
-                .background(MousseColor.sunken, in: RoundedRectangle(cornerRadius: MousseTokens.radiusControl, style: .continuous))
-            } else if let picture {
-                let ratio = min(2.4, max(0.5, picture.size.width / max(1, picture.size.height)))
-                Button { viewing = true } label: {
-                    Image(uiImage: picture).resizable().scaledToFill()
-                        .frame(width: ratio >= 1 ? 260 : 260 * ratio, height: ratio >= 1 ? 260 / ratio : 260)
-                        .clipShape(RoundedRectangle(cornerRadius: MousseTokens.radiusCard, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: MousseTokens.radiusCard, style: .continuous).stroke(MousseColor.line, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(item.name.isEmpty ? "Picture" : item.name)
-                .accessibilityHint("Opens the picture")
-                .fullScreenCover(isPresented: $viewing) {
-                    PictureViewer(picture: picture, name: item.name.isEmpty ? "Picture" : item.name) { viewing = false }
-                }
-            } else if let reason {
-                Button { retry += 1 } label: {
-                    HStack(spacing: 8) {
-                        IconView(icon: MousseIcons.refresh, size: 16)
-                        Text("Picture can’t load · \(reason)").font(MousseType.footnote).foregroundStyle(MousseColor.textSecondary)
-                    }
-                    .padding(12)
-                    .background(MousseColor.sunken, in: RoundedRectangle(cornerRadius: MousseTokens.radiusControl, style: .continuous))
-                }
-                .buttonStyle(.plain)
-            } else {
-                RoundedRectangle(cornerRadius: MousseTokens.radiusCard, style: .continuous).fill(MousseColor.skeleton)
-                    .frame(width: 180, height: 120)
-                    .accessibilityLabel("Loading picture…")
-            }
-        }
-        .task(id: "\(key)/\(retry)") {
-            guard item.index != nil || item.source != nil else { return }
-            if let cached = threadPictures.object(forKey: key as NSString) {
-                picture = cached
-                shown()
-                return
-            }
-            reason = nil
-            let reply = await media.image(message: message, item: item)
-            guard !Task.isCancelled else { return }
-            if let problem = reply.reason { reason = problem; return }
-            guard let image = cachePicture(reply.bytes, key: key) else {
-                reason = "Can’t be read"
-                return
-            }
-            picture = image
-            shown()
-        }
-        .onDisappear { if !viewing { picture = nil } }
-    }
-}
-
 func cachePicture(_ bytes: Data, key: String) -> UIImage? {
     guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
           let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
@@ -875,17 +806,24 @@ func cachePicture(_ bytes: Data, key: String) -> UIImage? {
 struct PictureViewer: View {
     let picture: UIImage
     let name: String
+    /// A sharper decode of the same picture (read from the phone's copy), swapped in when there is one.
+    var sharper: (() async -> UIImage?)? = nil
     let close: () -> Void
+    @State private var shown: UIImage?
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             Color.black.ignoresSafeArea()
-            ZoomableImage(image: picture).ignoresSafeArea().accessibilityLabel(name)
+            ZoomableImage(image: shown ?? picture).id(shown == nil ? 0 : 1).ignoresSafeArea().accessibilityLabel(name)
             HStack(spacing: 0) {
                 IconButton(icon: MousseIcons.close, label: "Close", color: .white, action: close)
                 Text(name).font(MousseType.subhead).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
             }
             .padding(.horizontal, 4)
+        }
+        .task {
+            guard let sharper, let better = await sharper(), better.size.width > picture.size.width else { return }
+            shown = better
         }
     }
 }

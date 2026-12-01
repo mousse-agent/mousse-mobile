@@ -230,6 +230,8 @@ pub struct MobileOutgoing {
     pub photos: u32,
     /// Files other than pictures.
     pub files: u32,
+    /// This phone's copies of the message's pictures, shown in its bubble until the computer's copy replaces it.
+    pub pictures: Vec<String>,
     pub status: MobileOutgoingStatus,
     pub keys: Vec<String>,
     // Older thread records identify the prompt by turn or queue ID. Until the
@@ -448,6 +450,9 @@ struct Pending {
     files: Option<ManifestItem>,
     #[serde(default)]
     file_count: u32,
+    /// The phone's copies of the pictures, shown in the message's bubble (see `keep_shown`).
+    #[serde(default)]
+    shown: Vec<String>,
 }
 
 /// A new message: its words, pictures, other files and the skill it runs as.
@@ -467,13 +472,20 @@ impl Pending {
                 .max(self.bot_photos.len() as u32)
                 .max(u32::from(self.image.is_some()))
         };
-        outgoing(
+        let mut row = outgoing(
             self.id.clone(),
             self.preview.as_deref().unwrap_or(&self.text),
             photos,
             self.file_count,
             MobileOutgoingStatus::Failed,
-        )
+        );
+        row.pictures = self
+            .shown
+            .iter()
+            .filter(|path| Path::new(path).is_file())
+            .cloned()
+            .collect();
+        row
     }
 }
 
@@ -490,8 +502,52 @@ fn outgoing(
         text: super::thread::limited(text, 4096),
         photos,
         files,
+        pictures: Vec::new(),
         status,
         before_dispatch: None,
+    }
+}
+
+/// Where a composer keeps the pictures its unconfirmed messages show: one folder per message, beside its outbox.
+fn shown_root(outbox: &Path) -> PathBuf {
+    outbox.with_extension("shown")
+}
+
+/// Keeps this phone's copy of each picture of message `id` (a hard link where it can, else a copy), so its bubble
+/// can show them while the message goes and until the computer's copy replaces it. A picture that can't be kept is
+/// left out; the message still goes.
+fn keep_shown(outbox: &Path, id: &str, photos: &[MobilePhoto]) -> Vec<String> {
+    let folder = shown_root(outbox).join(hex(&Sha256::digest(id)));
+    if photos.is_empty() || fs::create_dir_all(&folder).is_err() {
+        return Vec::new();
+    }
+    photos
+        .iter()
+        .take(16)
+        .enumerate()
+        .filter_map(|(index, photo)| {
+            let target = folder.join(index.to_string());
+            let kept = fs::hard_link(&photo.path, &target).is_ok()
+                || fs::copy(&photo.path, &target).is_ok();
+            kept.then(|| target.to_string_lossy().into_owned())
+        })
+        .collect()
+}
+
+/// Drops the kept pictures of every message but `keep` (by id).
+fn prune_shown(outbox: &Path, keep: &[String]) {
+    let root = shown_root(outbox);
+    let Ok(entries) = fs::read_dir(&root) else {
+        return;
+    };
+    let keep: Vec<String> = keep.iter().map(|id| hex(&Sha256::digest(id))).collect();
+    for entry in entries.flatten() {
+        if !keep
+            .iter()
+            .any(|name| entry.file_name().to_str() == Some(name))
+        {
+            let _ = fs::remove_dir_all(entry.path());
+        }
     }
 }
 
@@ -531,6 +587,15 @@ fn outbox(path: &Path) -> Arc<Outbox> {
             .collect(),
         ..MobileOutbox::default()
     };
+    // Pictures kept for messages the computer has since shown (or a run that ended) aren't needed any more.
+    prune_shown(
+        path,
+        &initial
+            .rows
+            .iter()
+            .map(|row| row.id.clone())
+            .collect::<Vec<_>>(),
+    );
     let lock = Arc::new(Outbox {
         transcript_keys: std::sync::Mutex::new(Vec::new()),
         busy: tokio::sync::Mutex::new(()),
@@ -572,7 +637,7 @@ impl MobileComposer {
             *self.outbox.transcript_keys.lock().unwrap() =
                 confirmed.iter().take(800).cloned().collect();
         }
-        self.outbox.updates.send_if_modified(|state| {
+        let changed = self.outbox.updates.send_if_modified(|state| {
             let rows = visible_outgoing(state.rows.clone(), confirmed);
             if rows.len() == state.rows.len() {
                 return false;
@@ -581,6 +646,9 @@ impl MobileComposer {
             state.revision += 1;
             true
         });
+        if changed {
+            self.prune_shown();
+        }
     }
 
     pub fn discard_pending(&self) -> bool {
@@ -596,6 +664,7 @@ impl MobileComposer {
                 .retain(|row| row.status != MobileOutgoingStatus::Failed);
             state.revision += 1;
         });
+        self.prune_shown();
         true
     }
 
@@ -648,6 +717,19 @@ impl MobileComposer {
 }
 
 impl MobileComposer {
+    /// Drops the kept pictures of messages no longer shown here.
+    fn prune_shown(&self) {
+        let ids: Vec<String> = self
+            .outbox
+            .updates
+            .borrow()
+            .rows
+            .iter()
+            .map(|row| row.id.clone())
+            .collect();
+        prune_shown(&self.path, &ids);
+    }
+
     fn for_target(
         sessions: Arc<MobileSessions>,
         computer: String,
@@ -715,27 +797,30 @@ impl MobileComposer {
                 ));
             }
             let id = rpc::request_id().map_err(rpc_failure)?;
-            let row = outgoing(
+            let mut row = outgoing(
                 id.clone(),
                 &draft.text,
                 draft.photos.len() as u32,
                 draft.files.len() as u32,
                 MobileOutgoingStatus::Sending,
             );
+            row.pictures = keep_shown(&self.path, &id, &draft.photos);
             self.outbox.show(row.clone());
             trace(start, "pending");
             // Photo staging and the durability barriers must not occupy a runtime worker.
             let path = self.path.clone();
             let bot = self.bot;
-            let prepared = tokio::task::spawn_blocking(move || prepare(&path, id, draft, bot))
-                .await
-                .map_err(|_| {
-                    failure(
-                        CallFailureKind::DidNotAnswer,
-                        "The message couldn't be saved on this phone.",
-                    )
-                })
-                .and_then(|result| result);
+            let shown = row.pictures.clone();
+            let prepared =
+                tokio::task::spawn_blocking(move || prepare(&path, id, draft, bot, shown))
+                    .await
+                    .map_err(|_| {
+                        failure(
+                            CallFailureKind::DidNotAnswer,
+                            "The message couldn't be saved on this phone.",
+                        )
+                    })
+                    .and_then(|result| result);
             (row, prepared)
         } else {
             let pending = read_pending(&self.path)?;
@@ -1180,7 +1265,13 @@ fn send_args(target: &str, bot: bool, pending: &Pending) -> (&'static str, Value
     (WIRE, args)
 }
 
-fn prepare(path: &Path, id: String, draft: Draft, bot: bool) -> Result<Pending, Failure> {
+fn prepare(
+    path: &Path,
+    id: String,
+    draft: Draft,
+    bot: bool,
+    shown: Vec<String>,
+) -> Result<Pending, Failure> {
     let Draft {
         text,
         photos,
@@ -1242,6 +1333,7 @@ fn prepare(path: &Path, id: String, draft: Draft, bot: bool) -> Result<Pending, 
         skill: skill.filter(|skill| !bot && !skill.is_empty() && skill.len() <= 256),
         files,
         file_count,
+        shown,
     };
     let tmp = path.join("pending.tmp");
     let mut file = File::create(&tmp).map_err(disk)?;
@@ -1491,6 +1583,7 @@ mod tests {
             skill: skill.map(str::to_owned),
             files: None,
             file_count: 0,
+            shown: Vec::new(),
         };
         let (wire, args) = send_args("t1", false, &pending(Some("review")));
         assert_eq!(wire, WIRE);
@@ -1501,6 +1594,52 @@ mod tests {
         let (wire, args) = send_args("b1", true, &pending(Some("review")));
         assert_eq!(wire, BOT_WIRE);
         assert!(args.get("mode").is_none(), "bot chats have no skills");
+    }
+
+    #[test]
+    fn a_sent_picture_shows_from_the_phone_until_the_computer_shows_the_message() {
+        let root = std::env::temp_dir().join(rpc::request_id().unwrap());
+        fs::create_dir_all(&root).unwrap();
+        let outbox = root.join("outbox-key");
+        let picked = root.join("picked.png");
+        fs::write(&picked, b"\x89PNG\r\n\x1a\n----").unwrap();
+        let photos = [MobilePhoto {
+            path: picked.to_string_lossy().into_owned(),
+            name: "Photo".into(),
+        }];
+        let kept = keep_shown(&outbox, "req-1", &photos);
+        assert_eq!(kept.len(), 1);
+        // The composer deletes what was picked once the message is staged; the bubble's copy stays.
+        fs::remove_file(&picked).unwrap();
+        assert_eq!(fs::read(&kept[0]).unwrap(), b"\x89PNG\r\n\x1a\n----");
+        // A message still waiting keeps its pictures across a restart.
+        let pending = Pending {
+            id: "req-1".into(),
+            text: String::new(),
+            image: None,
+            content: None,
+            bot_photos: Vec::new(),
+            preview: None,
+            photo_count: 1,
+            skill: None,
+            files: None,
+            file_count: 0,
+            shown: kept.clone(),
+        };
+        assert_eq!(pending.outgoing().pictures, kept);
+        prune_shown(&outbox, &["req-1".into()]);
+        assert!(
+            Path::new(&kept[0]).is_file(),
+            "a shown message keeps its pictures"
+        );
+        // Once the computer's row replaced it, they go.
+        prune_shown(&outbox, &[]);
+        assert!(!Path::new(&kept[0]).exists());
+        assert!(
+            pending.outgoing().pictures.is_empty(),
+            "a missing copy is left out, not shown broken"
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -1516,6 +1655,7 @@ mod tests {
                 skill: Some("review".into()),
             },
             false,
+            Vec::new(),
         )
         .unwrap();
         let marker = dir.join("dispatched");
@@ -1686,6 +1826,7 @@ mod tests {
                 skill: None,
             },
             false,
+            Vec::new(),
         )
         .unwrap();
         assert_eq!(pending.file_count, 1);
@@ -1734,6 +1875,7 @@ mod tests {
                 skill: None,
             },
             true,
+            Vec::new(),
         )
         .unwrap();
         let names: Vec<_> = pending

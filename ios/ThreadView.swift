@@ -256,7 +256,8 @@ struct ThreadView: View {
                 details(row, index: index, rows: rows)
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
-            .padding(.leading, 48).padding(.vertical, 4)
+            // Your messages in a row sit close together, as in a chat.
+            .padding(.leading, 48).padding(.top, messageGap(grouped: ownMessage(row) && index > 0 && ownMessage(rows[index - 1]))).padding(.bottom, 2)
         case "assistant":
             VStack(alignment: .leading, spacing: 8) {
                 if !text.isEmpty { MarkdownView(text: text, streaming: streaming).textSelection(.enabled) }
@@ -316,20 +317,7 @@ struct ThreadView: View {
             }
         }
         if let media {
-            ForEach(Array(row.media.enumerated()), id: \.offset) { _, item in
-                ThreadPicture(media: media, owner: computer, thread: thread.id, message: row.id, item: item) { picturesShown += 1 }
-            }
-        }
-        if (row.step == nil || row.outcome != nil) && !row.text.isEmpty {
-            CopyButton {
-                // A shortened row copies the whole message, never the phone's excerpt.
-                guard row.shortened else { return row.text }
-                return await media?.fullText(message: row.id,
-                    previous: index > 0 ? rows[index - 1].id : nil,
-                    next: index + 1 < rows.count ? rows[index + 1].id : nil)
-            }
-            .padding(.leading, row.role == "assistant" ? -12 : 0)
-            .padding(.trailing, row.role == "user" ? -12 : 0)
+            MessageMedia(items: row.media, reader: .thread(media, computer: computer, thread: thread.id), message: row.id) { picturesShown += 1 }
         }
     }
 }
@@ -522,3 +510,6 @@ private struct TranscriptSkeleton: View {
         .accessibilityLabel("Loading conversation…")
     }
 }
+
+/// A message the person typed: not a notice from Mousse, nor one an agent or a bot sent.
+private func ownMessage(_ row: MobileMessage) -> Bool { row.role == "user" && row.notice == nil && row.sender == nil }

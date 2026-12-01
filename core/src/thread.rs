@@ -385,12 +385,31 @@ fn message(value: &Value) -> Result<MobileMessage, RpcError> {
             .or_else(|| value["content"].as_str())
             .unwrap_or_default(),
     };
+    let full = text;
     let reading = if value["role"] == "user" && step.is_none() {
         super::notice::read(value, text)
     } else {
         super::notice::Reading::default()
     };
     let text = reading.text.as_deref().unwrap_or(text);
+    // The files a person attached show as chips under the message, so their line goes from its words.
+    let shown_text;
+    let text = if value["role"] == "user" && text.contains("[Attached files: ") {
+        shown_text = text
+            .lines()
+            .filter(|line| {
+                let line = line.trim();
+                !(line.starts_with("[Attached files: ") && line.ends_with(']'))
+            })
+            .collect::<Vec<_>>()
+            .join(
+                "
+",
+            );
+        shown_text.trim_end()
+    } else {
+        text
+    };
     let mut display = limited(text, TEXT_BYTES);
     if display.len() < text.len() {
         display.push_str("\n[Message shortened on this phone]");
@@ -407,7 +426,7 @@ fn message(value: &Value) -> Result<MobileMessage, RpcError> {
         text: display,
         attachments,
         shortened: text.len() > TEXT_BYTES,
-        media: super::thread_media::media(value, text),
+        media: super::thread_media::media(value, full),
         send_keys: super::send::conversation_send_keys(value),
         hidden: value["hidden"] == true || !value["launchedThread"].is_null() || reading.hidden,
         outcome: ended.map(|(end, _, _)| end),

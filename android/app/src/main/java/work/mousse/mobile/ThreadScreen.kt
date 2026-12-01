@@ -1,6 +1,5 @@
 package work.mousse.mobile
 
-import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
@@ -92,11 +92,11 @@ internal fun ThreadScreen(
     }
     val composer = remember(sessions, computer, thread) { core.composer(sessions, computer, thread) }
     val media = remember(sessions, computer, thread) { core.media(sessions, computer, thread) }
+    val pictures = remember(media) { threadMediaReader(media, computer, thread) }
     var expanded by remember(computer, thread) { mutableStateOf<String?>(null) }
     var fullText by remember(computer, thread) { mutableStateOf<String?>(null) }
     var textMissing by remember(computer, thread) { mutableStateOf(false) }
     var openSteps by remember(computer, thread) { mutableStateOf(emptySet<String>()) }
-    var viewing by remember { mutableStateOf<Pair<Bitmap, String>?>(null) }
     val current = state
     val confirmed = remember(current?.messages) { current?.messages.orEmpty().flatMap { it.sendKeys } }
     val outgoing = rememberOutgoing(composer, confirmed)
@@ -160,7 +160,7 @@ internal fun ThreadScreen(
                         Box(Modifier.padding(vertical = 6.dp)) { ThreadRequests(controls, current) }
                     }
                     items(outgoing.asReversed(), key = { "out-" + it.id }) { OutgoingMessage(it) }
-                    items(entries, key = { it.key }) { entry ->
+                    itemsIndexed(entries, key = { _, entry -> entry.key }) { index, entry ->
                         when (entry) {
                             is Entry.Steps -> StepGroup(entry, open = openSteps, live = current.working && entry === entries.first()) {
                                 openSteps = if (it in openSteps) openSteps - it else openSteps + it
@@ -171,7 +171,9 @@ internal fun ThreadScreen(
                                     if (row.sendKeys.isNotEmpty()) sendTrace("host row composed")
                                 }
                                 val isExpanded = expanded == row.id
-                                MessageRow(row, if (isExpanded) fullText ?: row.text else row.text, streaming = row.id == streamingId) {
+                                // Your messages in a row sit close together, as in a chat.
+                                val grouped = ownMessage(row) && (entries.getOrNull(index + 1) as? Entry.Message)?.row?.let(::ownMessage) == true
+                                MessageRow(row, if (isExpanded) fullText ?: row.text else row.text, streaming = row.id == streamingId, grouped = grouped) {
                                     if (row.shortened) {
                                         Text(
                                             if (isExpanded) "Show less" else "Show more",
@@ -193,13 +195,7 @@ internal fun ThreadScreen(
                                             }
                                         }
                                     }
-                                    row.media.forEach { item ->
-                                        ThreadPicture(media, computer, thread, row.id, item) { bitmap, name -> viewing = bitmap to name }
-                                    }
-                                    if ((row.step == null || row.outcome != null) && row.text.isNotEmpty()) CopyButton {
-                                        // A shortened row copies the whole message, never the phone's excerpt.
-                                        if (!row.shortened) row.text else media.fullText(row.id, entry.older, entry.newer)
-                                    }
+                                    MessageMedia(row.media, pictures, row.id)
                                 }
                             }
                         }
@@ -227,7 +223,6 @@ internal fun ThreadScreen(
             Spacer(Modifier.padding(listPadding()))
         }
     }
-    viewing?.let { (bitmap, name) -> PictureViewer(bitmap, name) { viewing = null } }
 }
 
 /** What the transcript shows, newest first: single messages, and runs of steps folded together. */
@@ -266,13 +261,23 @@ private fun transcriptEntries(messages: List<MobileMessage>, outgoing: List<unif
     return entries.asReversed()
 }
 
+/** A message the person typed: not a notice from Mousse, nor one an agent or a bot sent. */
+private fun ownMessage(row: MobileMessage) = row.role == "user" && row.notice == null && row.sender == null
+
 @Composable
-private fun MessageRow(row: MobileMessage, text: String, streaming: Boolean = false, details: @Composable () -> Unit) {
+private fun MessageRow(
+    row: MobileMessage,
+    text: String,
+    streaming: Boolean = false,
+    grouped: Boolean = false,
+    details: @Composable () -> Unit,
+) {
     val c = Mousse.colors
     // A notice from Mousse, or a message another agent or a bot sent, is never drawn as the person's own (ThreadNotices.kt).
     row.notice?.let { NoticeRow(it); return }
     when (row.role) {
-        "user" -> Column(Modifier.fillMaxWidth().padding(horizontal = MousseTokens.space4, vertical = 6.dp), horizontalAlignment = Alignment.End) {
+        "user" -> Column(Modifier.fillMaxWidth().padding(horizontal = MousseTokens.space4).padding(top = messageGap(grouped), bottom = 2.dp),
+            horizontalAlignment = Alignment.End) {
             if (row.steered) SteerLabel()
             if (text.isNotEmpty() || row.sender != null) {
                 SelectionContainer(Modifier.widthIn(max = 520.dp).fillMaxWidth(0.86f).wrapEnd()) {
