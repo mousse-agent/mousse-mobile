@@ -14,7 +14,7 @@ struct ForgetComputerButton: View {
             GroupCard {
                 Button { asking = true } label: {
                     HStack(spacing: MousseTokens.space3) {
-                        IconTile(icon: MousseIcons.close, color: MousseColor.danger)
+                        IconTile(icon: MousseIcons.trash, color: MousseColor.danger)
                         Text("Forget computer").font(MousseType.rowTitle).foregroundStyle(MousseColor.danger).lineLimit(2)
                         Spacer(minLength: 0)
                     }

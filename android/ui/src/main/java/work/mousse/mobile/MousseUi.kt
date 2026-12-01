@@ -51,12 +51,9 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -66,58 +63,6 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-
-/** A line icon from design/mobile-icons.json: ops on a 24-unit grid (see the generator). */
-class MousseIcon(
-    val name: String,
-    val stroke: FloatArray? = null,
-    val fill: FloatArray? = null,
-    val circles: FloatArray? = null,
-    val fillCircles: FloatArray? = null,
-    val rects: FloatArray? = null,
-    val fillRects: FloatArray? = null,
-) {
-    val strokePath: Path? by lazy { stroke?.let(::opsPath) }
-    val fillPath: Path? by lazy { fill?.let(::opsPath) }
-}
-
-private fun opsPath(ops: FloatArray): Path = Path().apply {
-    var i = 0
-    while (i < ops.size) {
-        when (ops[i].toInt()) {
-            0 -> { moveTo(ops[i + 1], ops[i + 2]); i += 3 }
-            1 -> { lineTo(ops[i + 1], ops[i + 2]); i += 3 }
-            2 -> { cubicTo(ops[i + 1], ops[i + 2], ops[i + 3], ops[i + 4], ops[i + 5], ops[i + 6]); i += 7 }
-            else -> { close(); i += 1 }
-        }
-    }
-}
-
-@Composable
-fun Icon(icon: MousseIcon, tint: Color, modifier: Modifier = Modifier, size: Dp = 20.dp, weight: Float = 1.75f) {
-    Canvas(modifier.size(size)) {
-        val unit = this.size.minDimension / 24f
-        val line = Stroke(width = weight * unit, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        scale(unit, unit, pivot = Offset.Zero) {
-            icon.strokePath?.let { drawPath(it, tint, style = Stroke(weight, cap = StrokeCap.Round, join = StrokeJoin.Round)) }
-            icon.fillPath?.let { drawPath(it, tint) }
-        }
-        icon.circles?.let { c ->
-            for (i in c.indices step 3) drawCircle(tint, c[i + 2] * unit, Offset(c[i] * unit, c[i + 1] * unit), style = line)
-        }
-        icon.fillCircles?.let { c ->
-            for (i in c.indices step 3) drawCircle(tint, c[i + 2] * unit, Offset(c[i] * unit, c[i + 1] * unit))
-        }
-        icon.rects?.let { r ->
-            for (i in r.indices step 5) drawRoundRect(tint, Offset(r[i] * unit, r[i + 1] * unit),
-                Size(r[i + 2] * unit, r[i + 3] * unit), CornerRadius(r[i + 4] * unit), style = line)
-        }
-        icon.fillRects?.let { r ->
-            for (i in r.indices step 5) drawRoundRect(tint, Offset(r[i] * unit, r[i + 1] * unit),
-                Size(r[i + 2] * unit, r[i + 3] * unit), CornerRadius(r[i + 4] * unit))
-        }
-    }
-}
 
 /** An icon-only button: a 48dp touch target, a 40dp lit circle when pressed, and a spoken label. */
 @Composable
@@ -283,11 +228,19 @@ fun Hairline(modifier: Modifier = Modifier, inset: Dp = 0.dp) {
     Box(modifier.padding(start = inset).fillMaxWidth().height(1.dp).background(Mousse.colors.line))
 }
 
+/** A list section's heading, with an optional icon before it (a provider's mark over its models). */
 @Composable
-fun SectionLabel(text: String, modifier: Modifier = Modifier) {
-    Text(text, style = Mousse.type.caption, color = Mousse.colors.textSecondary,
-        modifier = modifier.padding(start = MousseTokens.space4 + 4.dp, end = MousseTokens.space4, top = MousseTokens.space4, bottom = 6.dp)
-            .semantics { heading() })
+fun SectionLabel(text: String, modifier: Modifier = Modifier, icon: MousseIcon? = null) {
+    val padded = modifier.padding(start = MousseTokens.space4 + 4.dp, end = MousseTokens.space4, top = MousseTokens.space4, bottom = 6.dp)
+    if (icon == null) {
+        Text(text, style = Mousse.type.caption, color = Mousse.colors.textSecondary, modifier = padded.semantics { heading() })
+        return
+    }
+    Row(padded.semantics(mergeDescendants = true) { heading() }, verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, Mousse.colors.textSecondary, size = 15.dp)
+        Spacer(Modifier.width(6.dp))
+        Text(text, style = Mousse.type.caption, color = Mousse.colors.textSecondary)
+    }
 }
 
 /** Empty, offline and error states: an icon in a soft tile, a title, one line, and at most one action. */

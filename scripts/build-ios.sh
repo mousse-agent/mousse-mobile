@@ -73,6 +73,7 @@ cp "$root/ios/Info.plist" "$app/"
 cp -R "$root/assets/bot-faces" "$app/"
 if [[ "$with_demo" == 1 ]]; then cp -R "$root/fixtures/demo" "$app/"; fi
 cp -R "$root/assets/fonts" "$app/"
+cp -R "$root/assets/licenses" "$app/"
 plutil -replace CFBundleShortVersionString -string "$version" "$app/Info.plist"
 plutil -replace CFBundleVersion -string "$build" "$app/Info.plist"
 plutil -replace CFBundleSupportedPlatforms.0 -string "$platform" "$app/Info.plist"

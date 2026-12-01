@@ -107,7 +107,7 @@ internal fun ComputerScreen(sessions: MobileSessions, view: MobileHomeView, id: 
                 ListRow(
                     reachWords(listOf(route)).orEmpty(),
                     detail = { Text(route.host, style = Mousse.type.footnote, color = Mousse.colors.textSecondary, maxLines = 1) },
-                    leading = { IconTile(if (route.kind == "network") MousseIcons.computer else MousseIcons.link) },
+                    leading = { IconTile(reachIcon(route.kind)) },
                     trailing = { if (route.last) Text("Last used", style = Mousse.type.caption, color = Mousse.colors.textMuted) },
                 )
             }

@@ -8,11 +8,11 @@ extension ThreadStatus {
     init?(activity: String?) {
         switch activity {
         case "Working": self.init(label: "Working", tone: .running, icon: nil)
-        case "Input": self.init(label: "Needs you", tone: .needsYou, icon: MousseIcons.question)
-        case "Waiting": self.init(label: "Waiting", tone: .neutral, icon: MousseIcons.info)
-        case "Paused": self.init(label: "Paused", tone: .warning, icon: MousseIcons.info)
-        case "Done": self.init(label: "Done", tone: .success, icon: MousseIcons.check)
-        case "Failed": self.init(label: "Failed", tone: .danger, icon: MousseIcons.alert)
+        case "Input": self.init(label: "Needs you", tone: .needsYou, icon: MousseIcons.needsInput)
+        case "Waiting": self.init(label: "Waiting", tone: .neutral, icon: MousseIcons.waiting)
+        case "Paused": self.init(label: "Paused", tone: .warning, icon: MousseIcons.paused)
+        case "Done": self.init(label: "Done", tone: .success, icon: MousseIcons.done)
+        case "Failed": self.init(label: "Failed", tone: .danger, icon: MousseIcons.failed)
         case let other?: self.init(label: other, tone: .neutral, icon: nil)
         case nil: return nil
         }

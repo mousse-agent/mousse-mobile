@@ -45,13 +45,15 @@ struct ComposerSettings: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
                 let modelName = model?.label ?? selection?.id
-                settingButton(.model, modelName, icon: MousseIcons.sparkle, tint: MousseColor.accentText)
+                // The provider's mark, as desktop's model button: the chosen model's provider, else the saved one's.
+                let mark = providerIcon(model?.instance ?? model?.provider ?? selection?.instance ?? selection?.provider, model: selection?.id)
+                settingButton(.model, modelName, icon: mark, tint: MousseColor.text)
                     .layoutPriority(-1)
                 if showEffort {
-                    settingButton(.effort, selection?.effort.map { $0.capitalized }).fixedSize()
+                    settingButton(.effort, selection?.effort.map { $0.capitalized }, icon: effortIcon(selection?.effort)).fixedSize()
                 }
                 settingButton(.access, access.map(accessLabel), shown: access.map(shortAccessLabel),
-                              icon: MousseIcons.shield, tint: access == "full" ? MousseColor.warning : MousseColor.textSecondary)
+                              icon: accessIcon(access), tint: access == "full" ? MousseColor.warning : MousseColor.textSecondary)
                     .fixedSize()
                 Spacer(minLength: 0)
             }
@@ -79,9 +81,11 @@ struct ComposerSettings: View {
                                 if !catalog.canSetModel {
                                     note("Update Mousse on this computer to change effort.")
                                 } else if let model, !model.efforts.isEmpty {
-                                    ChoiceRow(title: "Default", selected: selection?.effort == nil) { saveModel(model, effort: nil) }
+                                    ChoiceRow(title: "Default", selected: selection?.effort == nil, icon: effortIcon(nil)) { saveModel(model, effort: nil) }
                                     ForEach(model.efforts, id: \.self) { effort in
-                                        ChoiceRow(title: effort.capitalized, selected: selection?.effort == effort) { saveModel(model, effort: effort) }
+                                        ChoiceRow(title: effort.capitalized, selected: selection?.effort == effort, icon: effortIcon(effort)) {
+                                            saveModel(model, effort: effort)
+                                        }
                                     }
                                 } else {
                                     note("This model has no effort choices.")
@@ -91,7 +95,8 @@ struct ComposerSettings: View {
                                     note("Access settings are unavailable on this computer.")
                                 }
                                 ForEach(catalog.accessChoices, id: \.self) { mode in
-                                    ChoiceRow(title: accessLabel(mode), detail: accessDescription(mode), selected: mode == access) { saveAccess(mode) }
+                                    ChoiceRow(title: accessLabel(mode), detail: accessDescription(mode), selected: mode == access,
+                                              icon: accessIcon(mode)) { saveAccess(mode) }
                                 }
                             }
                         } else {
@@ -141,8 +146,8 @@ struct ComposerSettings: View {
         SheetNote(text: text, tone: tone)
     }
 
-    private func sheetLabel(_ text: String) -> some View {
-        SectionLabel(text: text).padding(.leading, MousseTokens.space4).padding(.top, MousseTokens.space4).padding(.bottom, 6)
+    private func sheetLabel(_ text: String, icon: MousseIcon? = nil) -> some View {
+        SectionLabel(text: text, icon: icon).padding(.leading, MousseTokens.space4).padding(.top, MousseTokens.space4).padding(.bottom, 6)
     }
 
     @ViewBuilder private func modelRows(_ choices: [MobileModel]) -> some View {
@@ -155,22 +160,25 @@ struct ComposerSettings: View {
         SearchField(label: "Search models", text: $query)
             .padding(.horizontal, MousseTokens.space4).padding(.bottom, MousseTokens.space2)
         if !recents.isEmpty {
-            sheetLabel("Recent")
-            rows(recents, showProvider: true)
+            sheetLabel("Recent", icon: MousseIcons.recent)
+            rows(recents, section: "recent", showProvider: true)
         }
+        // Each provider's mark over its models, as desktop's picker: by instance, so a second account keeps its logo.
         ForEach(groups.keys.sorted(), id: \.self) { name in
-            sheetLabel(name)
-            rows(groups[name] ?? [])
+            sheetLabel(name, icon: groups[name]?.first.map { providerIcon($0.instance ?? $0.provider) })
+            rows(groups[name] ?? [], section: name)
         }
         if visible.isEmpty { note(query.isEmpty ? "No models available" : "No matching models") }
     }
 
-    private func rows(_ choices: [MobileModel], showProvider: Bool = false) -> some View {
+    /// One section's rows. Ids are the section and the model, unique across the sheet: a lazy stack draws only one of
+    /// the rows that share an id, and offsets repeat in every section.
+    private func rows(_ choices: [MobileModel], section: String, showProvider: Bool = false) -> some View {
         let duplicates = Dictionary(grouping: choices, by: \.label)
-        return ForEach(Array(choices.enumerated()), id: \.offset) { _, item in
+        return ForEach(choices.map { (section + "\u{1f}" + modelKey($0), $0) }, id: \.0) { _, item in
             let selected = modelKey(item) == model.map(modelKey)
             let detail = (duplicates[item.label]?.count ?? 0) > 1 ? item.instance : showProvider ? item.providerLabel : nil
-            ChoiceRow(title: item.label, detail: detail, selected: selected) {
+            ChoiceRow(title: item.label, detail: detail, selected: selected, icon: providerIcon(item.instance ?? item.provider, model: item.id)) {
                 saveModel(item, effort: selected ? selection?.effort : nil)
             }
             .accessibilityLabel(item.label + ", " + item.providerLabel)

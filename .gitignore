@@ -11,3 +11,4 @@
 **/*upload*.properties
 .DS_Store
 /android/.kotlin/
+__pycache__/

@@ -33,6 +33,8 @@ struct DemoRoot: View {
     @ViewBuilder private var screen: some View {
         if route.first == "components" {
             ComponentGallery(section: route.count > 1 ? route[1] : nil)
+        } else if route.first == "icons" {
+            IconCatalogue(part: route.count > 1 ? route[1] : nil)
         } else if route.first == "pairing" {
             let step = route.count > 1 ? DemoPairing.step(route[1]) : nil
             NavigationView {

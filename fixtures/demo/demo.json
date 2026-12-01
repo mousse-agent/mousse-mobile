@@ -251,7 +251,9 @@
       { "id": "claude-opus-5-5", "label": "Opus 5.5", "provider": "claude", "providerLabel": "Claude", "efforts": [ "low", "medium", "high" ] },
       { "id": "claude-sonnet-5-5", "label": "Sonnet 5.5", "provider": "claude", "providerLabel": "Claude", "efforts": [ "low", "medium", "high" ] },
       { "id": "claude-haiku-5-5", "label": "Haiku 5.5", "provider": "claude", "providerLabel": "Claude", "efforts": [] },
-      { "id": "gpt-6", "label": "GPT-6", "provider": "codex", "providerLabel": "Codex", "efforts": [ "low", "medium", "high" ] }
+      { "id": "gpt-6", "label": "GPT-6", "provider": "codex", "providerLabel": "Codex", "efforts": [ "low", "medium", "high" ] },
+      { "id": "gemini-3-pro", "label": "Gemini 3 Pro", "provider": "antigravity", "providerLabel": "Antigravity", "efforts": [ "low", "high" ] },
+      { "id": "deepseek/deepseek-v4", "label": "DeepSeek V4", "provider": "pi:openrouter", "providerLabel": "OpenRouter", "efforts": [] }
     ]
   },
   "botPanels": {
@@ -330,11 +332,11 @@
             { "id": "p-dash", "name": "dashboard" }
           ],
           "threads": [
-            { "id": "t-running", "name": "Fix flaky pairing test", "updatedAt": "@-1m", "projectId": "p-net", "startedAt": "@-1m" },
-            { "id": "t-markdown", "name": "Explain the release pipeline", "updatedAt": "@-2m", "projectId": "p-mobile", "startedAt": "@-2m" },
-            { "id": "t-question", "name": "Pick a chart library", "updatedAt": "@-9m", "projectId": "p-dash", "startedAt": "@-9m" },
-            { "id": "t-approval", "name": "Clean old build caches", "updatedAt": "@-14m", "projectId": "p-mousse", "startedAt": "@-14m" },
-            { "id": "t-failed", "name": "Upgrade Gradle to 9", "updatedAt": "@-40m", "projectId": "p-mobile", "startedAt": "@-40m" },
+            { "id": "t-running", "name": "Fix flaky pairing test", "updatedAt": "@-1m", "projectId": "p-net", "startedAt": "@-1m", "modelOverride": { "llmProvider": "claude", "name": "claude-opus-5-5" } },
+            { "id": "t-markdown", "name": "Explain the release pipeline", "updatedAt": "@-2m", "projectId": "p-mobile", "startedAt": "@-2m", "modelOverride": { "llmProvider": "codex", "name": "gpt-6" } },
+            { "id": "t-question", "name": "Pick a chart library", "updatedAt": "@-9m", "projectId": "p-dash", "startedAt": "@-9m", "modelOverride": { "instanceId": "antigravity", "name": "gemini-3-pro" } },
+            { "id": "t-approval", "name": "Clean old build caches", "updatedAt": "@-14m", "projectId": "p-mousse", "startedAt": "@-14m", "modelOverride": { "instanceId": "pi:openrouter", "name": "deepseek/deepseek-v4" } },
+            { "id": "t-failed", "name": "Upgrade Gradle to 9", "updatedAt": "@-40m", "projectId": "p-mobile", "startedAt": "@-40m", "modelOverride": { "instanceId": "claude:work", "llmProvider": "claude", "name": "claude-sonnet-5-5" } },
             { "id": "t-stopped", "name": "Draft the changelog", "updatedAt": "@-2h", "projectId": "p-mousse", "startedAt": "@-2h" },
             {
               "id": "t-long",

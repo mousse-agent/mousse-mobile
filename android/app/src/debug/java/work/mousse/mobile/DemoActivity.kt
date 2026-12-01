@@ -87,6 +87,8 @@ class DemoActivity : ComponentActivity() {
             DemoLooks(dark, fontScale) {
                 if (parts.firstOrNull() == "components") {
                     Gallery(parts.getOrNull(1))
+                } else if (parts.firstOrNull() == "icons") {
+                    MousseTheme { IconCatalogue(parts.getOrNull(1)) }
                 } else {
                     // studio/bot/b-plusie/<section> opens the bot's panel there; …/mini shows the browser's small window.
                     val panel = parts.getOrNull(3)?.takeIf { parts.getOrNull(1) == "bot" }

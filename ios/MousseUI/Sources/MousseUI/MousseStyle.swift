@@ -163,92 +163,6 @@ private struct MousseListStyle: ViewModifier {
     }
 }
 
-/// A line icon from design/mobile-icons.json, drawn on its 24-unit grid.
-public struct MousseIcon {
-    public let name: String
-    public var stroke: [CGFloat] = []
-    public var fill: [CGFloat] = []
-    public var circles: [CGFloat] = []
-    public var fillCircles: [CGFloat] = []
-    public var rects: [CGFloat] = []
-    public var fillRects: [CGFloat] = []
-
-    public init(name: String, stroke: [CGFloat] = [], fill: [CGFloat] = [], circles: [CGFloat] = [],
-                fillCircles: [CGFloat] = [], rects: [CGFloat] = [], fillRects: [CGFloat] = []) {
-        self.name = name
-        self.stroke = stroke
-        self.fill = fill
-        self.circles = circles
-        self.fillCircles = fillCircles
-        self.rects = rects
-        self.fillRects = fillRects
-    }
-
-    public static func path(_ ops: [CGFloat]) -> Path {
-        var path = Path()
-        var i = 0
-        while i < ops.count {
-            switch Int(ops[i]) {
-            case 0: path.move(to: CGPoint(x: ops[i + 1], y: ops[i + 2])); i += 3
-            case 1: path.addLine(to: CGPoint(x: ops[i + 1], y: ops[i + 2])); i += 3
-            case 2:
-                path.addCurve(to: CGPoint(x: ops[i + 5], y: ops[i + 6]),
-                              control1: CGPoint(x: ops[i + 1], y: ops[i + 2]),
-                              control2: CGPoint(x: ops[i + 3], y: ops[i + 4]))
-                i += 7
-            default: path.closeSubpath(); i += 1
-            }
-        }
-        return path
-    }
-}
-
-public struct IconView: View {
-    public let icon: MousseIcon
-    public var size: CGFloat = 20
-    public var color: Color = MousseColor.textSecondary
-    public var weight: CGFloat = 1.75
-
-    public init(icon: MousseIcon, size: CGFloat = 20, color: Color = MousseColor.textSecondary, weight: CGFloat = 1.75) {
-        self.icon = icon
-        self.size = size
-        self.color = color
-        self.weight = weight
-    }
-
-    public var body: some View {
-        Canvas { context, canvas in
-            let unit = min(canvas.width, canvas.height) / 24
-            context.scaleBy(x: unit, y: unit)
-            let line = StrokeStyle(lineWidth: weight, lineCap: .round, lineJoin: .round)
-            if !icon.stroke.isEmpty { context.stroke(MousseIcon.path(icon.stroke), with: .color(color), style: line) }
-            if !icon.fill.isEmpty { context.fill(MousseIcon.path(icon.fill), with: .color(color)) }
-            for i in stride(from: 0, to: icon.circles.count, by: 3) {
-                let c = icon.circles
-                context.stroke(Path(ellipseIn: CGRect(x: c[i] - c[i + 2], y: c[i + 1] - c[i + 2], width: c[i + 2] * 2, height: c[i + 2] * 2)),
-                               with: .color(color), style: line)
-            }
-            for i in stride(from: 0, to: icon.fillCircles.count, by: 3) {
-                let c = icon.fillCircles
-                context.fill(Path(ellipseIn: CGRect(x: c[i] - c[i + 2], y: c[i + 1] - c[i + 2], width: c[i + 2] * 2, height: c[i + 2] * 2)),
-                             with: .color(color))
-            }
-            for i in stride(from: 0, to: icon.rects.count, by: 5) {
-                let r = icon.rects
-                context.stroke(Path(roundedRect: CGRect(x: r[i], y: r[i + 1], width: r[i + 2], height: r[i + 3]), cornerRadius: r[i + 4]),
-                               with: .color(color), style: line)
-            }
-            for i in stride(from: 0, to: icon.fillRects.count, by: 5) {
-                let r = icon.fillRects
-                context.fill(Path(roundedRect: CGRect(x: r[i], y: r[i + 1], width: r[i + 2], height: r[i + 3]), cornerRadius: r[i + 4]),
-                             with: .color(color))
-            }
-        }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
-    }
-}
-
 /// An icon-only button with a 44pt target and a spoken label.
 public struct IconButton: View {
     public let icon: MousseIcon
@@ -566,16 +480,24 @@ public struct WorkingDots: View {
     }
 }
 
+/// A list section's heading, with an optional icon before it (a provider's mark over its models).
 public struct SectionLabel: View {
     public let text: String
+    public var icon: MousseIcon? = nil
 
-    public init(text: String) {
+    public init(text: String, icon: MousseIcon? = nil) {
         self.text = text
+        self.icon = icon
     }
 
     public var body: some View {
-        Text(text).font(MousseType.caption).foregroundStyle(MousseColor.textSecondary)
-            .padding(.leading, 4).accessibilityAddTraits(.isHeader)
+        HStack(spacing: 6) {
+            if let icon { IconView(icon: icon, size: 15, color: MousseColor.textSecondary) }
+            Text(text).font(MousseType.caption).foregroundStyle(MousseColor.textSecondary)
+        }
+        .padding(.leading, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 }
 

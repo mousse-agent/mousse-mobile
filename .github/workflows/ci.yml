@@ -114,6 +114,11 @@ jobs:
           mkdir -p build
           swiftc -parse-as-library ios/MarkdownParser.swift ios/CodeHighlight.swift scripts/check-markdown.swift -o build/check-markdown
           build/check-markdown
+      - name: Check icon map rules
+        run: |
+          mkdir -p build
+          swiftc -parse-as-library ios/MousseUI/Sources/MousseUI/MousseIconRules.swift ios/MousseUI/Sources/MousseUI/MousseIconKeys.swift scripts/check-icons.swift -o build/check-icons
+          build/check-icons
       - name: Build XCFramework and simulator app
         env:
           MOUSSE_IOS_SKIP_CODESIGN: '1'

@@ -72,7 +72,8 @@ private struct ProviderCard: View {
         let newest = provider.readings.first
         GroupCard {
             VStack(alignment: .leading, spacing: 0) {
-                HStack {
+                HStack(spacing: MousseTokens.space2) {
+                    IconView(icon: providerIcon(provider.provider), size: 20, color: MousseColor.text)
                     Text(provider.name).font(MousseType.headline).foregroundStyle(MousseColor.text)
                     Spacer(minLength: MousseTokens.space2)
                     if let tightest = provider.tightest {
