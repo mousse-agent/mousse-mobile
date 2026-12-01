@@ -84,8 +84,11 @@ internal fun ConnectionAndSpeed(sessions: MobileSessions, computer: ComputerStat
             delay(1000)
         }
     }
-    MousseSheet("Connection and speed", onDismiss = { open = false }, subtitle = path) {
+    MousseSheet("Connection and speed", onDismiss = { open = false }) {
         Column(Modifier.fillMaxWidth().padding(horizontal = MousseTokens.space5)) {
+            // In the content, not the sheet's subtitle: the content follows the state as it changes.
+            Text(path, style = Mousse.type.callout, color = Mousse.colors.text,
+                modifier = Modifier.padding(bottom = MousseTokens.space2))
             for (line in details) {
                 Text(line, style = Mousse.type.subhead, color = Mousse.colors.textSecondary,
                     modifier = Modifier.padding(bottom = MousseTokens.space2))
