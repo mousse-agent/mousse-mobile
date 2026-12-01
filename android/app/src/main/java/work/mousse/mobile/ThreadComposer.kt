@@ -4,9 +4,11 @@ import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
@@ -31,6 +33,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -49,12 +52,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,14 +77,19 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.min
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import java.io.File
@@ -131,6 +141,51 @@ internal fun ThreadComposer(
     val text = field.text
     val commands = if (controls != null && settings != null) rememberComposerCommands(controls, computer, newThread != null) else null
     val focus = remember { FocusRequester() }
+    // Dictation (the phone's own recognizer): what is heard streams into the field where the caret was, the final
+    // text replaces it, and Cancel puts the field back as it was.
+    var heardInto by remember(composer) { mutableStateOf<TextFieldValue?>(null) }
+    val dictation = rememberDictation { heard ->
+        heardInto?.let { field = withHeard(it, heard) }
+        heardInto = null
+    }
+    LaunchedEffect(dictation.listening) {
+        if (dictation.listening) heardInto = field
+        else heardInto?.let { field = it; heardInto = null }
+    }
+    LaunchedEffect(dictation.partial) {
+        val base = heardInto ?: return@LaunchedEffect
+        if (dictation.listening) field = withHeard(base, dictation.partial)
+    }
+    // The emoji panel takes the keyboard's place at the keyboard's height; its search field brings the keyboard back
+    // under a short panel. Picks go in at the caret.
+    val keyboard = LocalSoftwareKeyboardController.current
+    var emojiOpen by rememberSaveable { mutableStateOf(false) }
+    var emojiSearching by remember { mutableStateOf(false) }
+    var emojiGroups by remember { mutableStateOf<List<EmojiGroup>?>(null) }
+    val emojiRecents = remember(context) { EmojiRecents(context) }
+    var recentPicks by remember { mutableStateOf(emptyList<String>()) }
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    var keyboardPx by remember(landscape) { mutableIntStateOf(0) }
+    var keyboardShown by remember { mutableStateOf(false) }
+    KeyboardHeight { px ->
+        if (px > keyboardPx) keyboardPx = px
+        keyboardShown = px > 0
+    }
+    LaunchedEffect(emojiOpen) {
+        if (!emojiOpen) return@LaunchedEffect
+        emojiSearching = false
+        // Recent is read when the panel opens, so it doesn't move under the finger while picking.
+        recentPicks = withContext(Dispatchers.IO) { emojiRecents.load() }
+        if (emojiGroups == null) emojiGroups = withContext(Dispatchers.Default) { EmojiCatalog.groups() }
+    }
+    LaunchedEffect(keyboardShown) {
+        // The keyboard came back for the message field (a tap on it): the panel gives way.
+        if (keyboardShown && emojiOpen && !emojiSearching) emojiOpen = false
+        // The keyboard went some other way than the search's back arrow (the back key): the full panel returns.
+        if (!keyboardShown && emojiSearching) emojiSearching = false
+    }
+    BackHandler(enabled = emojiOpen && !emojiSearching) { emojiOpen = false }
+    LaunchedEffect(dictation.listening) { if (dictation.listening) emojiOpen = false }
     var photos by remember(composer) { mutableStateOf(emptyList<MobilePhoto>()) }
     var files by remember(composer) { mutableStateOf(emptyList<PickedFile>()) }
     var attaching by remember(composer) { mutableStateOf(false) }
@@ -254,12 +309,13 @@ internal fun ThreadComposer(
     }
     val attached = photos.isNotEmpty() || files.isNotEmpty()
     val locked = !enabled || pending || sending
-    val stopping = working && controls != null && runId != null && !pending && text.isBlank() && !attached
+    val listening = dictation.listening
+    val stopping = working && controls != null && runId != null && !pending && text.isBlank() && !attached && !listening
     val canSteer = working && controls != null && runId != null && !pending && !attached && text.isNotBlank() &&
-        commands?.command(text) == null
+        !listening && commands?.command(text) == null
     // As on desktop, a picked skill needs words to go with it.
     val words = commands?.skillIn(text)?.second ?: text
-    val ready = enabled && !savingSettings && !sending && (pending || words.isNotBlank() || attached)
+    val ready = enabled && !savingSettings && !sending && !listening && (pending || words.isNotBlank() || attached)
 
     fun steer(draft: String = text) {
         val run = runId ?: return
@@ -343,14 +399,22 @@ internal fun ThreadComposer(
         }
     }
 
+    // With the full emoji panel open the keyboard is down, and the panel reaches the screen's edge as the keyboard did.
+    val emojiFull = emojiOpen && !emojiSearching
+    Column(
+        Modifier.fillMaxWidth().windowInsetsPadding(
+            if (emojiFull) WindowInsets(0, 0, 0, 0)
+            else WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom),
+        ),
+    ) {
     Column(
         Modifier.fillMaxWidth()
-            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom))
             .padding(start = MousseTokens.space3, end = MousseTokens.space3, top = 6.dp, bottom = MousseTokens.space2),
     ) {
         notice?.let {
             Text(it, style = Mousse.type.footnote, color = c.danger, modifier = Modifier.padding(start = 6.dp, bottom = 6.dp))
         }
+        dictation.message?.let { DictationNote(it, dictation.settingsNeeded, dictation::openSettings, dictation::dismissMessage) }
         if (enabled && pending && !sending) {
             Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(MousseIcons.alert, c.warning, size = 16.dp)
@@ -377,12 +441,16 @@ internal fun ThreadComposer(
             )
         }
         MessageComposer(
+            // Focus coming to the message field from elsewhere (such as the emoji search) closes the panel; the
+            // keyboard stays up then, so the keyboard rule below doesn't see it.
+            modifier = Modifier.onFocusChanged { if (it.hasFocus) emojiOpen = false },
             value = field,
             onValueChange = {
                 if (it.text != field.text) commands?.typed()
                 field = it
             },
-            enabled = !locked,
+            // The field waits while dictation writes into it.
+            enabled = !locked && !listening,
             focusRequester = focus,
             top = if (!attached) null else {
                 {
@@ -403,6 +471,24 @@ internal fun ThreadComposer(
                 { IconButton(MousseIcons.paperclip, "Attach", { attaching = true }, enabled = !locked) }
             } else null,
             trailing = {
+                if (!listening) {
+                    IconButton(
+                        if (emojiOpen) MousseIcons.keyboard else MousseIcons.smile,
+                        if (emojiOpen) "Keyboard" else "Emoji",
+                        {
+                            if (emojiOpen) {
+                                emojiOpen = false
+                                focus.requestFocus()
+                                keyboard?.show()
+                            } else {
+                                keyboard?.hide()
+                                emojiOpen = true
+                            }
+                        },
+                        enabled = !locked,
+                    )
+                    MicButton(listening = false, onClick = dictation::start, enabled = !locked)
+                }
                 if (canSteer) {
                     Box(Modifier.heightIn(min = MousseTokens.touch), contentAlignment = Alignment.Center) {
                         Text(
@@ -429,7 +515,10 @@ internal fun ThreadComposer(
                     onClick = { if (stopping) stop() else send() },
                 )
             },
-            bottom = if (controls != null && settings != null) {
+            // While dictating, desktop's recorder takes the controls' place: the time, the wave, Cancel and Done.
+            bottom = if (listening) {
+                { DictationListeningBar(dictation, Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp)) }
+            } else if (controls != null && settings != null) {
                 {
                     // Typing in landscape leaves only a strip above the keyboard, so these fold away. They fold by size
                     // and stay composed, so a sheet they opened keeps its search field's focus.
@@ -445,6 +534,145 @@ internal fun ThreadComposer(
                 }
             } else null,
         )
+    }
+        if (emojiOpen) {
+            val screen = LocalConfiguration.current.screenHeightDp.dp
+            val density = LocalDensity.current
+            val known = with(density) { keyboardPx.toDp() }
+            val full = min(if (keyboardPx > 0) known else if (landscape) 180.dp else 280.dp, screen * 0.5f)
+            val groups = emojiGroups
+            Box(Modifier.fillMaxWidth().background(c.chrome).then(if (emojiFull) Modifier.navigationBarsPadding() else Modifier)) {
+                if (groups == null) {
+                    Box(Modifier.fillMaxWidth().height(full), contentAlignment = Alignment.Center) { Spinner() }
+                } else {
+                    EmojiPicker(
+                        groups = listOfNotNull(EmojiCatalog.recent(recentPicks)) + groups,
+                        searching = emojiSearching,
+                        height = if (emojiSearching) EmojiPickerDefaults.SearchingHeight else full,
+                        onPick = { item ->
+                            if (!locked && !listening) {
+                                field = withTyped(field, item.emoji)
+                                emojiRecents.add(item.emoji)
+                            }
+                        },
+                        onBackspace = { if (!locked && !listening) field = withBackspace(field) },
+                        onSearchFocus = { emojiSearching = it },
+                        search = { EmojiCatalog.search(it) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Reports the keyboard's height in px above the navigation bar (0 when it is down), without recomposing its caller on
+ * every frame the keyboard moves. */
+@Composable
+private fun KeyboardHeight(onChange: (Int) -> Unit) {
+    val ime = WindowInsets.ime
+    val bars = WindowInsets.navigationBars
+    val density = LocalDensity.current
+    val report by rememberUpdatedState(onChange)
+    LaunchedEffect(ime, bars, density) {
+        snapshotFlow { (ime.getBottom(density) - bars.getBottom(density)).coerceAtLeast(0) }.collect { report(it) }
+    }
+}
+
+/** [base] with [typed] in place of its selection, or at its caret, and the caret after it. */
+internal fun withTyped(base: TextFieldValue, typed: String): TextFieldValue {
+    val text = base.text
+    val start = base.selection.min.coerceIn(0, text.length)
+    val end = base.selection.max.coerceIn(start, text.length)
+    return TextFieldValue(text.substring(0, start) + typed + text.substring(end), TextRange(start + typed.length))
+}
+
+/** [base] without its selection, or without the one character (a whole emoji, flag or family) before its caret. */
+internal fun withBackspace(base: TextFieldValue): TextFieldValue {
+    val text = base.text
+    val start = base.selection.min.coerceIn(0, text.length)
+    val end = base.selection.max.coerceIn(start, text.length)
+    if (start != end) return TextFieldValue(text.removeRange(start, end), TextRange(start))
+    if (start == 0) return base
+    val before = characterStart(text, start)
+    return TextFieldValue(text.removeRange(before, start), TextRange(before))
+}
+
+/**
+ * Where the character that ends at [end] starts, keeping a whole emoji together: its joined parts, skin tone, variation
+ * selector, keycap or tags, a flag's pair of letters, and a letter's accents. The platform's character breaks depend
+ * on its Unicode version (older phones split joined emoji), so the rule is here.
+ */
+internal fun characterStart(text: String, end: Int): Int {
+    if (end <= 0) return 0
+    var start = text.offsetByCodePoints(end, -1)
+    var point = text.codePointAt(start)
+    if (point in REGIONAL_INDICATORS) {
+        // Flags are pairs: an odd run of letters before this one means it closes a pair.
+        var run = 0
+        var at = start
+        while (at > 0) {
+            val previous = text.offsetByCodePoints(at, -1)
+            if (text.codePointAt(previous) !in REGIONAL_INDICATORS) break
+            run++
+            at = previous
+        }
+        return if (run % 2 == 1) text.offsetByCodePoints(start, -1) else start
+    }
+    while (start > 0) {
+        val previous = text.offsetByCodePoints(start, -1)
+        val before = text.codePointAt(previous)
+        when {
+            // A mark belongs to what comes before it.
+            attaches(point) -> {
+                start = previous
+                point = before
+            }
+            // A joiner ties this to the emoji before it.
+            before == ZERO_WIDTH_JOINER && previous > 0 -> {
+                start = text.offsetByCodePoints(previous, -1)
+                point = text.codePointAt(start)
+            }
+            else -> break
+        }
+    }
+    return start
+}
+
+private const val ZERO_WIDTH_JOINER = 0x200D
+private val REGIONAL_INDICATORS = 0x1F1E6..0x1F1FF
+
+private fun attaches(point: Int): Boolean = point == 0xFE0F || point == 0xFE0E || point == 0x20E3 ||
+    point in 0x1F3FB..0x1F3FF || point in 0xE0020..0xE007F ||
+    Character.getType(point).let {
+        it == Character.NON_SPACING_MARK.toInt() || it == Character.ENCLOSING_MARK.toInt() ||
+            it == Character.COMBINING_SPACING_MARK.toInt()
+    }
+
+/**
+ * [base] with [heard] put in where its caret or selection was, a space either side where words would otherwise touch,
+ * and the caret after it.
+ */
+internal fun withHeard(base: TextFieldValue, heard: String): TextFieldValue {
+    if (heard.isEmpty()) return base
+    val text = base.text
+    val start = base.selection.min.coerceIn(0, text.length)
+    val end = base.selection.max.coerceIn(start, text.length)
+    val before = text.substring(0, start)
+    val after = text.substring(end)
+    val lead = if (before.isNotEmpty() && !before.last().isWhitespace()) " " else ""
+    val trail = if (after.isNotEmpty() && !after.first().isWhitespace()) " " else ""
+    val inserted = before + lead + heard
+    return TextFieldValue(inserted + trail + after, TextRange(inserted.length))
+}
+
+/** Why dictation couldn't listen, with the way to Settings when a permission is off for good. */
+@Composable
+private fun DictationNote(message: String, settings: Boolean, openSettings: () -> Unit, dismiss: () -> Unit) {
+    val c = Mousse.colors
+    Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(message, style = Mousse.type.footnote, color = c.textSecondary, modifier = Modifier.weight(1f).padding(start = 6.dp))
+        if (settings) TextButton(onClick = openSettings) { Text("Settings", style = Mousse.type.footnote, color = c.accentText) }
+        IconButton(MousseIcons.close, "Dismiss", dismiss, iconSize = 16.dp)
     }
 }
 

@@ -65,6 +65,10 @@ export const plan = [
   { name: "attach", route: "studio/thread/t-markdown", steps: [{ tap: "^Attach$", settle: 1500 }] },
   { name: "attach-refused", route: "laptop/thread/t-markdown", steps: [{ tap: "^Attach$", settle: 1500 }] },
   { name: "composer-stop", route: "studio/thread/t-running" },
+  // The composer's emoji panel in the keyboard's place, then its search with the keyboard under a short panel.
+  { name: "composer-emoji", route: "studio/thread/t-markdown", steps: [{ tap: "^Emoji$", settle: 1500 }, { shot: "panel" }, { tap: "^Search emoji$", settle: 1200 }, { type: "fire" }] },
+  // Dictation in the composer on the demo's fake recognizer: the words stream in, then Done keeps them.
+  { name: "composer-listening", route: "studio/thread/t-markdown", steps: [{ tap: "^Dictate$", settle: 2000 }, { shot: "listening" }, { tap: "^Done$", settle: 1500 }] },
   { name: "files", route: "studio/thread/t-markdown", steps: [{ tap: "^Files$", settle: 1000 }] },
   { name: "file-text", route: "studio/thread/t-markdown", steps: [{ tap: "^Files$", settle: 1000 }, { tap: "^README\\.md$", settle: 1000 }] },
   {

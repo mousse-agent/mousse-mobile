@@ -3,6 +3,34 @@ import PhotosUI
 import ImageIO
 import UniformTypeIdentifiers
 
+/// `base` with `heard` added at its end, with a space between where words would otherwise touch. SwiftUI's field
+/// doesn't say where its caret is, so dictation adds to the end.
+func withHeard(_ base: String, _ heard: String) -> String {
+    guard !heard.isEmpty else { return base }
+    guard let last = base.last, !last.isWhitespace else { return base + heard }
+    return base + " " + heard
+}
+
+/// Why dictation couldn't listen, with the way to Settings when a permission is off.
+private struct DictationNote: View {
+    let message: String
+    let settings: Bool
+    let openSettings: () -> Void
+    let dismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(message).font(MousseType.footnote).foregroundStyle(MousseColor.textSecondary)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 6)
+            if settings {
+                Button("Settings", action: openSettings)
+                    .font(MousseType.footnote).foregroundStyle(MousseColor.accentText).frame(minHeight: 44)
+            }
+            IconButton(icon: MousseIcons.close, label: "Dismiss", size: 16, action: dismiss)
+        }
+    }
+}
+
 /// A file other than a picture waiting to go with a message: its copy on this phone and its size.
 struct PickedFile {
     let file: MobileFile
@@ -49,24 +77,86 @@ struct ThreadComposer: View {
     @State private var pending = false
     @State private var notice: String?
     @State private var discarding = false
+    @Environment(\.dictationSource) private var makeDictationSource
+    /// Dictation (the phone's own recognizer): what is heard streams onto the end of the field, the final text replaces
+    /// it, and Cancel puts the field back as it was.
+    @StateObject private var dictation = Dictation()
+    @State private var heardInto: String?
+    /// The emoji panel takes the keyboard's place at the keyboard's height; its search field brings the keyboard back
+    /// under a short panel. Picks go on the end of the message.
+    @State private var emojiOpen = false
+    @State private var emojiSearching = false
+    @State private var recentPicks: [String] = []
+    /// The keyboard's height above the home indicator, by whether the screen is short (landscape).
+    @State private var keyboardHeights: [Bool: CGFloat] = [:]
 
     private var blank: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var attached: Bool { !photos.isEmpty || !files.isEmpty }
     private var locked: Bool { !enabled || pending || sending }
-    private var stopping: Bool { working && controls != nil && runId != nil && !pending && blank && !attached }
+    private var listening: Bool { dictation.listening }
+    private var stopping: Bool { working && controls != nil && runId != nil && !pending && blank && !attached && !listening }
     private var canSteer: Bool {
-        working && controls != nil && runId != nil && !pending && !attached && !blank && commands?.command(text) == nil
+        working && controls != nil && runId != nil && !pending && !attached && !blank && !listening &&
+            commands?.command(text) == nil
     }
     /// As on desktop, a picked skill needs words to go with it.
     private var noWords: Bool {
         (commands?.skill(in: text)?.text ?? text).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
-    private var ready: Bool { enabled && !savingSettings && !sending && (pending || !noWords || attached) }
+    private var ready: Bool { enabled && !savingSettings && !sending && !listening && (pending || !noWords || attached) }
 
     var body: some View {
+        VStack(spacing: 0) {
+            composerBody
+            if emojiOpen { emojiPanel }
+        }
+        .onChange(of: emojiOpen) { open in
+            guard open else { return }
+            emojiSearching = false
+            // Recent is read when the panel opens, so it doesn't move under the finger while picking.
+            recentPicks = EmojiRecents().load()
+        }
+        // The keyboard came back for the message field (a tap on it): the panel gives way.
+        .onChange(of: messageFocused) { focused in if focused { emojiOpen = false } }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
+            guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+            let screen = UIScreen.main.bounds.height
+            let home = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?
+                .safeAreaInsets.bottom ?? 0
+            let height = screen - frame.minY - home
+            if height > 100 { keyboardHeights[verticalSize == .compact] = height }
+        }
+    }
+
+    /// The emoji panel under the composer, reaching the screen's edge as the keyboard did.
+    private var emojiPanel: some View {
+        let short = verticalSize == .compact
+        let full = min(keyboardHeights[short] ?? (short ? 160 : 260), UIScreen.main.bounds.height * 0.5)
+        return EmojiPicker(groups: [EmojiCatalog.recent(recentPicks)].compactMap { $0 } + EmojiCatalog.groups,
+                           searching: emojiSearching,
+                           height: emojiSearching ? EmojiPickerMetrics.searchingHeight : full,
+                           onPick: { item in
+                               guard !locked && !listening else { return }
+                               text += item.emoji
+                               EmojiRecents().add(item.emoji)
+                           },
+                           onBackspace: {
+                               // A Character is a whole emoji, flag or family.
+                               if !locked && !listening && !text.isEmpty { text.removeLast() }
+                           },
+                           onSearchFocus: { emojiSearching = $0 },
+                           search: { EmojiCatalog.search($0) })
+            .background(MousseColor.chrome.ignoresSafeArea(.container, edges: .bottom))
+    }
+
+    private var composerBody: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let notice {
                 Text(notice).font(MousseType.footnote).foregroundStyle(MousseColor.danger).padding(.leading, 6)
+            }
+            if let message = dictation.message {
+                DictationNote(message: message, settings: dictation.settingsNeeded,
+                              openSettings: dictation.openSettings, dismiss: dictation.dismissMessage)
             }
             if enabled && pending && !sending {
                 HStack(spacing: 6) {
@@ -77,7 +167,7 @@ struct ThreadComposer: View {
                         .font(MousseType.footnote).foregroundStyle(MousseColor.danger).frame(minHeight: 44)
                 }
             }
-            MessageComposer(text: $text, focused: $messageFocused, enabled: !locked) {
+            MessageComposer(text: $text, focused: $messageFocused, enabled: !locked && !listening) {
                 if listInside { commandList(room: nil).padding([.horizontal, .top], 4) }
                 if attached {
                     AttachmentRow {
@@ -104,6 +194,21 @@ struct ThreadComposer: View {
                     Spacer().frame(width: 12)
                 }
             } trailing: {
+                if !listening {
+                    IconButton(icon: emojiOpen ? MousseIcons.keyboard : MousseIcons.smile,
+                               label: emojiOpen ? "Keyboard" : "Emoji") {
+                        if emojiOpen {
+                            emojiOpen = false
+                            messageFocused = true
+                        } else {
+                            messageFocused = false
+                            emojiOpen = true
+                        }
+                    }
+                    .disabled(locked)
+                    .opacity(locked ? 0.4 : 1)
+                    MicButton(listening: false, enabled: !locked) { startDictation() }
+                }
                 if canSteer {
                     Button("Steer") { steer() }
                         .font(MousseType.subhead).foregroundStyle(savingSettings || sending ? MousseColor.textMuted : MousseColor.accentText)
@@ -118,7 +223,10 @@ struct ThreadComposer: View {
                     if stopping { stop() } else { send() }
                 }
             } bottom: {
-                if let controls, let settings, !(listInside && listShowing) {
+                // While dictating, desktop's recorder takes the controls' place: the time, the wave, Cancel and Done.
+                if listening {
+                    DictationListeningBar(dictation: dictation).padding(.horizontal, 4).padding(.bottom, 4)
+                } else if let controls, let settings, !(listInside && listShowing) {
                     HStack(alignment: .top, spacing: 0) {
                         if let commands {
                             ComposerCommandButton(commands: commands, enabled: enabled && !sending && !pending)
@@ -176,6 +284,13 @@ struct ThreadComposer: View {
             }
         }
         .onChange(of: text) { _ in commands?.typed() }
+        .onChange(of: dictation.listening) { now in
+            if now { emojiOpen = false }
+            if now { heardInto = text } else if let base = heardInto { text = base; heardInto = nil }
+        }
+        .onChange(of: dictation.partial) { heard in
+            if dictation.listening, let base = heardInto { text = withHeard(base, heard) }
+        }
         .onPreferenceChange(ComposerTopKey.self) { composerTop = $0 }
         .confirmationDialog("Discard pending message?", isPresented: $discarding) {
             Button("Discard", role: .destructive) {
@@ -210,6 +325,9 @@ struct ThreadComposer: View {
         .onDisappear {
             // The camera covers the screen, which counts as leaving it; the picked things stay for when it closes.
             if !sending && !shooting { dropAttachments() }
+            // Leaving stops listening and keeps what was heard; a full-screen cover (a picture) counts as leaving.
+            // The camera's cover doesn't.
+            if !shooting { dictation.finish() }
         }
     }
 
@@ -275,6 +393,17 @@ struct ThreadComposer: View {
         }
         files = picked
         notice = refusal
+    }
+
+    private func startDictation() {
+        if dictation.source == nil { dictation.source = makeDictationSource() }
+        // Bindings, not self: the dictation holds this closure, and holding the composer too would keep both alive.
+        let field = $text, base = $heardInto
+        dictation.onText = { heard in
+            if let typed = base.wrappedValue { field.wrappedValue = withHeard(typed, heard) }
+            base.wrappedValue = nil
+        }
+        dictation.start()
     }
 
     private func dropAttachments() {
