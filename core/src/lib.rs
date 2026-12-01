@@ -2,11 +2,13 @@ mod app_session;
 mod cache;
 mod perf;
 pub use perf::*;
+mod emoji;
 mod identity;
 mod pairing;
 mod session;
 mod status;
 pub use app_session::*;
+pub use emoji::*;
 pub use session::*;
 pub use status::*;
 

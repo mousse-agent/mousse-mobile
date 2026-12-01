@@ -14,6 +14,7 @@ export const plan = [
   { name: "components-sheet", route: "components/sheet" },
   { name: "components-suggestions", route: "components/suggestions" },
   { name: "components-composer", route: "components/composer" },
+  { name: "components-emoji", route: "components/emoji" },
   { name: "components-home", route: "components/home", steps: [{ shot: "1" }, { swipe: "up" }, { swipe: "up" }, { swipe: "up" }] },
   // The icon catalogue: provider marks (with their sizes and id mapping), then the line icons over two screens.
   { name: "icons-marks", route: "icons/marks", steps: [{ shot: "1" }, { swipe: "up" }, { swipe: "up" }, { swipe: "up" }] },

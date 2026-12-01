@@ -92,7 +92,8 @@ That covers icon buttons with a 48dp/44pt target, neutral and primary buttons,
 text and search fields, status chips and marks, grouped list surfaces, sheets
 with choice rows and notes, empty and error states, skeleton rows, the working
 indicator, lit surfaces, the detail panel (its swipe, section tabs, share bars
-and tree rows), a zoomable picture, a picture-in-picture window and bot faces.
+and tree rows), a zoomable picture, a picture-in-picture window, the emoji
+picker (`EmojiPicker.kt`, `EmojiPicker.swift`) and bot faces.
 Neither library uses the core's
 bindings: the app turns core types into the library's plain data (for example
 `BotFace(row:…)` draws the library's `FaceView` from a bot row, and
@@ -154,6 +155,29 @@ drawing, and results are kept by text in caches bounded by count and size
 again is never parsed twice. While a reply streams, the last parse stays on
 screen until the next one is ready, so it grows without flicker. A short reply
 met before the background pass reached it is parsed in place.
+
+## Emoji
+
+The composer's emoji panel sits where the keyboard was: a search field with
+backspace, a tab per group (Recent first), and one grid of every group that
+scrolls with the tab following. While its search field has focus the keyboard
+is up and the panel is just the field and one row of results. Cells are at
+least 48dp/44pt and labelled with the emoji's name.
+
+The list is Unicode's `emoji-test.txt` at Emoji 15.1: the fully-qualified
+emoji in Unicode's groups and order, without skin-tone or hair variants (as
+desktop), each with its name and Emoji version. `scripts/generate-emoji.py`
+writes it to `core/src/emoji/emoji.txt` (about 1,900 emoji, 49 KB), which the
+core embeds and serves to both phones (`emoji_groups`, `emoji_search`).
+Unicode's data is under the Unicode License v3; the notice is in
+`core/src/emoji/UNICODE-LICENSE.txt` next to it. CI has no network, so the
+generated file is committed and `--check` only proves it is what the script
+wrote.
+
+Emoji are drawn with the system font, so each phone shows only what that font
+has: Android checks each emoji's glyph once (`Paint.hasGlyph`), and iOS asks
+for the Emoji version its release draws (`emoji_version_for_ios`: iOS 17.4
+draws 15.1). Recent picks stay on the phone (at most 32, newest first).
 
 ## Bot faces
 

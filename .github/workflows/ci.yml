@@ -40,6 +40,9 @@ jobs:
       - name: Check design tokens
         working-directory: .
         run: python3 scripts/generate-mobile-tokens.py --check
+      - name: Check the emoji list
+        working-directory: .
+        run: python3 scripts/generate-emoji.py --check
       - name: Check formatting
         id: fmt
         run: cargo fmt --all -- --check
