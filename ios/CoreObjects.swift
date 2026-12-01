@@ -33,6 +33,12 @@ class CoreObjects: @unchecked Sendable {
     func botBrowser(_ sessions: MobileSessions, computer: String, bot: String, width: UInt32, fps: UInt32) throws -> MobileBotBrowser {
         try MobileBotBrowser(sessions: sessions, computer: computer, bot: bot, width: width, fps: fps)
     }
+    func home(_ sessions: MobileSessions) throws -> MobileHome {
+        try MobileHome(sessions: sessions)
+    }
+    func reach(_ sessions: MobileSessions, computer: String) -> [MobileReach] {
+        sessions.reach(computer: computer)
+    }
 }
 
 private struct CoreObjectsKey: EnvironmentKey {

@@ -103,6 +103,9 @@ internal class PairingScreenState(
     private var tailnetRoute = false
     var cancelling by mutableStateOf(false)
         private set
+
+    /** Something is under way or still on screen: an invitation, an attempt, or its outcome until it is closed. */
+    val busy: Boolean get() = invitation != null || attempt != null || status != null
     private var discovery: PairingDiscovery? = null
 
     fun preview(input: String, arrival: InvitationArrival) {
@@ -205,7 +208,7 @@ internal class PairingScreenState(
 private enum class Method(val label: String) { SCAN("Scan"), LINK("Link"), IP("Pair with IP") }
 
 @Composable
-internal fun PairingScreen(state: PairingScreenState, onDone: () -> Unit) {
+internal fun PairingScreen(state: PairingScreenState, onDone: () -> Unit, closable: Boolean = true) {
     var method by remember { mutableStateOf(Method.SCAN) }
     var scanning by remember { mutableStateOf(false) }
     val attempt = state.attempt
@@ -232,7 +235,8 @@ internal fun PairingScreen(state: PairingScreenState, onDone: () -> Unit) {
                 .padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (idle) IconButton(MousseIcons.close, "Done", onDone, tint = c.text) else Spacer(Modifier.size(MousseTokens.touch))
+            // The first pairing has nothing behind it to go back to.
+            if (idle && closable) IconButton(MousseIcons.close, "Done", onDone, tint = c.text) else Spacer(Modifier.size(MousseTokens.touch))
         }
         Column(
             Modifier.verticalScroll(rememberScrollState())

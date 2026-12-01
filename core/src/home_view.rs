@@ -53,6 +53,9 @@ pub struct MobileHomeThread {
     pub unread: bool,
     /// False while its computer is offline: shown from the saved copy and opens nothing.
     pub available: bool,
+    /// The provider instance and model chosen for it, when one was (for its provider mark).
+    pub provider: Option<String>,
+    pub model: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -64,6 +67,9 @@ pub struct MobileProjectPlace {
     pub available: bool,
     /// Where a new thread goes unless the person picks another.
     pub preferred: bool,
+    /// This phone last started a thread for it here (the reason it is preferred, when it is).
+    #[uniffi(default)]
+    pub last_used: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -209,14 +215,40 @@ pub(crate) fn monogram(name: &str) -> String {
     letters.to_uppercase()
 }
 
-/// A stable hue for a project key (FNV-1a), the same on both phones.
-pub(crate) fn hue(key: &str) -> u8 {
-    let mut hash: u32 = 0x811c_9dc5;
-    for byte in key.bytes() {
-        hash ^= u32::from(byte);
-        hash = hash.wrapping_mul(0x0100_0193);
+/// Each project's tile hue (0 to 5, for `hue1` to `hue6`), keyed by project key, as desktop colours projects
+/// (`projectHues`): a project's own hue comes from its id; when an earlier project already has it, the project takes
+/// the next free one, so up to six projects all differ; past six, each hue is used once more before any a third time.
+/// Desktop has no creation time for another computer's projects and places them by id, as here.
+pub(crate) fn project_hues<'a>(
+    projects: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> HashMap<String, u8> {
+    let mut ordered: Vec<(&str, &str)> = projects.into_iter().collect();
+    ordered.sort_by(|a, b| a.1.cmp(b.1).then_with(|| a.0.cmp(b.0)));
+    let mut hues = HashMap::new();
+    let mut taken = [false; HUES as usize];
+    for (key, id) in ordered {
+        if hues.contains_key(key) {
+            continue;
+        }
+        if taken.iter().all(|used| *used) {
+            taken = [false; HUES as usize];
+        }
+        let mut hue = preferred_hue(id);
+        while taken[usize::from(hue)] {
+            hue = (hue + 1) % HUES;
+        }
+        taken[usize::from(hue)] = true;
+        hues.insert(key.to_owned(), hue);
     }
-    (hash % u32::from(HUES)) as u8
+    hues
+}
+
+/// Desktop's `preferredHue`: a times-31 hash of the id's UTF-16 units as a signed 32-bit number, the same on both phones.
+pub(crate) fn preferred_hue(id: &str) -> u8 {
+    let hash = id.encode_utf16().fold(0i32, |hash, unit| {
+        hash.wrapping_mul(31).wrapping_add(i32::from(unit))
+    });
+    (i64::from(hash).abs() % i64::from(HUES)) as u8
 }
 
 /// A row of a computer that can't be reached now shows no status: what it says may no longer be true.
@@ -231,7 +263,7 @@ fn thread_row(source: &Source, row: &ListedThread) -> MobileHomeThread {
         title: row.title.clone(),
         project: row.project.clone(),
         monogram: row.project.as_deref().map(monogram).unwrap_or_default(),
-        hue: key.as_deref().map_or(0, hue),
+        hue: 0,
         project_key: key,
         activity: row.activity.filter(|_| live).map(str::to_owned),
         since: row.since.filter(|_| live),
@@ -239,6 +271,8 @@ fn thread_row(source: &Source, row: &ListedThread) -> MobileHomeThread {
         pinned: row.pinned,
         unread: row.unread && live,
         available: live,
+        provider: row.provider.clone(),
+        model: row.model.clone(),
     }
 }
 
@@ -259,22 +293,24 @@ fn prefer(places: &mut [MobileProjectPlace], last: Option<&str>, newest: &HashMa
             .then_with(|| a.computer_name.cmp(&b.computer_name))
             .then_with(|| a.computer.cmp(&b.computer))
     });
-    let index = places
+    let remembered = places
         .iter()
-        .position(|place| place.available && Some(place.computer.as_str()) == last)
-        .or_else(|| {
-            places
-                .iter()
-                .enumerate()
-                .filter(|(_, place)| place.available)
-                .max_by(|(ai, a), (bi, b)| {
-                    let at = |place: &MobileProjectPlace| {
-                        newest.get(&place.computer).copied().unwrap_or(0)
-                    };
-                    at(a).cmp(&at(b)).then_with(|| bi.cmp(ai))
-                })
-                .map(|(index, _)| index)
-        });
+        .position(|place| place.available && Some(place.computer.as_str()) == last);
+    if let Some(index) = remembered {
+        places[index].last_used = true;
+    }
+    let index = remembered.or_else(|| {
+        places
+            .iter()
+            .enumerate()
+            .filter(|(_, place)| place.available)
+            .max_by(|(ai, a), (bi, b)| {
+                let at =
+                    |place: &MobileProjectPlace| newest.get(&place.computer).copied().unwrap_or(0);
+                at(a).cmp(&at(b)).then_with(|| bi.cmp(ai))
+            })
+            .map(|(index, _)| index)
+    });
     if let Some(index) = index {
         places[index].preferred = true;
         places[..=index].rotate_right(1);
@@ -390,6 +426,7 @@ pub(crate) fn merge(sources: &[Source], recents: &Recents) -> MobileHomeView {
             project_id,
             available: source.available(),
             preferred: false,
+            last_used: false,
         }
     };
     let mut merged: Vec<MobileHomeProject> = projects
@@ -409,7 +446,7 @@ pub(crate) fn merge(sources: &[Source], recents: &Recents) -> MobileHomeView {
             prefer(&mut places, recents.for_project(&key), &newest);
             MobileHomeProject {
                 monogram: monogram(&project.name),
-                hue: hue(&key),
+                hue: 0,
                 key,
                 name: project.name,
                 updated: project.updated,
@@ -418,6 +455,36 @@ pub(crate) fn merge(sources: &[Source], recents: &Recents) -> MobileHomeView {
             }
         })
         .collect();
+    // A project's id is its first place's, qualified with the computer, as desktop qualifies another computer's ids.
+    let ids: Vec<(String, String)> = merged
+        .iter()
+        .filter_map(|project| {
+            let first = project
+                .places
+                .iter()
+                .filter_map(|place| {
+                    Some(format!(
+                        "{}:{}",
+                        place.computer,
+                        place.project_id.as_deref()?
+                    ))
+                })
+                .min()?;
+            Some((project.key.clone(), first))
+        })
+        .collect();
+    let hues = project_hues(ids.iter().map(|(key, id)| (key.as_str(), id.as_str())));
+    let hue_of = |key: Option<&str>| {
+        key.map_or(0, |key| {
+            hues.get(key).copied().unwrap_or_else(|| preferred_hue(key))
+        })
+    };
+    for project in &mut merged {
+        project.hue = hue_of(Some(&project.key));
+    }
+    for thread in view.threads.iter_mut().chain(view.archived.iter_mut()) {
+        thread.hue = hue_of(thread.project_key.as_deref());
+    }
     merged.sort_by(|a, b| {
         b.updated
             .cmp(&a.updated)

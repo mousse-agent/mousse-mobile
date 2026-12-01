@@ -17,6 +17,7 @@ struct ComponentGallery: View {
         Part(id: "composer", title: "Composer"), Part(id: "suggestions", title: "Composer suggestions"),
         Part(id: "sheet", title: "Sheet"),
         Part(id: "panel", title: "Detail panel"), Part(id: "faces", title: "Bot faces"), Part(id: "type", title: "Type"),
+        Part(id: "home", title: "Home"),
     ]
     private static let faceStates = ["idle", "working", "needs_you", "stuck", "paused", "happy"]
     private static let mousse = FaceLook(appearance: #"{"kind":"mousse","colour":"purple","accessory":"headphones","eyeColour":"white"}"#, state: "idle")
@@ -38,6 +39,10 @@ struct ComponentGallery: View {
     private static let picture = Bundle.main.resourceURL.flatMap {
         UIImage(contentsOfFile: $0.appendingPathComponent("demo/browser/browser-1.jpg").path)
     }
+    @State private var chip = "all"
+    @State private var projectChip = "p:trip-planner"
+    @State private var homeTab = "threads"
+    @State private var picked: Set<String> = ["selected"]
 
     init(section: String?) {
         self.section = section
@@ -88,6 +93,7 @@ struct ComponentGallery: View {
         case "panel": panel
         case "faces": faces
         case "type": typeScale
+        case "home": home
         default: EmptyView()
         }
     }
@@ -469,6 +475,149 @@ struct ComponentGallery: View {
                         FaceView(layers: Self.layers("mouse", "working"), look: Self.mouse, size: MousseTokens.faceMessage, motion: .still)
                         caption("Still")
                     }
+                }
+            }
+        }
+        .plainRow()
+    }
+
+    private static let chips = [
+        FilterChip(key: "all", label: "All"), FilterChip(key: "unread", label: "Unread", count: 2),
+        FilterChip(key: "needs", label: "Needs you", count: 1), FilterChip(key: "working", label: "Working", count: 3),
+        FilterChip(key: "p:mousse-mobile", label: "mousse-mobile"), FilterChip(key: "p:dashboard", label: "dashboard"),
+        FilterChip(key: "p:blog", label: "blog"), FilterChip(key: "p:trip-planner", label: "trip-planner"),
+    ]
+
+    private static func msAgo(_ minutes: Double, from now: Int64) -> Int64 { now - Int64(minutes * 60_000) }
+
+    /// One chat row of the home in a state: its avatar, status line and marks as the home builds them. A long press
+    /// selects; while any row is selected a tap does too.
+    private func chatRow(_ key: String, _ title: String, time: String?, status: ThreadStatus?, place: String,
+                         monogram: String = "", hue: Int?, unread: Bool = false, pinned: Bool = false,
+                         dimmed: Bool = false) -> some View {
+        ChatRow(title: title, time: time, timeAccent: unread, dimmed: dimmed, selected: picked.contains(key),
+                onClick: { if !picked.isEmpty { toggle(key) } }, onLongClick: { toggle(key) }) {
+            ProjectAvatar(monogram: monogram, hue: hue)
+        } line: {
+            if let status {
+                StatusMark(status: status)
+                Text(status.label).font(MousseType.callout).foregroundStyle(status.tone.color).fixedSize().padding(.leading, 5)
+                Text(" · ").font(MousseType.callout).foregroundStyle(MousseColor.textMuted).fixedSize()
+            }
+            RowLine(text: place)
+        } trailing: {
+            HStack(spacing: 6) {
+                if pinned { IconView(icon: MousseIcons.pin, size: 16, color: MousseColor.textMuted) }
+                if unread { UnreadBadge() }
+            }
+        }
+        .listRowInsets(EdgeInsets())
+        .listRowBackground(MousseColor.canvas)
+    }
+
+    private func toggle(_ key: String) {
+        if picked.contains(key) { picked.remove(key) } else { picked.insert(key) }
+    }
+
+    private static func timeWords(_ now: Int64) -> [String] {
+        let ago = { (minutes: Double) in msAgo(minutes, from: now) }
+        return [
+            "ageOf: " + [0.2, 5, 180, 60 * 24 * 2, 60 * 24 * 30].map { ageOf(ago($0), now: now) ?? "" }.joined(separator: " · "),
+            "agoWords: " + [agoWords(ago(0.2), now: now), agoWords(ago(5), now: now), agoWords(ago(60 * 24 * 30), now: now),
+                            agoWords(0, now: now)].joined(separator: " · "),
+            "untilWords: " + [-40, -130, -60 * 30].map { untilWords(ago($0), now: now) }.joined(separator: " · "),
+            "spanOf: " + [0, 5, 120, 80].map { spanOf(ago($0), now: now) }.joined(separator: " · "),
+        ]
+    }
+
+    /// The home's pieces (MousseUI's MousseHome.swift) in their states.
+    @ViewBuilder private var home: some View {
+        HomeTitleBar(title: "Mousse") {
+            IconButton(icon: MousseIcons.settings, label: "Settings", color: MousseColor.text) {}
+        }
+        .listRowInsets(EdgeInsets()).listRowBackground(MousseColor.canvas)
+        SelectionBar(count: picked.count, onClose: { picked = [] }) {
+            IconButton(icon: MousseIcons.pin, label: "Pin", color: MousseColor.text) {}
+            IconButton(icon: MousseIcons.archive, label: "Archive", color: MousseColor.text) {}.disabled(true).opacity(0.4)
+        }
+        .listRowInsets(EdgeInsets()).listRowBackground(MousseColor.chrome)
+        VStack(alignment: .leading, spacing: MousseTokens.space2) {
+            caption("FilterChipRow: All, then a project chosen off screen").padding(.horizontal, MousseTokens.space4)
+            FilterChipRow(chips: Self.chips, selected: chip) { chip = $0 }
+            FilterChipRow(chips: Self.chips, selected: projectChip) { projectChip = $0 }
+        }
+        .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0)).listRowBackground(MousseColor.canvas)
+        HStack(spacing: MousseTokens.space2) {
+            ForEach(0..<6, id: \.self) { hue in
+                ProjectAvatar(monogram: ["MM", "DA", "BL", "TP", "MS", "BA"][hue], hue: hue, size: 38)
+            }
+            ProjectAvatar(monogram: "", hue: nil, size: 38)
+        }
+        .plainRow()
+        HStack(spacing: MousseTokens.space3) {
+            UnreadBadge()
+            UnreadBadge(count: 3)
+            UnreadBadge(count: 42)
+            UnreadBadge(count: 1200)
+            caption("dot, 3, 42, 999+")
+        }
+        .plainRow()
+        let now = nowMs()
+        chatRow("plain", "Rename the settings keys", time: ageOf(Self.msAgo(60 * 26, from: now), now: now), status: nil,
+                place: "mousse · Studio Mac", monogram: "MO", hue: 0, pinned: true)
+        chatRow("working", "Fix flaky pairing test", time: ageOf(Self.msAgo(1, from: now), now: now),
+                status: ThreadStatus(label: "Working \(spanOf(Self.msAgo(80, from: now), now: now))", tone: .running, icon: nil),
+                place: "mousse-net · Studio Mac", monogram: "MN", hue: 1)
+        chatRow("unread", "Explain the release pipeline", time: "2m",
+                status: ThreadStatus(label: "Done", tone: .success, icon: MousseIcons.check), place: "mousse-mobile · Studio Mac",
+                monogram: "MM", hue: 2, unread: true)
+        chatRow("selected", "Pick a chart library", time: "9m",
+                status: ThreadStatus(label: "Needs you", tone: .needsYou, icon: MousseIcons.question),
+                place: "dashboard · Studio Mac", monogram: "DA", hue: 3)
+        chatRow("dimmed", "Rotate backup snapshots", time: "5h", status: nil, place: "backups · Home server", monogram: "BA",
+                hue: 4, dimmed: true)
+        chatRow("none", "A thread outside any project, with a title long enough to end in an ellipsis", time: "3d", status: nil,
+                place: "No project · Travel laptop", hue: nil)
+        ArchivedRow(count: 12) {}.listRowInsets(EdgeInsets()).listRowBackground(MousseColor.canvas)
+        HStack(spacing: MousseTokens.space4) {
+            MousseFab(icon: MousseIcons.plus, label: "New thread") {}
+            VStack(alignment: .leading, spacing: 4) {
+                caption("MousseFab")
+                Label { Text("Archive") } icon: { Image(uiImage: MousseIcons.archive.image()) }
+                    .font(MousseType.callout).foregroundStyle(MousseColor.text)
+                caption("MousseIcon.image() in a Label")
+            }
+        }
+        .plainRow(top: MousseTokens.space3, bottom: MousseTokens.space3)
+        BottomTabs(tabs: [
+            HomeTab(key: "threads", label: "Threads", icon: MousseIcons.chat, badge: 4),
+            HomeTab(key: "bots", label: "Bots", icon: MousseIcons.mouse, badge: 120),
+            HomeTab(key: "usage", label: "Usage", icon: MousseIcons.gauge),
+        ], selected: homeTab) { homeTab = $0 }
+        .listRowInsets(EdgeInsets()).listRowBackground(MousseColor.chrome)
+        VStack(alignment: .leading, spacing: MousseTokens.space3) {
+            ForEach([80.0, 20.0, 6.0], id: \.self) { left in
+                VStack(alignment: .leading, spacing: 6) {
+                    caption("ShareMeter, \(Int(left))% left")
+                    ShareMeter(left: left)
+                }
+            }
+            caption("Hairline, then inset")
+            Hairline()
+            Hairline(inset: MousseTokens.space6)
+        }
+        .plainRow(top: MousseTokens.space3, bottom: MousseTokens.space3)
+        BrandEmpty(title: "What should we build?", message: "Start a thread in any project on any of your computers.",
+                   action: "New thread")
+            .plainRow()
+        BrandEmpty(title: "No bots yet", message: "With art in place of the mark.") {
+            FaceView(layers: Self.layers("mousse", "idle"), look: Self.mousse, size: 88)
+        }
+        .plainRow()
+        EveryNow { now in
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Self.timeWords(now), id: \.self) { line in
+                    Text(line).font(MousseType.caption).foregroundStyle(MousseColor.textMuted)
                 }
             }
         }

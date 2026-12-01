@@ -50,6 +50,7 @@ private val gallerySections = listOf(
     "progress" to "Progress", "surfaces" to "Lit surfaces", "composer" to "Composer", "suggestions" to "Composer suggestions",
     "sheet" to "Sheet", "panel" to "Detail panel",
     "faces" to "Bot faces", "type" to "Type",
+    "home" to "Home",
 )
 
 private val faceStates = listOf("idle", "working", "needs_you", "stuck", "paused", "happy")
@@ -86,6 +87,7 @@ internal fun ComponentGallery(section: String?) {
                     "panel" -> item(key = id) { DetailPanels() }
                     "faces" -> item(key = id) { Faces() }
                     "type" -> item(key = id) { TypeScale() }
+                    "home" -> item(key = id) { Home() }
                 }
             }
         }
@@ -463,4 +465,45 @@ private fun TypeScale() = Padded {
         "body" to t.body, "bodyStrong" to t.bodyStrong, "callout" to t.callout, "subhead" to t.subhead,
         "footnote" to t.footnote, "caption" to t.caption, "code" to t.code, "codeSmall" to t.codeSmall,
     )) Text(name, style = style, color = c.text)
+}
+
+/** The home's parts (MousseHome.kt): title bar, chips, rows in each state, tiles, badges, meters, the New button, tabs. */
+@Composable
+private fun Home() = Column(verticalArrangement = Arrangement.spacedBy(MousseTokens.space2)) {
+    var chip by remember { mutableStateOf("all") }
+    var tab by remember { mutableStateOf("threads") }
+    val now = rememberNow()
+    HomeTitleBar("Mousse") { IconButton(MousseIcons.settings, "Settings", {}, tint = Mousse.colors.text) }
+    FilterChipRow(
+        listOf(FilterChip("all", "All"), FilterChip("unread", "Unread", 3), FilterChip("working", "Working", 1200), FilterChip("p", "mousse-mobile")),
+        chip, { chip = it },
+    )
+    ArchivedRow(4, {})
+    ChatRow("A thread", avatar = { ProjectAvatar("MM", 4) }, time = ageOf(now - 120_000, now), line = { RowLine("mousse-mobile · Studio Mac") }, onClick = {})
+    ChatRow("Unread, pinned", avatar = { ProjectAvatar("MN", 0) }, time = ageOf(now - 60_000, now), timeAccent = true,
+        line = { StatusMark(ThreadStatus("Done", Tone.Success, MousseIcons.check)); RowLine(" Done · mousse-net") },
+        trailing = { Icon(MousseIcons.pin, Mousse.colors.textMuted, size = 14.dp); UnreadBadge(2) }, onClick = {})
+    ChatRow("Selected", avatar = { ProjectAvatar("DA", 2) }, time = ageOf(now - 3_600_000, now), line = { RowLine("dashboard") }, selected = true, onClick = {})
+    ChatRow("No project, offline", avatar = { ProjectAvatar("", null) }, time = ageOf(now - 3 * 86_400_000L, now), line = { RowLine("Home server") }, dimmed = true, onClick = {})
+    Padded {
+        Caption("Project tiles in the six hues, and no project")
+        Row(horizontalArrangement = Arrangement.spacedBy(MousseTokens.space2)) {
+            for (hue in 0 until 6) ProjectAvatar(listOf("MO", "MN", "MM", "DA", "BL", "TP")[hue], hue, 40.dp)
+            ProjectAvatar("", null, 40.dp)
+        }
+        Caption("Unread badges")
+        Row(horizontalArrangement = Arrangement.spacedBy(MousseTokens.space2), verticalAlignment = Alignment.CenterVertically) {
+            UnreadBadge(1); UnreadBadge(12); UnreadBadge(1500); UnreadBadge(null)
+        }
+        Caption("Share left: plenty, low, nearly out")
+        ShareMeter(80.0); ShareMeter(20.0); ShareMeter(5.0)
+        Caption("Times: ${agoWords(now - 300_000, now)}, resets ${untilWords(now + 7_200_000, now)}, working ${spanOf(now - 720_000, now)}")
+    }
+    SelectionBar(2, {}) { IconButton(MousseIcons.pin, "Pin", {}); IconButton(MousseIcons.archive, "Archive", {}) }
+    Box(Modifier.fillMaxWidth().padding(MousseTokens.space4), contentAlignment = Alignment.CenterEnd) { MousseFab(MousseIcons.plus, "New thread", {}) }
+    BottomTabs(
+        listOf(HomeTab("threads", "Threads", MousseIcons.chat, 4), HomeTab("bots", "Bots", MousseIcons.mouse, 3), HomeTab("usage", "Usage", MousseIcons.gauge)),
+        tab, { tab = it },
+    )
+    BrandEmpty("What should we build?", "Start a thread in any project on any of your computers.", action = "New thread")
 }

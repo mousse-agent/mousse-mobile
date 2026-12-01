@@ -57,6 +57,12 @@ fun mousseColors(dark: Boolean) = if (dark) MousseColors(
     running = Color(0xFF6EA8FF),
     needsYou = Color(0xFFA5B4FC),
     scrim = Color(0xB3000000),
+    hue1 = Color(0xFFB792F5),
+    hue2 = Color(0xFF4DCBC2),
+    hue3 = Color(0xFF7FD28D),
+    hue4 = Color(0xFFF1B560),
+    hue5 = Color(0xFF7FA4F8),
+    hue6 = Color(0xFFF38AA0),
     skeleton = Color(0x14FFFFFF),
     specularTop = Color(0x24E9E1F1),
     specularMid = Color(0x08E9E1F1),
@@ -113,6 +119,12 @@ fun mousseColors(dark: Boolean) = if (dark) MousseColors(
     running = Color(0xFF2862CF),
     needsYou = Color(0xFF4F46E5),
     scrim = Color(0x66000000),
+    hue1 = Color(0xFF8A55D8),
+    hue2 = Color(0xFF17958C),
+    hue3 = Color(0xFF3F9A52),
+    hue4 = Color(0xFFC07D14),
+    hue5 = Color(0xFF3F6EDB),
+    hue6 = Color(0xFFD34F6C),
     skeleton = Color(0x0F1A1A1A),
     specularTop = Color(0x24FFFFFF),
     specularMid = Color(0x08FFFFFF),
@@ -171,6 +183,12 @@ data class MousseColors(
     val running: Color,
     val needsYou: Color,
     val scrim: Color,
+    val hue1: Color,
+    val hue2: Color,
+    val hue3: Color,
+    val hue4: Color,
+    val hue5: Color,
+    val hue6: Color,
     val skeleton: Color,
     val specularTop: Color,
     val specularMid: Color,
@@ -252,5 +270,10 @@ object MousseIcons {
     val skill = MousseIcon("skill", stroke = floatArrayOf(0f, 13f, 3.5f, 1f, 5.5f, 13.5f, 1f, 11.5f, 13.5f, 1f, 10.5f, 20.5f, 1f, 18.5f, 10f, 1f, 12.5f, 10f, 3f))
     val paperclip = MousseIcon("paperclip", stroke = floatArrayOf(0f, 15.26f, 9.94f, 1f, 11.59f, 13.62f, 2f, 10.96f, 14.24f, 9.95f, 14.24f, 9.32f, 13.62f, 2f, 8.7f, 12.99f, 8.7f, 11.98f, 9.32f, 11.35f, 1f, 13.57f, 7.11f, 2f, 14.78f, 5.9f, 16.74f, 5.9f, 17.95f, 7.11f, 2f, 19.16f, 8.32f, 19.16f, 10.28f, 17.95f, 11.49f, 1f, 13.14f, 16.3f, 2f, 11.34f, 18.1f, 8.43f, 18.1f, 6.64f, 16.3f, 2f, 4.84f, 14.51f, 4.84f, 11.59f, 6.64f, 9.8f, 1f, 9.61f, 6.83f))
     val camera = MousseIcon("camera", stroke = floatArrayOf(0f, 8.6f, 6.5f, 1f, 9.9f, 4.6f, 2f, 10.1f, 4.3f, 10.4f, 4.1f, 10.8f, 4.1f, 1f, 13.2f, 4.1f, 2f, 13.6f, 4.1f, 13.9f, 4.3f, 14.1f, 4.6f, 1f, 15.4f, 6.5f), circles = floatArrayOf(12f, 13f, 3.25f), rects = floatArrayOf(3.5f, 6.5f, 17f, 13f, 3f))
-    val all = listOf(back, chevronRight, chevronDown, plus, close, check, image, send, stop, copy, folder, file, computer, refresh, more, scan, link, sparkle, terminal, alert, info, question, shield, arrowDown, code, lock, offline, search, chat, mouse, slash, at, steer, recent, skill, paperclip, camera)
+    val mousse = MousseIcon("mousse", stroke = floatArrayOf(0f, 15.81f, 22.98f, 1f, 8.51f, 22.98f, 2f, 8.13f, 22.98f, 8.22f, 22.6f, 8.49f, 22.55f, 2f, 8.81f, 22.51f, 9.03f, 22.47f, 9.24f, 22.45f, 2f, 9.4f, 22.43f, 9.64f, 22.4f, 9.84f, 22.38f, 2f, 10.22f, 22.35f, 10.79f, 22.29f, 10.98f, 22.15f, 2f, 11.21f, 21.98f, 11.32f, 21.76f, 11.38f, 21.66f, 2f, 11.43f, 21.57f, 11.55f, 21.24f, 11.6f, 21.08f, 2f, 11.64f, 20.95f, 11.66f, 20.8f, 11.66f, 20.8f, 2f, 11.68f, 20.63f, 11.68f, 20.44f, 11.68f, 20.33f, 1f, 11.68f, 18.66f, 1f, 11.68f, 18.27f, 2f, 11.68f, 18.23f, 11.67f, 18.02f, 11.64f, 17.91f, 2f, 11.6f, 17.76f, 11.59f, 17.72f, 11.49f, 17.59f, 2f, 11.23f, 17.25f, 10.85f, 17.15f, 10.7f, 17.14f, 1f, 13.61f, 17.14f, 2f, 13.37f, 17.16f, 13.18f, 17.23f, 13.05f, 17.33f, 2f, 12.92f, 17.44f, 12.84f, 17.53f, 12.73f, 17.74f, 2f, 12.6f, 18f, 12.56f, 18.46f, 12.56f, 18.66f, 1f, 12.56f, 20.33f, 2f, 12.56f, 20.46f, 12.56f, 20.65f, 12.58f, 20.78f, 2f, 12.6f, 20.88f, 12.62f, 21f, 12.65f, 21.08f, 2f, 12.82f, 21.7f, 13.19f, 22.04f, 13.39f, 22.15f, 2f, 13.99f, 22.41f, 15.26f, 22.53f, 15.81f, 22.55f, 2f, 16.16f, 22.55f, 16.09f, 22.98f, 15.81f, 22.98f, 3f, 0f, 11.73f, 4.88f, 2f, 11.58f, 4.33f, 11.56f, 3.75f, 11.56f, 3.53f, 2f, 11.64f, 2.15f, 13.35f, 1.09f, 13.43f, 1.03f, 2f, 13.52f, 0.96f, 13.72f, 1.03f, 13.65f, 1.13f, 2f, 13.58f, 1.24f, 13.34f, 1.41f, 13.15f, 1.92f, 2f, 12.87f, 2.66f, 13.36f, 3.36f, 13.64f, 3.62f, 2f, 13.77f, 3.76f, 14.16f, 4.1f, 14.71f, 4.34f, 2f, 15.26f, 4.58f, 15.82f, 5.07f, 16.04f, 5.28f, 2f, 16.22f, 5.49f, 16.61f, 5.96f, 16.7f, 6.2f, 2f, 16.78f, 6.44f, 16.98f, 6.4f, 17.06f, 6.35f, 2f, 17.31f, 6.24f, 17.71f, 6.08f, 17.3f, 6.35f, 2f, 16.78f, 6.7f, 15.85f, 7.19f, 15.38f, 7.32f, 2f, 13.09f, 7.81f, 11.14f, 7.66f, 8.83f, 7.23f, 2f, 6.98f, 6.89f, 6.67f, 6.25f, 6.64f, 6.03f, 2f, 6.83f, 6.16f, 7.13f, 6.35f, 7.71f, 6.33f, 2f, 7.92f, 6.29f, 8.04f, 6.22f, 8.2f, 6.12f, 2f, 8.42f, 5.99f, 8.75f, 5.76f, 8.93f, 5.67f, 2f, 9.19f, 5.54f, 9.47f, 5.5f, 10f, 5.61f, 2f, 10.68f, 5.74f, 11.23f, 5.68f, 11.43f, 5.61f, 2f, 11.76f, 5.47f, 11.84f, 5.26f, 11.73f, 4.88f, 3f, 0f, 14.6f, 4.13f, 2f, 15.62f, 4.18f, 17.71f, 4.5f, 17.92f, 5.37f, 0f, 17.92f, 5.37f, 2f, 18.12f, 6.24f, 16.16f, 6.98f, 15.16f, 7.23f, 0f, 8.91f, 4.24f, 2f, 7.15f, 4.32f, 6.38f, 4.86f, 6.23f, 5.37f, 2f, 5.85f, 6.89f, 5.51f, 7.81f, 5.4f, 9.99f, 2f, 5.24f, 13.19f, 6.68f, 15.13f, 7.5f, 15.71f, 2f, 10.51f, 17.76f, 13.47f, 17.13f, 14.77f, 16.8f, 2f, 15.84f, 16.52f, 17.71f, 15.7f, 18.58f, 13.2f, 2f, 19.46f, 10.7f, 18.5f, 6.94f, 17.92f, 5.37f, 0f, 6.23f, 5.37f, 2f, 6.21f, 5.78f, 6.67f, 6.68f, 8.67f, 7.06f, 0f, 5.96f, 9.5f, 2f, 6.01f, 8.54f, 6.55f, 7.66f, 6.82f, 7.34f, 2f, 7.02f, 7.08f, 7.35f, 7.18f, 7.48f, 7.25f, 2f, 8.47f, 7.77f, 9.56f, 7.96f, 10.74f, 8.07f, 2f, 11.51f, 8.14f, 12.06f, 8.15f, 12.58f, 8.15f, 2f, 13.48f, 8.15f, 13.69f, 8.13f, 14.82f, 7.96f, 2f, 16.12f, 7.76f, 16.51f, 7.45f, 17f, 7.19f, 2f, 17.24f, 7.06f, 17.32f, 7.15f, 17.41f, 7.23f, 2f, 18.01f, 7.79f, 18.11f, 8.57f, 18.18f, 8.95f, 2f, 18.31f, 9.63f, 18.31f, 9.91f, 18.31f, 10.96f, 2f, 18.31f, 12.33f, 17.72f, 13.74f, 17.39f, 14.27f, 2f, 16.72f, 15.28f, 15.57f, 15.96f, 14.71f, 16.22f, 2f, 13.21f, 16.68f, 11.55f, 16.61f, 10.8f, 16.48f, 2f, 10.16f, 16.36f, 8.65f, 16.01f, 7.59f, 14.98f, 2f, 6.53f, 13.95f, 6.1f, 12.41f, 6.03f, 11.77f, 2f, 5.98f, 11.41f, 5.91f, 10.46f, 5.96f, 9.5f, 3f, 0f, 15.16f, 7.23f, 2f, 15.67f, 7.1f, 16.42f, 6.85f, 17.01f, 6.52f, 0f, 11.04f, 12.21f, 1f, 9.71f, 13.54f, 1f, 11.04f, 14.87f, 0f, 13.24f, 12.21f, 1f, 14.57f, 13.54f, 1f, 13.24f, 14.87f))
+    val archive = MousseIcon("archive", stroke = floatArrayOf(0f, 5f, 8.5f, 1f, 5f, 17.5f, 2f, 5f, 18.6f, 5.9f, 19.5f, 7f, 19.5f, 1f, 17f, 19.5f, 2f, 18.1f, 19.5f, 19f, 18.6f, 19f, 17.5f, 1f, 19f, 8.5f, 0f, 10f, 12.5f, 1f, 14f, 12.5f), rects = floatArrayOf(3.5f, 4.5f, 17f, 4f, 1.5f))
+    val pin = MousseIcon("pin", stroke = floatArrayOf(0f, 8.5f, 4.5f, 1f, 15.5f, 4.5f, 0f, 10f, 4.5f, 1f, 10f, 9.5f, 1f, 7f, 13.5f, 1f, 17f, 13.5f, 1f, 14f, 9.5f, 1f, 14f, 4.5f, 0f, 12f, 13.5f, 1f, 12f, 19.5f))
+    val settings = MousseIcon("settings", stroke = floatArrayOf(0f, 4f, 7.5f, 1f, 6.5f, 7.5f, 0f, 11.5f, 7.5f, 1f, 20f, 7.5f, 0f, 4f, 16.5f, 1f, 12.5f, 16.5f, 0f, 17.5f, 16.5f, 1f, 20f, 16.5f), circles = floatArrayOf(9f, 7.5f, 2.5f, 15f, 16.5f, 2.5f))
+    val gauge = MousseIcon("gauge", stroke = floatArrayOf(0f, 4f, 16.5f, 2f, 4f, 12.1f, 7.6f, 8.5f, 12f, 8.5f, 2f, 16.4f, 8.5f, 20f, 12.1f, 20f, 16.5f, 0f, 12f, 16.5f, 1f, 15.5f, 12f, 0f, 6f, 19.5f, 1f, 18f, 19.5f), fillCircles = floatArrayOf(12f, 16.5f, 1.4f))
+    val all = listOf(back, chevronRight, chevronDown, plus, close, check, image, send, stop, copy, folder, file, computer, refresh, more, scan, link, sparkle, terminal, alert, info, question, shield, arrowDown, code, lock, offline, search, chat, mouse, slash, at, steer, recent, skill, paperclip, camera, mousse, archive, pin, settings, gauge)
 }

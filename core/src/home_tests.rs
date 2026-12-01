@@ -249,6 +249,19 @@ fn a_project_on_several_computers_is_one_entry_and_new_threads_go_where_they_sho
                 "{name}: the preferred place comes first"
             );
         }
+        // "Last used" only where this phone last started one, never for a fallback choice.
+        let last_used: Vec<_> = project
+            .places
+            .iter()
+            .filter(|p| p.last_used)
+            .map(|p| p.computer.as_str())
+            .collect();
+        let want: Vec<&str> = if *name == "remembered" {
+            vec!["a"]
+        } else {
+            vec![]
+        };
+        assert_eq!(last_used, want, "{name}");
         let project_ids: Vec<_> = project
             .places
             .iter()
@@ -280,6 +293,17 @@ fn projects_are_recent_first_and_a_thread_in_no_project_goes_where_the_phone_las
     let view = merge(&sources, &Recents::default());
     let names: Vec<_> = view.projects.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(names, vec!["api", "website", "alpha", "zeta"]);
+    // Four projects, four colours, and each thread wears its project's.
+    let hues: std::collections::HashSet<_> = view.projects.iter().map(|p| p.hue).collect();
+    assert_eq!(hues.len(), 4);
+    for row in &view.threads {
+        let project = view
+            .projects
+            .iter()
+            .find(|p| Some(&p.key) == row.project_key.as_ref())
+            .unwrap();
+        assert_eq!(row.hue, project.hue, "{}", row.key);
+    }
     let anywhere: Vec<_> = view
         .anywhere
         .iter()
@@ -346,14 +370,40 @@ fn project_tiles_are_stable_letters_and_hues() {
     .map(|name| monogram(name))
     .collect();
     assert_eq!(tiles, vec!["MC", "MO", "WE", "MA", "", "ÜT"]);
-    // The same on both phones: a fixed hash, not the platform's.
-    assert_eq!(hue("mousse-mobile"), hue("mousse-mobile"));
-    assert!((0..HUES).contains(&hue("anything")));
-    let spread: std::collections::HashSet<_> = ["a", "b", "c", "d", "e", "f", "g", "h"]
-        .iter()
-        .map(|k| hue(k))
-        .collect();
-    assert!(spread.len() > 2, "hues spread out: {spread:?}");
+    // Desktop's own numbers (`projectHues` run in node), less one: the phone counts hues from 0.
+    assert_eq!(preferred_hue("studio:p-mobile"), 3);
+    assert_eq!(preferred_hue("über-ünïcode-✓"), 2);
+    assert_eq!(preferred_hue("a-very-long-project-id-0123456789abcdef"), 2);
+    let ids = [
+        ("dash", "studio:p-dash"),
+        ("mobile", "studio:p-mobile"),
+        ("mousse", "studio:p-mousse"),
+        ("net", "studio:p-net"),
+        ("blog", "laptop:l-blog"),
+        ("trips", "laptop:l-trips"),
+        ("backup", "nas:n-backup"),
+        ("media", "nas:n-media"),
+    ];
+    let hues = project_hues(ids);
+    let want = [
+        ("blog", 3),
+        ("trips", 1),
+        ("backup", 2),
+        ("media", 4),
+        ("dash", 5),
+        ("mobile", 0),
+        ("mousse", 3),
+        ("net", 0),
+    ];
+    for (key, hue) in want {
+        assert_eq!(hues[key], hue, "{key}");
+    }
+    // The first six all differ, whatever their hashes say.
+    let first: std::collections::HashSet<_> =
+        ["blog", "trips", "backup", "media", "dash", "mobile"]
+            .map(|key| hues[key])
+            .into();
+    assert_eq!(first.len(), usize::from(HUES));
 }
 
 fn scratch() -> std::path::PathBuf {

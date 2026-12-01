@@ -12,10 +12,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
 import java.io.File
 import uniffi.mousse_mobile_core.IdentityException
@@ -100,20 +105,58 @@ internal fun MousseApp(
     sessions: MobileSessions?,
     showingPairing: Boolean,
     setShowingPairing: (Boolean) -> Unit,
-    start: ListsStart = ListsStart(),
+    start: HomeStart = HomeStart(),
 ) {
     MousseTheme {
         val sheets = remember { SheetHost() }
+        // First run, with nothing paired, starts at pairing; after that the home is the start.
+        var paired by remember(sessions) { mutableStateOf(sessions?.statuses()?.computers?.isNotEmpty() == true) }
+        if (sessions != null) LaunchedEffect(sessions) {
+            var statuses = sessions.statuses()
+            while (true) {
+                paired = statuses.computers.isNotEmpty()
+                statuses = sessions.nextStatuses(statuses.revision)
+            }
+        }
+        // The first pairing stays on screen until its person closes it, so "Paired with …" (or a session error) shows.
+        var onboarding by rememberSaveable { mutableStateOf(!paired) }
+        val pairingBusy = pairing?.busy == true
+        val firstRun = !paired || (onboarding && pairingBusy)
+        // The home outlives the screens over it: pairing another computer from Settings keeps every computer's
+        // streams open, writes already sent finish, and closing pairing returns to where the person was.
+        val core = LocalCoreObjects.current
+        val home = remember(sessions) { sessions?.let { runCatching { core.home(it) }.getOrNull() } }
+        DisposableEffect(home) { onDispose { home?.stop(); home?.destroy() } }
+        val writes = rememberCoroutineScope()
+        val homeState = rememberSaveableStateHolder()
+        LaunchedEffect(paired, pairingBusy) {
+            when {
+                // Nothing paired (the last computer forgotten): the next pairing is a first one, and the home starts afresh.
+                !paired -> {
+                    onboarding = true
+                    homeState.removeState("home")
+                }
+                // The first pairing closed, by Done or by Back: the home, not an idle pairing screen.
+                onboarding && !pairingBusy -> {
+                    onboarding = false
+                    setShowingPairing(false)
+                }
+            }
+        }
         CompositionLocalProvider(LocalSheetHost provides sheets) {
             Box(Modifier.fillMaxSize().background(Mousse.colors.canvas)) {
                 when {
                     pairing == null || sessions == null ->
                         StateView(MousseIcons.alert, "Couldn’t open pairing on this device.", tone = Tone.Danger)
+                    firstRun -> PairingScreen(pairing, onDone = { onboarding = false; setShowingPairing(false) }, closable = false)
                     showingPairing -> {
                         BackHandler { setShowingPairing(false) }
                         PairingScreen(pairing, onDone = { setShowingPairing(false) })
                     }
-                    else -> ComputerListsScreen(sessions, pair = { setShowingPairing(true) }, start = start)
+                    home == null -> StateView(MousseIcons.alert, "Couldn’t open the home.", tone = Tone.Danger)
+                    else -> homeState.SaveableStateProvider("home") {
+                        HomeScreen(sessions, home, writes, pair = { setShowingPairing(true) }, start = start)
+                    }
                 }
                 SheetLayer(sheets)
             }

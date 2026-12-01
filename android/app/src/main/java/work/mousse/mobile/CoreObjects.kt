@@ -5,7 +5,9 @@ import uniffi.mousse_mobile_core.MobileBotBrowser
 import uniffi.mousse_mobile_core.MobileBotPanel
 import uniffi.mousse_mobile_core.MobileBots
 import uniffi.mousse_mobile_core.MobileComposer
+import uniffi.mousse_mobile_core.MobileHome
 import uniffi.mousse_mobile_core.MobileLists
+import uniffi.mousse_mobile_core.MobileReach
 import uniffi.mousse_mobile_core.MobileSessions
 import uniffi.mousse_mobile_core.MobileThread
 import uniffi.mousse_mobile_core.MobileThreadMedia
@@ -28,6 +30,8 @@ internal open class CoreObjects {
     open fun botPanel(sessions: MobileSessions, computer: String, bot: String) = MobileBotPanel(sessions, computer, bot)
     open fun botBrowser(sessions: MobileSessions, computer: String, bot: String, width: UInt, fps: UInt) =
         MobileBotBrowser(sessions, computer, bot, width, fps)
+    open fun home(sessions: MobileSessions) = MobileHome(sessions)
+    open fun reach(sessions: MobileSessions, computer: String): List<MobileReach> = sessions.reach(computer)
 }
 
 internal val LocalCoreObjects = staticCompositionLocalOf { CoreObjects() }

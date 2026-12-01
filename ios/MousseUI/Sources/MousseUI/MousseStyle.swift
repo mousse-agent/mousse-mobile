@@ -336,7 +336,8 @@ public struct MousseField<Field: View>: View {
     }
 }
 
-/// A soft-filled, borderless search field with a leading icon.
+/// A soft-filled, borderless search field with a leading icon, the hint in the placeholder colour, and Clear while
+/// there is text.
 public struct SearchField: View {
     public let label: String
     @Binding public var text: String
@@ -349,9 +350,21 @@ public struct SearchField: View {
     public var body: some View {
         HStack(spacing: 8) {
             IconView(icon: MousseIcons.search, size: 17, color: MousseColor.textMuted)
-            TextField(label, text: $text)
-                .font(MousseType.body).foregroundStyle(MousseColor.text).tint(MousseColor.accent)
-                .accessibilityLabel(label)
+            ZStack(alignment: .leading) {
+                if text.isEmpty {
+                    Text(label).font(MousseType.body).foregroundStyle(MousseColor.placeholder).lineLimit(1)
+                        .accessibilityHidden(true)
+                }
+                TextField("", text: $text)
+                    .font(MousseType.body).foregroundStyle(MousseColor.text).tint(MousseColor.accent)
+                    .textInputAutocapitalization(.never).disableAutocorrection(true)
+                    .submitLabel(.search)
+                    .accessibilityLabel(label)
+            }
+            if !text.isEmpty {
+                IconButton(icon: MousseIcons.close, label: "Clear", size: 16) { text = "" }
+                    .frame(width: 32, height: 32)
+            }
         }
         .padding(.horizontal, 12)
         .frame(minHeight: 44)
