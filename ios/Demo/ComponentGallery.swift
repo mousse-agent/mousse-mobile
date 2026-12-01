@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Debug-only: every component of the UI library (ios/MousseUI) in its states, grouped by section, on demo route
 /// `components` (docs/agent-ui-loop.md). `components/<section>` shows one section; `components/sheet` also opens the
-/// sheet. Nothing here talks to the core.
+/// sheet. Nothing here talks to a computer; the emoji section reads the core's built-in emoji list.
 struct ComponentGallery: View {
     private struct Part: Identifiable {
         let id: String
@@ -15,6 +15,7 @@ struct ComponentGallery: View {
         Part(id: "lists", title: "Lists"), Part(id: "states", title: "States and loading"),
         Part(id: "progress", title: "Progress"), Part(id: "surfaces", title: "Lit surfaces"),
         Part(id: "composer", title: "Composer"), Part(id: "suggestions", title: "Composer suggestions"),
+        Part(id: "emoji", title: "Emoji picker"),
         Part(id: "sheet", title: "Sheet"),
         Part(id: "panel", title: "Detail panel"), Part(id: "faces", title: "Bot faces"), Part(id: "type", title: "Type"),
         Part(id: "home", title: "Home"),
@@ -36,6 +37,10 @@ struct ComponentGallery: View {
     @State private var draft = ""
     @State private var words = "Summarise the release notes"
     @FocusState private var composerFocused: Bool
+    @State private var emojiDraft = ""
+    @State private var emojiSearching = false
+    // An in-memory recent row, kept by the core's rule, so the gallery looks the same on every run.
+    @State private var emojiRecent = ["😂", "👍", "❤️", "🔥", "🎉", "🙏", "😅", "✅"]
     private static let picture = Bundle.main.resourceURL.flatMap {
         UIImage(contentsOfFile: $0.appendingPathComponent("demo/browser/browser-1.jpg").path)
     }
@@ -81,6 +86,7 @@ struct ComponentGallery: View {
         case "surfaces": surfaces
         case "composer": composers
         case "suggestions": suggestions
+        case "emoji": emoji
         case "sheet":
             Button { sheetOpen = true } label: {
                 HStack(spacing: 8) {
@@ -374,6 +380,41 @@ struct ComponentGallery: View {
             ComposerListButton(icon: MousseIcons.at, label: "Mentions, disabled", open: false, enabled: false) {}
         }
         .plainRow()
+    }
+
+    /// The emoji picker on the real list (what this iOS draws), with a recent row to start from.
+    @ViewBuilder private var emoji: some View {
+        let groups = EmojiCatalog.groups
+        let shown = [EmojiCatalog.recent(emojiRecent)].compactMap { $0 } + groups
+        let rounded = RoundedRectangle(cornerRadius: MousseTokens.radiusControl, style: .continuous)
+        Text("Full: \(groups.reduce(0) { $0 + $1.items.count }) emoji this iPhone draws (Emoji \(EmojiCatalog.emojiVersion, specifier: "%.1f")). Tap one, hold backspace, tap a tab or search")
+            .font(MousseType.caption).foregroundStyle(MousseColor.textMuted)
+            .plainRow()
+        Text(emojiDraft.isEmpty ? "Picks show here" : emojiDraft)
+            .font(MousseType.body).foregroundStyle(emojiDraft.isEmpty ? MousseColor.placeholder : MousseColor.text)
+            .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).padding(12)
+            .background(MousseColor.raised, in: rounded)
+            .plainRow()
+        EmojiPicker(groups: shown, searching: emojiSearching,
+                    height: emojiSearching ? EmojiPickerMetrics.searchingHeight : 320,
+                    onPick: { item in
+                        emojiDraft += item.emoji
+                        emojiRecent = emojiRecentAfter(recent: emojiRecent, picked: item.emoji)
+                    },
+                    onBackspace: { if !emojiDraft.isEmpty { emojiDraft.removeLast() } },
+                    onSearchFocus: { emojiSearching = $0 },
+                    search: { EmojiCatalog.search($0) })
+            .clipShape(rounded)
+            .plainRow()
+        caption("Searching, with a query and no keyboard").plainRow()
+        EmojiPicker(groups: shown, searching: true, height: EmojiPickerMetrics.searchingHeight, onPick: { _ in },
+                    onBackspace: {}, onSearchFocus: { _ in }, search: { EmojiCatalog.search($0) }, initialQuery: "heart")
+            .clipShape(rounded)
+            .plainRow()
+        EmojiPicker(groups: shown, searching: true, height: EmojiPickerMetrics.searchingHeight, onPick: { _ in },
+                    onBackspace: {}, onSearchFocus: { _ in }, search: { EmojiCatalog.search($0) }, initialQuery: "zzz qq")
+            .clipShape(rounded)
+            .plainRow()
     }
 
     @ViewBuilder private var surfaces: some View {

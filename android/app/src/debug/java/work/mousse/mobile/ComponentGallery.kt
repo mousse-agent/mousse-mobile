@@ -1,6 +1,11 @@
 package work.mousse.mobile
 
+import android.icu.text.BreakIterator
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import uniffi.mousse_mobile_core.emojiRecentAfter
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import android.graphics.BitmapFactory
@@ -48,7 +53,7 @@ private val gallerySections = listOf(
     "buttons" to "Buttons", "icons" to "Icon buttons and icons", "fields" to "Text and search fields",
     "status" to "Status chips and marks", "lists" to "Lists", "states" to "States and loading",
     "progress" to "Progress", "surfaces" to "Lit surfaces", "composer" to "Composer", "suggestions" to "Composer suggestions",
-    "sheet" to "Sheet", "panel" to "Detail panel",
+    "emoji" to "Emoji picker", "sheet" to "Sheet", "panel" to "Detail panel",
     "faces" to "Bot faces", "type" to "Type",
     "home" to "Home",
 )
@@ -57,7 +62,8 @@ private val faceStates = listOf("idle", "working", "needs_you", "stuck", "paused
 
 /**
  * Debug-only: every component of the UI library (android/ui) in its states, grouped by section, on demo route
- * `components` (docs/agent-ui-loop.md). Nothing here talks to the core.
+ * `components` (docs/agent-ui-loop.md). Nothing here talks to a computer; the emoji section reads the core's built-in
+ * emoji list.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -81,6 +87,7 @@ internal fun ComponentGallery(section: String?) {
                     "surfaces" -> item(key = id) { Surfaces() }
                     "composer" -> item(key = id) { Composers() }
                     "suggestions" -> item(key = id) { Suggestions() }
+                    "emoji" -> item(key = id) { EmojiPickers() }
                     "sheet" -> item(key = id) {
                         Padded { MousseButton("Show sheet", { sheetOpen = true }, icon = MousseIcons.more) }
                     }
@@ -170,6 +177,49 @@ private fun Suggestions() = Padded {
         ComposerListButton(MousseIcons.slash, "Commands and skills, open", true, {})
         ComposerListButton(MousseIcons.at, "Mentions, disabled", false, {}, enabled = false)
     }
+}
+
+/** The emoji picker on the real list (what this phone draws), with a recent row to start from. */
+@Composable
+private fun EmojiPickers() = Padded {
+    val c = Mousse.colors
+    var all by remember { mutableStateOf<List<EmojiGroup>?>(null) }
+    LaunchedEffect(Unit) { all = withContext(Dispatchers.Default) { EmojiCatalog.groups() } }
+    val groups = all ?: return@Padded Spinner()
+    // An in-memory recent row, kept by the core's rule, so the gallery looks the same on every run.
+    var recent by remember { mutableStateOf(listOf("😂", "👍", "❤️", "🔥", "🎉", "🙏", "😅", "✅")) }
+    val shown = listOfNotNull(EmojiCatalog.recent(recent)) + groups
+    var draft by remember { mutableStateOf("") }
+    var searching by remember { mutableStateOf(false) }
+    Caption("Full: ${groups.sumOf { it.items.size }} emoji this phone draws. Tap one, hold backspace, tap a tab or search")
+    Text(
+        draft.ifEmpty { "Picks show here" }, style = Mousse.type.body, color = if (draft.isEmpty()) c.placeholder else c.text,
+        maxLines = 1, modifier = Modifier.fillMaxWidth().clip(MousseShapes.control).background(c.raised).padding(12.dp),
+    )
+    EmojiPicker(
+        shown, searching, if (searching) EmojiPickerDefaults.SearchingHeight else 320.dp,
+        onPick = { draft += it.emoji; recent = emojiRecentAfter(recent, it.emoji) },
+        onBackspace = { draft = draft.withoutLastCharacter() },
+        onSearchFocus = { searching = it },
+        search = { EmojiCatalog.search(it) },
+        modifier = Modifier.clip(MousseShapes.control),
+    )
+    Caption("Searching, with a query and no keyboard")
+    EmojiPicker(
+        shown, true, EmojiPickerDefaults.SearchingHeight, {}, {}, {}, { EmojiCatalog.search(it) },
+        Modifier.clip(MousseShapes.control), initialQuery = "heart",
+    )
+    EmojiPicker(
+        shown, true, EmojiPickerDefaults.SearchingHeight, {}, {}, {}, { EmojiCatalog.search(it) },
+        Modifier.clip(MousseShapes.control), initialQuery = "zzz qq",
+    )
+}
+
+/** The text without its last user-perceived character, so a family or a flag goes in one press. */
+private fun String.withoutLastCharacter(): String {
+    if (isEmpty()) return this
+    val breaks = BreakIterator.getCharacterInstance().also { it.setText(this) }
+    return substring(0, breaks.preceding(length).coerceAtLeast(0))
 }
 
 @Composable
