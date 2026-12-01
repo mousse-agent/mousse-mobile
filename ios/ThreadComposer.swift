@@ -1,10 +1,18 @@
 import SwiftUI
 import PhotosUI
 import ImageIO
+import UniformTypeIdentifiers
 
-/// Desktop's composer on a phone: one raised, rounded field that grows with the text, the attach and send buttons inside
-/// it, and send turning into Stop while a turn runs. `safeAreaInset` keeps it directly on the keyboard. Below the field sit
-/// the thread's model, effort and access when the computer offers them.
+/// A file other than a picture waiting to go with a message: its copy on this phone and its size.
+struct PickedFile {
+    let file: MobileFile
+    let size: UInt64
+}
+
+/// Desktop's composer on a phone (MessageComposer): the paperclip, the field and send in one raised, rounded field that
+/// grows with the text, send turning into Stop while a turn runs. `safeAreaInset` keeps it directly on the keyboard. The
+/// paperclip opens Photos, Camera and Files. Below the field sit `/` and the thread's model, effort and access when the
+/// computer offers them.
 struct ThreadComposer: View {
     let composer: MobileComposer
     let working: Bool
@@ -29,26 +37,31 @@ struct ThreadComposer: View {
     @State private var savingSettings = false
     @State private var text = ""
     @State private var photos: [MobilePhoto] = []
+    @State private var files: [PickedFile] = []
+    @State private var attaching = false
+    /// The attach sheet's choice, run once the sheet has gone.
+    @State private var afterAttach: AttachOption?
+    @State private var policy: MobileFilePolicy?
     @State private var picking = false
+    @State private var shooting = false
+    @State private var importing = false
     @State private var sending = false
     @State private var pending = false
     @State private var notice: String?
     @State private var discarding = false
-    /// Desktop's agent chat composer: focusing it runs the rim glint once from 30% to the middle, then it rests there.
-    @State private var glintAt: CGFloat = 0.5
-    @MotionStill private var still
 
     private var blank: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var attached: Bool { !photos.isEmpty || !files.isEmpty }
     private var locked: Bool { !enabled || pending || sending }
-    private var stopping: Bool { working && controls != nil && runId != nil && !pending && blank && photos.isEmpty }
+    private var stopping: Bool { working && controls != nil && runId != nil && !pending && blank && !attached }
     private var canSteer: Bool {
-        working && controls != nil && runId != nil && !pending && photos.isEmpty && !blank && commands?.command(text) == nil
+        working && controls != nil && runId != nil && !pending && !attached && !blank && commands?.command(text) == nil
     }
     /// As on desktop, a picked skill needs words to go with it.
     private var noWords: Bool {
         (commands?.skill(in: text)?.text ?? text).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
-    private var ready: Bool { enabled && !savingSettings && !sending && (pending || !noWords || !photos.isEmpty) }
+    private var ready: Bool { enabled && !savingSettings && !sending && (pending || !noWords || attached) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -64,44 +77,47 @@ struct ThreadComposer: View {
                         .font(MousseType.footnote).foregroundStyle(MousseColor.danger).frame(minHeight: 44)
                 }
             }
-            VStack(spacing: 0) {
+            MessageComposer(text: $text, focused: $messageFocused, enabled: !locked) {
                 if listInside { commandList(room: nil).padding([.horizontal, .top], 4) }
-                if !photos.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(photos, id: \.path) { photo in
-                                PhotoChip(photo: photo, removable: !locked) {
-                                    discard(photo)
-                                    photos.removeAll { $0.path == photo.path }
-                                }
+                if attached {
+                    AttachmentRow {
+                        ForEach(photos, id: \.path) { photo in
+                            PhotoAttachment(photo: photo, removable: !locked) {
+                                discard(photo)
+                                photos.removeAll { $0.path == photo.path }
                             }
                         }
-                        .padding(.horizontal, 10).padding(.top, 10)
+                        ForEach(files, id: \.file.path) { picked in
+                            AttachmentChip(name: picked.file.name, removable: !locked, file: true, detail: fileSize(picked.size)) {
+                                try? FileManager.default.removeItem(atPath: picked.file.path)
+                                files.removeAll { $0.file.path == picked.file.path }
+                            }
+                        }
                     }
                 }
-                HStack(alignment: .bottom, spacing: 0) {
-                    if photoLimit > 0 {
-                        IconButton(icon: MousseIcons.image, label: "Attach photos") { picking = true }
-                            .disabled(locked || photos.count >= photoLimit)
-                            .opacity(locked || photos.count >= photoLimit ? 0.4 : 1)
-                    } else {
-                        Spacer().frame(width: 12)
-                    }
-                    field
-                    if canSteer {
-                        Button("Steer") { steer() }
-                            .font(MousseType.subhead).foregroundStyle(savingSettings || sending ? MousseColor.textMuted : MousseColor.accentText)
-                            .padding(.horizontal, 12).padding(.vertical, 7)
-                            .background(MousseColor.accentTint, in: Capsule())
-                            .frame(minHeight: 44)
-                            .disabled(savingSettings || sending)
-                    }
-                    SendButton(kind: pending ? .retry : stopping ? .stop : working ? .queue : .send,
-                               ready: stopping ? !sending : ready, busy: sending) {
-                        if stopping { stop() } else { send() }
-                    }
+            } leading: {
+                if photoLimit > 0 {
+                    IconButton(icon: MousseIcons.paperclip, label: "Attach") { attaching = true }
+                        .disabled(locked)
+                        .opacity(locked ? 0.4 : 1)
+                } else {
+                    Spacer().frame(width: 12)
                 }
-                .padding(4)
+            } trailing: {
+                if canSteer {
+                    Button("Steer") { steer() }
+                        .font(MousseType.subhead).foregroundStyle(savingSettings || sending ? MousseColor.textMuted : MousseColor.accentText)
+                        .padding(.horizontal, 12).padding(.vertical, 7)
+                        .background(MousseColor.accentTint, in: Capsule())
+                        .frame(minHeight: 44)
+                        .disabled(savingSettings || sending)
+                }
+            } action: {
+                SendButton(kind: pending ? .retry : stopping ? .stop : working ? .queue : .send,
+                           ready: stopping ? !sending : ready, busy: sending) {
+                    if stopping { stop() } else { send() }
+                }
+            } bottom: {
                 if let controls, let settings, !(listInside && listShowing) {
                     HStack(alignment: .top, spacing: 0) {
                         if let commands {
@@ -113,7 +129,23 @@ struct ThreadComposer: View {
                     .padding(.horizontal, 4).padding(.bottom, 2)
                 }
             }
-            .lit(RoundedRectangle(cornerRadius: MousseTokens.radiusComposer, style: .continuous), kind: .composer, glintAt: glintAt)
+            .sheet(isPresented: $attaching, onDismiss: {
+                let next = afterAttach
+                afterAttach = nil
+                next?.pick()
+            }) {
+                AttachSheet(options: attachOptions) { option in
+                    afterAttach = option
+                    attaching = false
+                }
+            }
+            .task(id: attaching) {
+                if attaching { policy = await composer.filePolicy() }
+            }
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+                guard case .success(let urls) = result, let allowed = policy, allowed.accepted, enabled else { return }
+                Task { await add(urls, allowed) }
+            }
         }
         .padding(.horizontal, MousseTokens.space3)
         .padding(.top, 6)
@@ -137,15 +169,6 @@ struct ThreadComposer: View {
         // Opaque down to the screen's edge, so the transcript never shows under the composer or the home indicator.
         .background(MousseColor.canvas.ignoresSafeArea(.container, edges: .bottom))
         .onChange(of: messageFocused, perform: onFocusChange)
-        .onChange(of: messageFocused) { focused in
-            guard focused && !still else { return }
-            var snap = Transaction()
-            snap.disablesAnimations = true
-            withTransaction(snap) { glintAt = 0.3 }
-            DispatchQueue.main.async {
-                withAnimation(.timingCurve(0.4, 0, 0.2, 1, duration: 0.64)) { glintAt = 0.5 }
-            }
-        }
         .onAppear { pending = composer.hasPending() }
         .task(id: controls.map(ObjectIdentifier.init)) {
             if let controls, settings != nil, commands?.controls !== controls {
@@ -160,23 +183,105 @@ struct ThreadComposer: View {
                     pending = false
                     notice = nil
                     text = ""
-                    photos.forEach(discard)
-                    photos = []
+                    dropAttachments()
                 }
             }
         } message: {
             Text("The computer may already have received this message.")
         }
         .sheet(isPresented: $picking) {
-            ThreadPhotoPicker(limit: max(1, photoLimit - photos.count)) { picked, error in
-                if enabled && photoLimit > 0 { photos.append(contentsOf: picked) }
-                else { picked.forEach(discard) }
+            ThreadPhotoPicker(limit: max(1, photosLeft)) { picked, error in
+                let room = enabled ? max(0, photosLeft) : 0
+                photos.append(contentsOf: picked.prefix(room))
+                picked.dropFirst(room).forEach(discard)
                 notice = error
             }
         }
-        .onDisappear {
-            if !sending { photos.forEach(discard); photos = [] }
+        .fullScreenCover(isPresented: $shooting) {
+            CameraPicker { photo, problem in
+                shooting = false
+                if let photo {
+                    if enabled && photosLeft > 0 { photos.append(photo) } else { discard(photo) }
+                }
+                if let problem { notice = problem }
+            }
+            .ignoresSafeArea()
         }
+        .onDisappear {
+            // The camera covers the screen, which counts as leaving it; the picked things stay for when it closes.
+            if !sending && !shooting { dropAttachments() }
+        }
+    }
+
+    /// Room for more pictures. A bot's chat counts its files against the same limit.
+    private var photosLeft: Int {
+        photoLimit - photos.count - (policy?.pictures == true ? files.count : 0)
+    }
+
+    /// The paperclip's choices: Photos and Camera while the message has room for pictures, Files when this chat takes them.
+    private var attachOptions: [AttachOption] {
+        let left = photosLeft
+        let camera = UIImagePickerController.isSourceTypeAvailable(.camera)
+        return [
+            AttachOption(icon: MousseIcons.image, title: "Photos",
+                         detail: left > 0 ? nil : "This message has all the photos it can carry.", enabled: left > 0) {
+                picking = true
+            },
+            AttachOption(icon: MousseIcons.camera, title: "Camera", detail: camera ? nil : "This phone has no camera.",
+                         enabled: camera && left > 0) {
+                shooting = true
+            },
+            AttachOption(icon: MousseIcons.file, title: "Files", detail: filesDetail(policy), enabled: policy?.accepted == true) {
+                importing = true
+            },
+        ]
+    }
+
+    /// Copies picked files into the app's temporary folder for the message, refusing each first by what this chat takes
+    /// (count, type, size).
+    private func add(_ urls: [URL], _ allowed: MobileFilePolicy) async {
+        var picked = files
+        var refusal: String?
+        let alongside = allowed.pictures ? photos.count : 0
+        for url in urls {
+            let count = UInt32(picked.count + alongside)
+            let bytes = picked.reduce(UInt64(0)) { $0 + $1.size }
+            let outcome = await Task.detached { () -> (PickedFile?, String?) in
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                let name = url.lastPathComponent
+                // A size the picker doesn't know is checked after the copy instead.
+                let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).flatMap { $0 > 0 ? UInt64($0) : nil }
+                if let size, let reason = fileRefusal(policy: allowed, name: name, size: size, count: count, bytes: bytes) {
+                    return (nil, reason)
+                }
+                let folder = FileManager.default.temporaryDirectory.appendingPathComponent("picked-files", isDirectory: true)
+                let copy = folder.appendingPathComponent(UUID().uuidString)
+                do {
+                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    try FileManager.default.copyItem(at: url, to: copy)
+                } catch {
+                    return (nil, "That file couldn’t be opened.")
+                }
+                let copied = UInt64((try? copy.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+                if let reason = fileRefusal(policy: allowed, name: name, size: copied, count: count, bytes: bytes) {
+                    try? FileManager.default.removeItem(at: copy)
+                    return (nil, reason)
+                }
+                return (PickedFile(file: MobileFile(path: copy.path, name: name), size: copied), nil)
+            }.value
+            if let file = outcome.0 { picked.append(file) }
+            if refusal == nil { refusal = outcome.1 }
+        }
+        files = picked
+        notice = refusal
+    }
+
+    private func dropAttachments() {
+        photos.forEach(discard)
+        photos = []
+        files.forEach { try? FileManager.default.removeItem(atPath: $0.file.path) }
+        files = []
     }
 
     @ViewBuilder private var field: some View {
@@ -256,7 +361,7 @@ struct ThreadComposer: View {
 
     private func send() {
         let message: String
-        if pending || !photos.isEmpty {
+        if pending || attached {
             message = text
         } else if let instead = runCommand(text) {
             message = instead
@@ -272,10 +377,9 @@ struct ThreadComposer: View {
             let reply: MobileSendResult
             if pending {
                 reply = await composer.retry()
-            } else if let skill {
-                reply = await composer.sendWithSkill(text: skill.text, photos: photos, skill: skill.skillId)
             } else {
-                reply = await composer.send(text: message, photos: photos)
+                reply = await composer.sendMessage(text: skill?.text ?? message, photos: photos, files: files.map(\.file),
+                                                   skill: skill?.skillId)
             }
             sendTrace("finished")
             pending = composer.hasPending()
@@ -284,8 +388,7 @@ struct ThreadComposer: View {
                 notice = reply.reason ?? failure.label
             } else {
                 text = ""
-                photos.forEach(discard)
-                photos = []
+                dropAttachments()
             }
         }
     }
@@ -316,116 +419,87 @@ struct ThreadComposer: View {
     }
 }
 
-private enum SendKind {
-    case send, queue, retry, stop
-
-    var label: String {
-        switch self {
-        case .send: return "Send"
-        case .queue: return "Queue message"
-        case .retry: return "Retry"
-        case .stop: return "Stop"
-        }
-    }
+/// What the Files row says: what this chat takes, or why it takes nothing.
+private func filesDetail(_ policy: MobileFilePolicy?) -> String? {
+    guard let policy else { return "Checking what this computer takes…" }
+    guard policy.accepted else { return policy.note }
+    if policy.extensions.isEmpty { return "Any file, up to \(fileSize(policy.maxBytes)) together" }
+    return "Documents, text, code and archives, up to \(fileSize(policy.maxBytes)) together"
 }
 
-/// Desktop's round send button. Empty, it is a quiet neutral circle; once there is something to send it is the accent
-/// gradient lit like desktop's (a sheen from the top, a light top edge, a dark bottom edge and a soft accent glow). Stop is
-/// a neutral circle with the text colour's square.
-private struct SendButton: View {
-    let kind: SendKind
-    let ready: Bool
-    let busy: Bool
-    let action: () -> Void
-
-    var body: some View {
-        let filled = ready && kind != .stop
-        Button(action: action) {
-            ZStack {
-                if filled {
-                    Circle().fill(sendGradient)
-                        .shadow(color: MousseColor.sendGlow, radius: 6, x: 0, y: 2)
-                    Circle().fill(LinearGradient(stops: [
-                        .init(color: MousseColor.sendSheen, location: 0), .init(color: MousseColor.sendSheenMid, location: 0.24),
-                        .init(color: .clear, location: 0.52),
-                    ], startPoint: .top, endPoint: .bottom))
-                    // The inset light along the top and the shade along the bottom (--ui-specular-accent).
-                    EdgeArc(from: 200, to: 340).stroke(MousseColor.sendEdgeTop, lineWidth: 1)
-                    EdgeArc(from: 20, to: 160).stroke(MousseColor.sendEdgeBottom, lineWidth: 1)
-                } else {
-                    Circle().fill(MousseColor.pressed)
-                }
-                if busy {
-                    Spinner(size: 16, color: filled ? MousseColor.onAccent : MousseColor.textSecondary)
-                } else {
-                    IconView(icon: kind == .stop ? MousseIcons.stop : kind == .retry ? MousseIcons.refresh : MousseIcons.send,
-                             size: 19,
-                             color: filled ? MousseColor.onAccent : kind == .stop ? MousseColor.text : MousseColor.textMuted.opacity(ready ? 1 : 0.7),
-                             weight: 2.2)
-                }
-            }
-            .frame(width: MousseTokens.sendButton, height: MousseTokens.sendButton)
-            .frame(width: 44, height: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!ready || busy)
-        .accessibilityLabel(kind.label)
+func fileSize(_ bytes: UInt64) -> String {
+    if bytes >= 1024 * 1024 {
+        let megabytes = Double(bytes) / (1024 * 1024)
+        return megabytes.rounded() == megabytes ? "\(Int(megabytes)) MB" : String(format: "%.1f MB", megabytes)
     }
+    if bytes >= 1024 { return "\(bytes / 1024) KB" }
+    return "\(bytes) bytes"
 }
 
-/// A 1pt arc just inside a circle, between two angles measured clockwise from the right.
-private struct EdgeArc: Shape {
-    let from: Double
-    let to: Double
-
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        path.addArc(center: CGPoint(x: rect.midX, y: rect.midY), radius: (min(rect.width, rect.height) - 1) / 2,
-                    startAngle: .degrees(from), endAngle: .degrees(to), clockwise: false)
-        return path
-    }
-}
-
-private struct PhotoChip: View {
+/// A picture waiting to go: its preview, made small off the main thread.
+private struct PhotoAttachment: View {
     let photo: MobilePhoto
     let removable: Bool
     let remove: () -> Void
     @State private var preview: UIImage?
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
-            Group {
-                if let preview { Image(uiImage: preview).resizable().scaledToFill() } else { MousseColor.sunken }
+        AttachmentChip(name: photo.name, removable: removable, picture: preview, remove: remove)
+            .task(id: photo.path) {
+                preview = await Task.detached {
+                    let url = URL(fileURLWithPath: photo.path)
+                    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                          let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                            kCGImageSourceCreateThumbnailFromImageAlways: true,
+                            kCGImageSourceCreateThumbnailWithTransform: true,
+                            kCGImageSourceThumbnailMaxPixelSize: 192,
+                          ] as CFDictionary) else { return nil }
+                    return UIImage(cgImage: image)
+                }.value
             }
-            .frame(width: 58, height: 58)
-            .clipShape(RoundedRectangle(cornerRadius: MousseTokens.radiusControl, style: .continuous))
-            .padding(.top, 6).padding(.trailing, 6)
-            .accessibilityLabel(photo.name)
-            if removable {
-                Button(action: remove) {
-                    IconView(icon: MousseIcons.close, size: 13, color: MousseColor.text, weight: 2.4)
-                        .frame(width: 24, height: 24)
-                        .background(MousseColor.elevated, in: Circle())
-                        .overlay(Circle().stroke(MousseColor.lineStrong, lineWidth: 1))
-                        .frame(width: 32, height: 32, alignment: .topTrailing)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Remove \(photo.name)")
+    }
+}
+
+/// The phone's camera, for one photo to go with the message. Asks for the camera itself the first time.
+private struct CameraPicker: UIViewControllerRepresentable {
+    let complete: (MobilePhoto?, String?) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(complete: complete) }
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ picker: UIImagePickerController, context: Context) {}
+
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        let complete: (MobilePhoto?, String?) -> Void
+
+        init(complete: @escaping (MobilePhoto?, String?) -> Void) {
+            self.complete = complete
+        }
+
+        func imagePickerController(_ picker: UIImagePickerController,
+                                   didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+            guard let image = info[.originalImage] as? UIImage, let data = image.jpegData(compressionQuality: 0.85),
+                  data.count <= 8 * 1024 * 1024 else {
+                complete(nil, "That photo is too large to send.")
+                return
+            }
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".jpg")
+            do {
+                try data.write(to: file)
+                complete(MobilePhoto(path: file.path, name: "Photo"), nil)
+            } catch {
+                complete(nil, "The photo couldn’t be saved on this phone.")
             }
         }
-        .task(id: photo.path) {
-            preview = await Task.detached {
-                let url = URL(fileURLWithPath: photo.path)
-                guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-                      let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                        kCGImageSourceCreateThumbnailFromImageAlways: true,
-                        kCGImageSourceCreateThumbnailWithTransform: true,
-                        kCGImageSourceThumbnailMaxPixelSize: 192,
-                      ] as CFDictionary) else { return nil }
-                return UIImage(cgImage: image)
-            }.value
+
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+            complete(nil, nil)
         }
     }
 }
@@ -449,6 +523,12 @@ struct OutgoingMessage: View {
                     HStack(spacing: 6) {
                         IconView(icon: MousseIcons.image, size: 16, color: MousseColor.textSecondary)
                         Text(row.photos == 1 ? "Photo" : "\(row.photos) photos").font(MousseType.footnote).foregroundStyle(MousseColor.textSecondary)
+                    }
+                }
+                if row.files > 0 {
+                    HStack(spacing: 6) {
+                        IconView(icon: MousseIcons.paperclip, size: 16, color: MousseColor.textSecondary)
+                        Text(row.files == 1 ? "File" : "\(row.files) files").font(MousseType.footnote).foregroundStyle(MousseColor.textSecondary)
                     }
                 }
             }

@@ -316,4 +316,8 @@
       }
     }
   }
+,
+  "filePolicies": {
+    "studio": { "maxFiles": 10, "maxBytes": 18874368, "extensions": ["7z", "csv", "doc", "docx", "gz", "html", "json", "kt", "md", "pdf", "ppt", "pptx", "py", "rs", "swift", "ts", "txt", "xls", "xlsx", "yaml", "zip"] }
+  }
 }

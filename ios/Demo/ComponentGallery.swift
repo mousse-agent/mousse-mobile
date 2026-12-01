@@ -14,7 +14,8 @@ struct ComponentGallery: View {
         Part(id: "fields", title: "Text and search fields"), Part(id: "status", title: "Status chips and marks"),
         Part(id: "lists", title: "Lists"), Part(id: "states", title: "States and loading"),
         Part(id: "progress", title: "Progress"), Part(id: "surfaces", title: "Lit surfaces"),
-        Part(id: "suggestions", title: "Composer suggestions"), Part(id: "sheet", title: "Sheet"),
+        Part(id: "composer", title: "Composer"), Part(id: "suggestions", title: "Composer suggestions"),
+        Part(id: "sheet", title: "Sheet"),
         Part(id: "panel", title: "Detail panel"), Part(id: "faces", title: "Bot faces"), Part(id: "type", title: "Type"),
     ]
     private static let faceStates = ["idle", "working", "needs_you", "stuck", "paused", "happy"]
@@ -31,6 +32,9 @@ struct ComponentGallery: View {
     @State private var tab = 0
     @State private var open: Set<String> = ["one"]
     @State private var swiped = 0
+    @State private var draft = ""
+    @State private var words = "Summarise the release notes"
+    @FocusState private var composerFocused: Bool
     private static let picture = Bundle.main.resourceURL.flatMap {
         UIImage(contentsOfFile: $0.appendingPathComponent("demo/browser/browser-1.jpg").path)
     }
@@ -70,6 +74,7 @@ struct ComponentGallery: View {
         case "states": states
         case "progress": progress
         case "surfaces": surfaces
+        case "composer": composers
         case "suggestions": suggestions
         case "sheet":
             Button { sheetOpen = true } label: {
@@ -299,6 +304,43 @@ struct ComponentGallery: View {
 
     private static let steer = Suggestion(key: "steer", title: "/steer", detail: "Inject guidance mid-turn",
                                           icon: MousseIcons.steer, hint: "<prompt>")
+
+    /// The composer empty and with attachments, the send button's kinds, and the paperclip's rows.
+    @ViewBuilder private var composers: some View {
+        let attach = IconButton(icon: MousseIcons.paperclip, label: "Attach") {}
+        VStack(alignment: .leading, spacing: MousseTokens.space2) {
+            caption("Empty: the paperclip, the field and a quiet send")
+            MessageComposer(text: $draft, focused: $composerFocused) { EmptyView() } leading: { attach } trailing: {
+                EmptyView()
+            } action: {
+                SendButton(kind: .send, ready: false, busy: false) {}
+            } bottom: { EmptyView() }
+            caption("A picture and a file waiting, with words")
+            MessageComposer(text: $words, focused: $composerFocused) {
+                AttachmentRow {
+                    AttachmentChip(name: "Photo", removable: true) {}
+                    AttachmentChip(name: "release-notes.pdf", removable: true, file: true, detail: "214 KB") {}
+                }
+            } leading: { attach } trailing: { EmptyView() } action: {
+                SendButton(kind: .send, ready: true, busy: false) {}
+            } bottom: { EmptyView() }
+            caption("While a turn runs: Stop, then Queue once there are words")
+            HStack(spacing: MousseTokens.space2) {
+                SendButton(kind: .stop, ready: true, busy: false) {}
+                SendButton(kind: .queue, ready: true, busy: false) {}
+                SendButton(kind: .retry, ready: true, busy: false) {}
+                SendButton(kind: .send, ready: true, busy: true) {}
+            }
+            caption("The paperclip's sheet, on a computer that doesn't take files yet")
+            AttachOptions(options: [
+                AttachOption(icon: MousseIcons.image, title: "Photos") {},
+                AttachOption(icon: MousseIcons.camera, title: "Camera") {},
+                AttachOption(icon: MousseIcons.file, title: "Files", detail: "Your computer doesn’t accept files from phones yet.",
+                             enabled: false) {},
+            ]) { _ in }
+        }
+        .plainRow()
+    }
 
     @ViewBuilder private var suggestions: some View {
         ComposerSuggestions(sections: [

@@ -38,6 +38,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         enableEdgeToEdge()
+        if (savedInstanceState == null) Thread { sweepPickedFiles(cacheDir) }.start()
         if (BuildConfig.DEBUG && intent.getBooleanExtra("test-pair-with-ip", false)) {
             android.system.Os.setenv("MOUSSE_NET_TEST_HELLO_MINOR", "4", true)
         }

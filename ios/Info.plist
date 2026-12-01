@@ -32,7 +32,7 @@
         </dict>
     </array>
     <key>NSCameraUsageDescription</key>
-    <string>Scan a pairing QR code from Mousse on another computer.</string>
+    <string>Scan a pairing QR code from Mousse on another computer, or take a photo to send in a chat.</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Find and connect to Mousse on your local network.</string>
     <key>NSBonjourServices</key><array><string>_mousse._tcp</string></array>

@@ -1,6 +1,9 @@
 package work.mousse.mobile
 
+import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -43,11 +46,14 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,28 +80,37 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.mousse_mobile_core.MobileComposer
 import uniffi.mousse_mobile_core.MobileConversation
+import uniffi.mousse_mobile_core.MobileFile
+import uniffi.mousse_mobile_core.MobileFilePolicy
 import uniffi.mousse_mobile_core.MobileMedia
 import uniffi.mousse_mobile_core.MobileOutgoing
 import uniffi.mousse_mobile_core.MobileOutgoingStatus
 import uniffi.mousse_mobile_core.MobilePhoto
 import uniffi.mousse_mobile_core.MobileThreadActions
 import uniffi.mousse_mobile_core.MobileThreadMedia
+import uniffi.mousse_mobile_core.fileRefusal
 import uniffi.mousse_mobile_core.setSendTracing
 import uniffi.mousse_mobile_core.slashQuery
 import uniffi.mousse_mobile_core.visibleOutgoing
 
-private const val remoteFilesRefusal = "Files can't be attached to threads on another computer yet."
+private const val remoteFilesRefusal = "That isn’t a picture. Attach it with Files."
+
+/** A file other than a picture waiting to go with a message: its copy on this phone and its size. */
+internal class PickedFile(val file: MobileFile, val size: Long)
 
 /**
- * Desktop's composer on a phone: one raised, rounded field that grows with the text, the attach and send buttons
- * inside it, and the send button turning into Stop while a turn runs. It sits directly on the keyboard.
- * Below the field sit the thread's model, effort and access when the computer offers them.
+ * Desktop's composer on a phone (MessageComposer): the paperclip, the field and send in one raised, rounded field that
+ * grows with the text, send turning into Stop while a turn runs. It sits directly on the keyboard. The paperclip opens
+ * Photos, Camera and Files. Below the field sit `/` and the thread's model, effort and access when the computer offers
+ * them.
  */
 @Composable
 internal fun ThreadComposer(
@@ -117,19 +132,84 @@ internal fun ThreadComposer(
     val commands = if (controls != null && settings != null) rememberComposerCommands(controls, computer, newThread != null) else null
     val focus = remember { FocusRequester() }
     var photos by remember(composer) { mutableStateOf(emptyList<MobilePhoto>()) }
+    var files by remember(composer) { mutableStateOf(emptyList<PickedFile>()) }
+    var attaching by remember(composer) { mutableStateOf(false) }
+    var policy by remember(composer) { mutableStateOf<MobileFilePolicy?>(null) }
     var pending by remember(composer) { mutableStateOf(composer.hasPending()) }
     var savingSettings by remember(composer) { mutableStateOf(false) }
     var sending by remember(composer) { mutableStateOf(false) }
     var notice by remember(composer) { mutableStateOf<String?>(null) }
     var discarding by remember(composer) { mutableStateOf(false) }
+    // Room for more pictures. A bot's chat counts its files against the same limit.
+    fun photosLeft() = photoLimit - photos.size - (if (policy?.pictures == true) files.size else 0)
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { items ->
         if (!enabled || photoLimit == 0) return@rememberLauncherForActivityResult
         scope.launch {
             val results = withContext(Dispatchers.IO) {
-                items.take((photoLimit - photos.size).coerceAtLeast(0)).map { copyPhoto(context, it) }
+                items.take(photosLeft().coerceAtLeast(0)).map { copyPhoto(context, it) }
             }
             photos = photos + results.mapNotNull { it.first }
             notice = results.firstNotNullOfOrNull { it.second }
+        }
+    }
+    // The camera writes into a file of ours; its path survives the camera's activity taking over.
+    var shot by rememberSaveable { mutableStateOf<String?>(null) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
+        val file = shot?.let(::File) ?: return@rememberLauncherForActivityResult
+        shot = null
+        if (taken && enabled && photosLeft() > 0 && file.length() > 0) photos = photos + MobilePhoto(file.path, "Photo")
+        else file.delete()
+    }
+    fun openCamera() {
+        val folder = File(context.cacheDir, "camera").apply { mkdirs() }
+        val file = File.createTempFile("photo-", ".jpg", folder)
+        try {
+            shot = file.path
+            camera.launch(FileProvider.getUriForFile(context, "${context.packageName}.files", file))
+        } catch (_: ActivityNotFoundException) {
+            shot = null
+            file.delete()
+            notice = "This phone has no camera app."
+        }
+    }
+    val cameraAllowed = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) openCamera() else notice = "Allow the camera for Mousse in Settings to take a photo here."
+    }
+    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { items ->
+        val allowed = policy?.takeIf { it.accepted } ?: return@rememberLauncherForActivityResult
+        if (!enabled) return@rememberLauncherForActivityResult
+        scope.launch {
+            var picked = files
+            var refusal: String? = null
+            val alongside = if (allowed.pictures) photos.size else 0
+            for (item in items) {
+                val (file, reason) = withContext(Dispatchers.IO) { copyFile(context, item, allowed, picked, alongside) }
+                if (file != null) picked = picked + file
+                if (refusal == null) refusal = reason
+            }
+            files = picked
+            notice = refusal
+        }
+    }
+    LaunchedEffect(attaching) {
+        if (attaching) policy = composer.filePolicy()
+    }
+    fun dropAttachments() {
+        photos.forEach { File(it.path).delete() }
+        photos = emptyList()
+        files.forEach { File(it.file.path).delete() }
+        files = emptyList()
+    }
+    // Leaving the chat drops what was picked and not sent; a send under way keeps its copies (the sweep at start-up
+    // takes them later).
+    val leftBehind by rememberUpdatedState(Triple(photos, files, sending))
+    DisposableEffect(composer) {
+        onDispose {
+            val (photosLeftBehind, filesLeftBehind, busy) = leftBehind
+            if (!busy) {
+                photosLeftBehind.forEach { File(it.path).delete() }
+                filesLeftBehind.forEach { File(it.file.path).delete() }
+            }
         }
     }
     if (discarding) {
@@ -144,8 +224,7 @@ internal fun ThreadComposer(
                         pending = false
                         notice = null
                         field = TextFieldValue("")
-                        photos.forEach { File(it.path).delete() }
-                        photos = emptyList()
+                        dropAttachments()
                     }
                     discarding = false
                 }) { Text("Discard", style = Mousse.type.subhead, color = c.danger) }
@@ -153,13 +232,34 @@ internal fun ThreadComposer(
             dismissButton = { TextButton(onClick = { discarding = false }) { Text("Cancel", style = Mousse.type.subhead, color = c.text) } },
         )
     }
+    if (attaching) {
+        val room = photosLeft()
+        val hasCamera = remember { context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) }
+        val known = policy
+        AttachSheet(
+            listOf(
+                AttachOption(MousseIcons.image, "Photos", if (room > 0) null else "This message has all the photos it can carry.",
+                    enabled = room > 0) { pick.launch("image/*") },
+                AttachOption(MousseIcons.camera, "Camera", if (hasCamera) null else "This phone has no camera.",
+                    enabled = hasCamera && room > 0) {
+                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) openCamera()
+                    else cameraAllowed.launch(Manifest.permission.CAMERA)
+                },
+                AttachOption(MousseIcons.file, "Files", filesDetail(known), enabled = known?.accepted == true) {
+                    pickFiles.launch(arrayOf("*/*"))
+                },
+            ),
+            onDismiss = { attaching = false },
+        )
+    }
+    val attached = photos.isNotEmpty() || files.isNotEmpty()
     val locked = !enabled || pending || sending
-    val stopping = working && controls != null && runId != null && !pending && text.isBlank() && photos.isEmpty()
-    val canSteer = working && controls != null && runId != null && !pending && photos.isEmpty() && text.isNotBlank() &&
+    val stopping = working && controls != null && runId != null && !pending && text.isBlank() && !attached
+    val canSteer = working && controls != null && runId != null && !pending && !attached && text.isNotBlank() &&
         commands?.command(text) == null
     // As on desktop, a picked skill needs words to go with it.
     val words = commands?.skillIn(text)?.second ?: text
-    val ready = enabled && !savingSettings && !sending && (pending || words.isNotBlank() || photos.isNotEmpty())
+    val ready = enabled && !savingSettings && !sending && (pending || words.isNotBlank() || attached)
 
     fun steer(draft: String = text) {
         val run = runId ?: return
@@ -217,7 +317,7 @@ internal fun ThreadComposer(
     }
 
     fun send() {
-        val message = if (pending || photos.isNotEmpty()) text else runCommand(text) ?: return
+        val message = if (pending || attached) text else runCommand(text) ?: return
         // A picked skill is written `@name`; it goes with the message as its skill, as on desktop.
         val skill = if (pending) null else commands?.skillIn(message)
         sending = true
@@ -226,19 +326,16 @@ internal fun ThreadComposer(
         sendTrace("tap")
         scope.launch {
             try {
-                val result = when {
-                    pending -> composer.retry()
-                    skill != null -> composer.sendWithSkill(skill.second, photos, skill.first)
-                    else -> composer.send(message, photos)
-                }
+                val result = if (pending) composer.retry() else composer.sendMessage(
+                    skill?.second ?: message, photos, files.map { it.file }, skill?.first,
+                )
                 pending = composer.hasPending()
                 sendTrace("finished")
                 val failure = result.failure
                 notice = result.reason ?: failure?.label
                 if (failure == null) {
                     field = TextFieldValue("")
-                    photos.forEach { File(it.path).delete() }
-                    photos = emptyList()
+                    dropAttachments()
                 }
             } finally {
                 sending = false
@@ -279,58 +376,33 @@ internal fun ThreadComposer(
                 onHintDismiss = { field = it },
             )
         }
-        // Desktop's agent chat composer: focusing it runs the rim glint once from 30% to the middle, then it rests there.
-        val glint = remember { Animatable(0.5f) }
-        val still = Mousse.still
-        Column(
-            Modifier.fillMaxWidth()
-                .lit(MousseShapes.composer, c.raised, LitKind.Composer, glint.asState())
-                .clip(MousseShapes.composer)
-                .onFocusChanged { focus ->
-                    if (focus.hasFocus && !still) scope.launch {
-                        glint.snapTo(0.3f)
-                        glint.animateTo(0.5f, tween(640, easing = FastOutSlowInEasing))
-                    }
-                },
-        ) {
-            if (photos.isNotEmpty()) {
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 10.dp, end = 10.dp, top = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(MousseTokens.space2),
-                ) {
-                    for (photo in photos) PhotoChip(photo, removable = !locked) {
-                        File(photo.path).delete()
-                        photos = photos.filterNot { it.path == photo.path }
-                    }
-                }
-            }
-            Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.Bottom) {
-                if (photoLimit > 0) {
-                    IconButton(MousseIcons.image, "Attach photos", { pick.launch("image/*") },
-                        enabled = !locked && photos.size < photoLimit)
-                } else {
-                    Spacer(Modifier.width(MousseTokens.space3))
-                }
-                BasicTextField(
-                    value = field,
-                    onValueChange = {
-                        if (it.text != field.text) commands?.typed()
-                        field = it
-                    },
-                    enabled = !locked,
-                    textStyle = Mousse.type.body.copy(color = c.text),
-                    cursorBrush = SolidColor(c.accent),
-                    maxLines = 6,
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                    modifier = Modifier.weight(1f).heightIn(min = MousseTokens.touch).focusRequester(focus)
-                        .semantics { contentDescription = "Message" },
-                    decorationBox = { inner ->
-                        Box(Modifier.padding(vertical = 12.dp), contentAlignment = Alignment.CenterStart) {
-                            if (text.isEmpty()) Text("Message", style = Mousse.type.body, color = c.placeholder, maxLines = 1)
-                            inner()
+        MessageComposer(
+            value = field,
+            onValueChange = {
+                if (it.text != field.text) commands?.typed()
+                field = it
+            },
+            enabled = !locked,
+            focusRequester = focus,
+            top = if (!attached) null else {
+                {
+                    AttachmentRow {
+                        for (photo in photos) PhotoAttachment(photo, removable = !locked) {
+                            File(photo.path).delete()
+                            photos = photos.filterNot { it.path == photo.path }
                         }
-                    },
-                )
+                        for (picked in files) AttachmentChip(picked.file.name, removable = !locked, file = true,
+                            detail = fileSize(picked.size), onRemove = {
+                                File(picked.file.path).delete()
+                                files = files.filterNot { it.file.path == picked.file.path }
+                            })
+                    }
+                }
+            },
+            leading = if (photoLimit > 0) {
+                { IconButton(MousseIcons.paperclip, "Attach", { attaching = true }, enabled = !locked) }
+            } else null,
+            trailing = {
                 if (canSteer) {
                     Box(Modifier.heightIn(min = MousseTokens.touch), contentAlignment = Alignment.Center) {
                         Text(
@@ -343,113 +415,60 @@ internal fun ThreadComposer(
                         )
                     }
                 }
+            },
+            action = {
                 SendButton(
                     kind = when {
-                        pending -> SendKind.Retry
-                        stopping -> SendKind.Stop
-                        working -> SendKind.Queue
-                        else -> SendKind.Send
+                        pending -> SendButtonKind.Retry
+                        stopping -> SendButtonKind.Stop
+                        working -> SendButtonKind.Queue
+                        else -> SendButtonKind.Send
                     },
                     ready = if (stopping) !sending else ready,
                     busy = sending,
-                ) { if (stopping) stop() else send() }
-            }
-            if (controls != null && settings != null) {
-                // Typing in landscape leaves only a strip above the keyboard, so these fold away. They fold by size and
-                // stay composed, so a sheet they opened keeps its search field's focus.
-                val folded = typingInLandscape()
-                Box(if (folded) Modifier.height(0.dp).clipToBounds().clearAndSetSemantics { } else Modifier) {
-                    ComposerSettings(controls, settings, computer, enabled && !sending && !pending, savingSettings, { savingSettings = it }) {
-                        if (commands != null) {
-                            ComposerListButton(MousseIcons.slash, "Commands and skills", commands.browsing != null,
-                                { commands.toggleBrowsing() }, enabled = enabled && !sending && !pending)
+                    onClick = { if (stopping) stop() else send() },
+                )
+            },
+            bottom = if (controls != null && settings != null) {
+                {
+                    // Typing in landscape leaves only a strip above the keyboard, so these fold away. They fold by size
+                    // and stay composed, so a sheet they opened keeps its search field's focus.
+                    val folded = typingInLandscape()
+                    Box(if (folded) Modifier.height(0.dp).clipToBounds().clearAndSetSemantics { } else Modifier) {
+                        ComposerSettings(controls, settings, computer, enabled && !sending && !pending, savingSettings, { savingSettings = it }) {
+                            if (commands != null) {
+                                ComposerListButton(MousseIcons.slash, "Commands and skills", commands.browsing != null,
+                                    { commands.toggleBrowsing() }, enabled = enabled && !sending && !pending)
+                            }
                         }
                     }
                 }
-            }
-        }
+            } else null,
+        )
     }
 }
 
-private enum class SendKind(val label: String) { Send("Send"), Queue("Queue message"), Retry("Retry"), Stop("Stop") }
+/** What the Files row says: what this chat takes, or why it takes nothing. */
+private fun filesDetail(policy: MobileFilePolicy?): String? = when {
+    policy == null -> "Checking what this computer takes…"
+    !policy.accepted -> policy.note
+    policy.extensions.isEmpty() -> "Any file, up to ${fileSize(policy.maxBytes.toLong())} together"
+    else -> "Documents, text, code and archives, up to ${fileSize(policy.maxBytes.toLong())} together"
+}
 
-/**
- * Desktop's round send button. Empty, it is a quiet neutral circle; once there is something to send it is the accent
- * gradient lit like desktop's (a sheen from the top, a light top edge, a dark bottom edge and a soft accent glow). Stop
- * is a neutral circle with the text colour's square.
- */
-@Composable
-private fun SendButton(kind: SendKind, ready: Boolean, busy: Boolean, onClick: () -> Unit) {
-    val c = Mousse.colors
-    val filled = ready && kind != SendKind.Stop
-    val gradient = sendBrush()
-    Box(
-        Modifier.size(MousseTokens.touch)
-            .clip(CircleShape)
-            .clickable(enabled = ready && !busy, role = Role.Button, onClickLabel = kind.label, onClick = onClick)
-            .semantics { contentDescription = kind.label },
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            Modifier.size(MousseTokens.sendButton)
-                .then(
-                    if (filled) Modifier.shadow(6.dp, CircleShape, ambientColor = c.sendGlow, spotColor = c.sendGlow)
-                        .drawBehind {
-                            drawCircle(gradient)
-                            drawCircle(Brush.verticalGradient(0f to c.sendSheen, 0.24f to c.sendSheenMid, 0.52f to Color.Transparent))
-                            val edge = 1.dp.toPx()
-                            // The inset light along the top and the shade along the bottom (--ui-specular-accent).
-                            drawArc(c.sendEdgeTop, 200f, 140f, false, Offset(edge / 2, edge / 2),
-                                Size(size.width - edge, size.height - edge), style = Stroke(edge))
-                            drawArc(c.sendEdgeBottom, 20f, 140f, false, Offset(edge / 2, edge / 2),
-                                Size(size.width - edge, size.height - edge), style = Stroke(edge))
-                        }
-                    else Modifier.clip(CircleShape).background(c.pressed),
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            when {
-                busy -> Spinner(16.dp, if (filled) c.onAccent else c.textSecondary)
-                else -> Icon(
-                    when (kind) {
-                        SendKind.Stop -> MousseIcons.stop
-                        SendKind.Retry -> MousseIcons.refresh
-                        else -> MousseIcons.send
-                    },
-                    when {
-                        filled -> c.onAccent
-                        kind == SendKind.Stop -> c.text
-                        else -> c.textMuted.fade(if (ready) 1f else 0.7f)
-                    },
-                    size = 19.dp, weight = 2.2f,
-                )
-            }
-        }
-    }
+internal fun fileSize(bytes: Long): String = when {
+    bytes >= 1024 * 1024 -> "%.1f MB".format(bytes / (1024.0 * 1024.0)).replace(".0 ", " ")
+    bytes >= 1024 -> "${bytes / 1024} KB"
+    else -> "$bytes bytes"
 }
 
 @Composable
-private fun PhotoChip(photo: MobilePhoto, removable: Boolean, remove: () -> Unit) {
-    val c = Mousse.colors
+private fun PhotoAttachment(photo: MobilePhoto, removable: Boolean, remove: () -> Unit) {
     var preview by remember(photo.path) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(photo.path) {
         preview = withContext(Dispatchers.IO) { decodeSampled(photo.path, 192) }
     }
-    Box(Modifier.size(64.dp)) {
-        Box(Modifier.padding(top = 6.dp, end = 6.dp).size(58.dp).clip(MousseShapes.control).background(c.sunken)
-            .semantics { contentDescription = photo.name }) {
-            preview?.let { Image(it.asImageBitmap(), null, Modifier.size(58.dp), contentScale = ContentScale.Crop) }
-        }
-        if (removable) {
-            Box(
-                Modifier.align(Alignment.TopEnd).size(24.dp).clip(CircleShape).background(c.elevated)
-                    .border(1.dp, c.lineStrong, CircleShape)
-                    .clickable(role = Role.Button, onClickLabel = "Remove ${photo.name}", onClick = remove)
-                    .semantics { contentDescription = "Remove ${photo.name}" },
-                contentAlignment = Alignment.Center,
-            ) { Icon(MousseIcons.close, c.text, size = 13.dp, weight = 2.4f) }
-        }
-    }
+    AttachmentChip(photo.name, removable, remove, picture = preview?.asImageBitmap())
 }
 
 private fun decodeSampled(path: String, target: Int): Bitmap? {
@@ -507,6 +526,11 @@ internal fun OutgoingMessage(row: MobileOutgoing, ownerTint: Boolean = false) {
                 Spacer(Modifier.width(6.dp))
                 Text(if (row.photos == 1u) "Photo" else "${row.photos} photos", style = Mousse.type.footnote, color = c.textSecondary)
             }
+            if (row.files > 0u) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = if (row.text.isNotEmpty() || row.photos > 0u) 6.dp else 0.dp)) {
+                Icon(MousseIcons.paperclip, c.textSecondary, size = 16.dp)
+                Spacer(Modifier.width(6.dp))
+                Text(if (row.files == 1u) "File" else "${row.files} files", style = Mousse.type.footnote, color = c.textSecondary)
+            }
         }
         Row(Modifier.padding(top = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             when (row.status) {
@@ -534,6 +558,77 @@ internal fun OutgoingMessage(row: MobileOutgoing, ownerTint: Boolean = false) {
 internal fun Modifier.wrapEnd(): Modifier = this.wrapContentWidth(Alignment.End)
 
 internal val OwnerBubbleShape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp, 18.dp, 5.dp, 18.dp)
+
+/**
+ * Copies a picked file into the app's cache for the message, refusing it first by what this chat takes (count, type,
+ * size), and again by its real size while copying when the picker didn't say.
+ */
+private fun copyFile(
+    context: Context,
+    uri: Uri,
+    policy: MobileFilePolicy,
+    picked: List<PickedFile>,
+    alongside: Int,
+): Pair<PickedFile?, String?> {
+    val resolver = context.contentResolver
+    var name = "File"
+    var size = -1L
+    try {
+        resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE), null, null, null)
+            ?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    cursor.getString(0)?.let { name = it }
+                    if (!cursor.isNull(1)) size = cursor.getLong(1)
+                }
+            }
+    } catch (_: RuntimeException) {
+        return null to "That file couldn’t be opened."
+    }
+    val count = (picked.size + alongside).toUInt()
+    val bytes = picked.sumOf { it.size }
+    // A size the picker doesn't know is checked after the copy instead.
+    if (size > 0) fileRefusal(policy, name, size.toULong(), count, bytes.toULong())?.let { return null to it }
+    val room = policy.maxBytes.toLong() - bytes
+    val folder = File(context.cacheDir, "picked-files").apply { mkdirs() }
+    val file = File.createTempFile("picked-file-", ".bin", folder)
+    return try {
+        var copied = 0L
+        requireNotNull(resolver.openInputStream(uri)).use { input ->
+            file.outputStream().use { output ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    copied += read
+                    // One byte past the room is enough to name the refusal.
+                    if (copied > room) break
+                    output.write(buffer, 0, read)
+                }
+            }
+        }
+        val refusal = fileRefusal(policy, name, copied.toULong(), count, bytes.toULong())
+        if (refusal != null) {
+            file.delete()
+            null to refusal
+        } else {
+            PickedFile(MobileFile(file.path, name), copied) to null
+        }
+    } catch (_: Exception) {
+        file.delete()
+        null to "That file couldn’t be opened."
+    }
+}
+
+/**
+ * Deletes picked photos and files a run of the app left behind (a send that never finished, an app closed mid-pick)
+ * once they are a day old.
+ */
+internal fun sweepPickedFiles(cache: File, now: Long = System.currentTimeMillis()) {
+    val dayAgo = now - 24 * 60 * 60 * 1000L
+    val left = listOf("picked-files", "camera").flatMap { File(cache, it).listFiles()?.toList().orEmpty() } +
+        cache.listFiles { file -> file.name.startsWith("picked-photo-") }.orEmpty()
+    left.filter { it.isFile && it.lastModified() < dayAgo }.forEach { it.delete() }
+}
 
 private fun copyPhoto(context: Context, uri: Uri): Pair<MobilePhoto?, String?> {
     val resolver = context.contentResolver
