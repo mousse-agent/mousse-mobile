@@ -96,7 +96,8 @@ internal fun quoteReply(title: String, picked: String): ReplyDraft {
 
 /**
  * Debug demo mode only: the message action a chat opens with, on its newest messages: `select` (one), `select2` (two),
- * `reply`, `quote` (a reply quoting picked words), `text` (Select text) or `speak` (the Read aloud bar, without a voice).
+ * `reply`, `quote` (a reply quoting picked words), `text` (Select text), `speak` (the Read aloud bar, without a voice) or
+ * `react` (the newest message that takes a reaction, selected, with its quick reactions).
  */
 internal val LocalMessageActionsStart = staticCompositionLocalOf<String?> { null }
 
@@ -107,6 +108,7 @@ internal fun DemoMessageActions(
     newest: List<ActionMessage>,
     selection: MessageSelection,
     voice: ReadAloud,
+    reactable: ActionMessage? = null,
     reply: (ActionMessage, String?) -> Unit,
 ) {
     val first = newest.firstOrNull()
@@ -119,6 +121,7 @@ internal fun DemoMessageActions(
             "quote" -> reply(first, first.text.lineSequence().firstOrNull { it.isNotBlank() }?.take(80))
             "text" -> selection.textOf = first.id
             "speak" -> voice.pretend(first.id, quoteLine(first.text))
+            "react" -> selection.ids.add((reactable ?: first).id)
         }
     }
 }

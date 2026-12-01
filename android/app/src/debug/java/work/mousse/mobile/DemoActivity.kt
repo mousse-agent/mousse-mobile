@@ -96,7 +96,7 @@ class DemoActivity : ComponentActivity() {
                 } else {
                     // studio/bot/b-plusie/<section> opens the bot's panel there; …/mini shows the browser's small window.
                     // …/actions/<state> opens a chat with its message actions under way (select, select2, reply, quote,
-                    // text, speak), on its newest messages.
+                    // text, speak, react), on its newest messages.
                     val actions = parts.getOrNull(4)?.takeIf { parts.getOrNull(3) == "actions" }
                     val panel = parts.getOrNull(3)?.takeIf { parts.getOrNull(1) == "bot" && actions == null }
                     CompositionLocalProvider(

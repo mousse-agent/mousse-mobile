@@ -14,6 +14,9 @@ pub use bot_browser::*;
 #[path = "bot_panel.rs"]
 mod bot_panel;
 pub use bot_panel::*;
+#[path = "bot_reactions.rs"]
+mod bot_reactions;
+pub use bot_reactions::*;
 mod lists;
 mod records;
 #[path = "thread_media.rs"]

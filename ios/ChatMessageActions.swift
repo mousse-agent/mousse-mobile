@@ -267,18 +267,18 @@ private struct MessageActionsStartKey: EnvironmentKey {
 
 extension EnvironmentValues {
     /// Debug demo mode only: the message action a chat opens with, on its newest messages: `select` (one), `select2`
-    /// (two), `reply`, `quote` (a reply quoting picked words), `text` (Select text) or `speak` (the Read aloud bar,
-    /// without a voice).
+    /// (two), `reply`, `quote` (a reply quoting picked words), `text` (Select text), `speak` (the Read aloud bar,
+    /// without a voice) or `react` (the newest message that takes a reaction, selected, with its quick reactions).
     var messageActionsStart: String? {
         get { self[MessageActionsStartKey.self] }
         set { self[MessageActionsStartKey.self] = newValue }
     }
 }
 
-/// Puts a chat in the demo's starting `state`; `newest` are its actionable messages, newest first. `reply` gets the
-/// message and, for `quote`, the words picked from it.
+/// Puts a chat in the demo's starting `state`; `newest` are its actionable messages, newest first, and `reactable` the
+/// newest that takes a reaction. `reply` gets the message and, for `quote`, the words picked from it.
 func startMessageActions(_ state: String?, newest: [ActionMessage], selection: MessageSelection, voice: ReadAloud,
-                         reply: (ActionMessage, String?) -> Void) {
+                         reactable: ActionMessage? = nil, reply: (ActionMessage, String?) -> Void) {
     guard let state, let first = newest.first else { return }
     switch state {
     case "select": selection.ids = [first.id]
@@ -287,6 +287,7 @@ func startMessageActions(_ state: String?, newest: [ActionMessage], selection: M
     case "quote": reply(first, String(firstLine(first.text).prefix(80)))
     case "text": selection.textOf = first.id
     case "speak": voice.pretend(id: first.id, title: quoteLine(text: first.text))
+    case "react": selection.ids = [(reactable ?? first).id]
     default: break
     }
 }

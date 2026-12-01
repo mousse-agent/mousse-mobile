@@ -248,12 +248,31 @@ pub(super) async fn exchange_on(
         header["method"].as_str(),
         Some("routed.orchestrator.send" | "bots.chat.send")
     ) && super::send::tracing();
-    let mut channel = Channel::open(connection, lane).await?;
+    let channel = Channel::open(connection, lane).await?;
     crate::perf::count_call();
     channel.send(header).await?;
     if trace_send {
         super::send::trace_event("call queued on live stream");
     }
+    answer(channel).await
+}
+
+/// A call's stream on `lane`, open before anything is sent on it: a write can tell "never left" from "may have left".
+pub(super) async fn open_lane(
+    lane: &str,
+    connection: &mousse_net_io::Connection,
+) -> Result<Channel, RpcError> {
+    Ok(Channel::open(connection, lane).await?)
+}
+
+/// Sends one call on a stream opened with [open_lane] and reads its answer.
+pub(super) async fn exchange_in(channel: Channel, header: Value) -> Result<Value, RpcError> {
+    crate::perf::count_call();
+    channel.send(header).await?;
+    answer(channel).await
+}
+
+async fn answer(mut channel: Channel) -> Result<Value, RpcError> {
     loop {
         if let Some(result) = reply(channel.read().await?)? {
             channel.finish();

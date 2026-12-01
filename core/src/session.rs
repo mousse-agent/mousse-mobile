@@ -380,6 +380,8 @@ impl MobileSessions {
             &computer,
         ))?;
         gone(crate::cache::forget(&computer))?;
+        // A reaction still on its way must not write the outbox folder back.
+        crate::app_session::forget_reactions(&self.identity.sandbox, &computer);
         gone(std::fs::remove_dir_all(crate::app_session::outbox_root(
             &self.identity.sandbox,
             &computer,

@@ -383,7 +383,14 @@ async fn read_bot_usage(
 ) -> Option<MobileTalkUsage> {
     let (send, mut updates) = watch::channel(MobileBotView::default());
     let (stop, stopped) = watch::channel(false);
-    let task = tokio::spawn(bots::run(sessions, computer, Some(bot), send, stopped));
+    let task = tokio::spawn(bots::run(
+        sessions,
+        computer,
+        Some(bot),
+        send,
+        stopped,
+        None,
+    ));
     let view = time::timeout(
         Duration::from_secs(12),
         updates.wait_for(|view| view.loaded || view.failure.is_some()),
@@ -576,6 +583,7 @@ fn watch_computer(
         None,
         bots_send,
         stopped,
+        None,
     ));
     let (mut lists_changes, mut bots_changes) = (lists.clone(), bots.clone());
     let (dirty, id) = (dirty.clone(), computer.to_owned());
