@@ -690,6 +690,8 @@ struct Relay {
     _running: mousse_relay::server::Running,
     path: PathBuf,
     route: String,
+    /// The same route, to rewrite its endpoint for an emulator.
+    parts: RelayRoute,
 }
 
 impl Drop for Relay {
@@ -785,16 +787,16 @@ async fn relay(
         }
     });
     let phone_side = shaper(running.local_addr, phone_link, wire).await;
-    let route = RelayRoute {
+    let parts = RelayRoute {
         endpoint: RelayEndpoint::parse(&phone_side.to_string()).unwrap(),
         relay: relay_id,
         handle,
-    }
-    .to_hint();
+    };
     Relay {
         _running: running,
         path,
-        route,
+        route: parts.to_hint(),
+        parts,
     }
 }
 
@@ -1336,6 +1338,136 @@ async fn serve_for_app(profile: Profile) {
     }
 }
 
+/// A direct listener for the emulator that can be shut, as a desktop that leaves the
+/// network: it stops listening and drops every connection through it.
+struct Door {
+    port: u16,
+    tasks: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>>,
+}
+
+impl Door {
+    async fn open(upstream: SocketAddr) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let tasks: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>> = Default::default();
+        let kept = tasks.clone();
+        let accept = tokio::spawn(async move {
+            while let Ok((mut client, _)) = listener.accept().await {
+                let pipe = tokio::spawn(async move {
+                    if let Ok(mut server) = TcpStream::connect(upstream).await {
+                        let _ = tokio::io::copy_bidirectional(&mut client, &mut server).await;
+                    }
+                });
+                kept.lock().unwrap().push(pipe);
+            }
+        });
+        tasks.lock().unwrap().push(accept);
+        Self { port, tasks }
+    }
+
+    fn shut(&self) {
+        for task in self.tasks.lock().unwrap().drain(..) {
+            task.abort();
+        }
+    }
+}
+
+/// `perf-link serve-upgrade`: the desktop for the app on an Android emulator, on a
+/// real relay (on the emulator's loopback through `adb reverse`) and a direct
+/// listener. Pair with the link and code it prints: that
+/// goes direct and enrolls the phone's relay key. Then the direct listener shuts and
+/// the phone is left with the relay, as one paired with "Your own relay". Type `on`
+/// to listen on a new port the phone does not know (it prints the `test-lan` extra
+/// to hand the app as if its browse found it) and `off` to shut it again.
+async fn serve_upgrade() {
+    let mut desktop = Desktop::start().await;
+    let lan = Profile {
+        name: "lan",
+        rtt: Duration::from_millis(2),
+        bits: 0,
+        loss: 0.0,
+        relay: false,
+    };
+    let relay = relay(&desktop, lan, lan, Arc::new(Wire::default())).await;
+    // The emulator reaches this computer's loopback as 10.0.2.2, a LAN address, where
+    // the phone never dials a relay. The relay stays on the emulator's own loopback
+    // through `adb reverse`; the direct listener is on 10.0.2.2.
+    let port = relay
+        .parts
+        .endpoint
+        .to_string()
+        .rsplit(':')
+        .next()
+        .unwrap()
+        .to_owned();
+    println!("first: adb reverse tcp:{port} tcp:{port}");
+    let hint = relay.route.clone();
+    let first = Door::open(desktop.address).await;
+    let created = desktop
+        .host
+        .invite(
+            InvitationKind::SendLink,
+            vec![format!("tcp://10.0.2.2:{}", first.port), hint],
+        )
+        .unwrap();
+    let (code, _) = desktop
+        .host
+        .invitation_code(&created.ticket.invitation)
+        .unwrap();
+    println!("link: mousse://pair?n=Desktop#{}", created.fragment);
+    println!("code: {}", code.as_str());
+    let allow = desktop.allow.subscribe();
+    tokio::spawn(async move {
+        while let Some(event) = desktop.events.recv().await {
+            if let HostEvent::ApprovalRequested(request) = event {
+                desktop.host.approve(&request).unwrap();
+                println!("approved a pairing");
+            }
+        }
+    });
+    let mut allow = allow;
+    let _ = allow.wait_for(|set| !set.callers.is_empty()).await;
+    sleep(Duration::from_secs(2)).await;
+    first.shut();
+    println!(
+        "relay key enrolled; direct listener 10.0.2.2:{} shut",
+        first.port
+    );
+    let mut lines = tokio::io::BufReader::new(tokio::io::stdin());
+    let mut door: Option<Door> = None;
+    loop {
+        let mut line = String::new();
+        if tokio::io::AsyncBufReadExt::read_line(&mut lines, &mut line)
+            .await
+            .unwrap_or(0)
+            == 0
+        {
+            sleep(Duration::from_secs(3600)).await;
+            continue;
+        }
+        match line.trim() {
+            "on" => {
+                if let Some(old) = door.take() {
+                    old.shut();
+                }
+                let opened = Door::open(desktop.address).await;
+                println!(
+                    "direct on: adb shell am start -n work.mousse.mobile/.MainActivity --es test-lan 10.0.2.2:{}",
+                    opened.port
+                );
+                door = Some(opened);
+            }
+            "off" => {
+                if let Some(old) = door.take() {
+                    old.shut();
+                    println!("direct off: 10.0.2.2:{} shut", old.port);
+                }
+            }
+            _ => println!("on | off"),
+        }
+    }
+}
+
 #[tokio::main(flavor = "multi_thread", worker_threads = 4)]
 async fn main() {
     let all = [
@@ -1369,6 +1501,10 @@ async fn main() {
         },
     ];
     let pick = std::env::var("PERF_LINKS").unwrap_or_else(|_| "lan,relay70,relay150".into());
+    if std::env::args().nth(1).as_deref() == Some("serve-upgrade") {
+        serve_upgrade().await;
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("serve") {
         let profile = all
             .iter()

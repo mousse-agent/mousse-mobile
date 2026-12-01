@@ -33,6 +33,8 @@ import uniffi.mousse_mobile_core.parseMousseLink
 class MainActivity : ComponentActivity() {
     private val identity by lazy { runCatching { openMobileIdentity(this) } }
     private var pairing: PairingScreenState? = null
+    private var sessions: MobileSessions? = null
+    private val lanBrowser by lazy { LanBrowser(this) }
     private var showingPairing by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -69,7 +71,12 @@ class MainActivity : ComponentActivity() {
         val sessions = activeIdentity?.let {
             runCatching { MobileSessions(it, Build.MODEL) }.getOrNull()
         }
-        sessions?.let { lifecycle.addObserver(SessionSignals(this, it)) }
+        sessions?.let {
+            runCatching { it.setLocalNetworkBrowser(lanBrowser) }
+            lifecycle.addObserver(SessionSignals(this, it))
+        }
+        this.sessions = sessions
+        testLan(intent)
         showingPairing = savedInstanceState?.getBoolean("showingPairing") == true
         pairing = screen
         // A link is used once: Android hands the first intent back when the app is recreated or opened from Recents.
@@ -88,6 +95,15 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         receiveLink(intent)
+        testLan(intent)
+    }
+
+    /** Debug builds only: `--es test-lan host:port` stands in for what a browse finds (the emulator hides multicast). */
+    private fun testLan(intent: Intent) {
+        if (!BuildConfig.DEBUG) return
+        val addresses = intent.getStringExtra("test-lan") ?: return
+        lanBrowser.testAddresses = addresses.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+        sessions?.lookForDirect()
     }
 
     override fun onDestroy() {

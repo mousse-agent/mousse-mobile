@@ -27,6 +27,22 @@ How the phone keeps opening things fast on a slow link, and how to measure it.
   and, 300 ms later, the relay. The first to connect is used. A route that
   times out (a saved LAN address on mobile data) no longer stops the relay from
   being tried. When the relay worked last, it starts at once.
+- **Relay to direct, and back.** The phone looks for its computers on the
+  Wi-Fi (`_mousse._tcp`, NSD on Android, Bonjour on iOS) when it connects,
+  after a network change and on probes while a computer is reached through
+  the relay: 1 s after connecting, then waits doubling to 5 minutes, within a
+  fifth either way, and again at once on return to the foreground. A browse
+  listens for 3 s at most, is reused for 60 s, and is skipped off Wi-Fi. A
+  direct path must pass the same pinned TLS handshake, authorization and app
+  hello as the relay. One on the same network replaces the relay at once; any
+  other must not be slower than the relay by more than 20 ms (best of 3
+  pings). Calls running on the relay finish there (up to 20 s) before it
+  closes, and streams reopen on the direct path from their cursors. If the
+  direct path ends, the relay is dialled at once; a direct path that ended
+  within a minute holds probes off for 1 minute, doubling up to 30. The route
+  that worked is saved, so the next start tries it first. Nothing probes in
+  the background. Connection and speed shows the path, when and why it last
+  changed, and why direct is not available.
 - **Background.** Connections stay open for 3 minutes after the app leaves the
   screen. On return the phone pings the connection (0.8 s) and replaces it if
   it does not answer. If the connection dropped while away, it reconnects at
@@ -87,6 +103,20 @@ emulator. It prints a pairing link and code, and allows every pairing:
 ~~~bash
 PERF_LINKS=direct70 cargo run --release --manifest-path tools/perf-link/Cargo.toml -- serve
 adb shell am start -a android.intent.action.VIEW -d '<link>' work.mousse.mobile
+~~~
+
+`serve-upgrade` runs the desktop on a real relay with a direct listener, for
+the relay-to-direct check on an emulator. Run the `adb reverse` line it prints
+first: the phone never dials a relay on a LAN address such as 10.0.2.2, so the
+relay is on the emulator's own loopback. Pair with its link and code: that
+goes direct and enrolls the relay key, then the direct listener shuts and the
+phone is left on the relay. Type `on` to listen on a new port the phone does
+not know, and run the `adb` line it prints: debug builds take `test-lan` as if
+the browse found it, since the emulator's NAT hides multicast. Type `off` to
+shut it again; the phone falls back to the relay.
+
+~~~bash
+cargo run --release --manifest-path tools/perf-link/Cargo.toml -- serve-upgrade
 ~~~
 
 The emulator and the harness don't show a real phone's radio, its carrier's

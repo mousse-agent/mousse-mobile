@@ -29,7 +29,9 @@ tokio = { version = "=1.54.1", features = ["macros", "rt-multi-thread", "sync", 
 zeroize = "=1.9.2"
 
 [dev-dependencies]
-tokio = { version = "=1.54.1", features = ["test-util"] }
+tokio = { version = "=1.54.1", features = ["test-util", "net"] }
+# A real relay for the relay-to-direct test (tests/direct_path.rs).
+mousse-relay = { git = "https://github.com/mousse-agent/mousse-net", tag = "v1.3.0" }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "=0.22.4"

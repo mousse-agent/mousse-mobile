@@ -58,6 +58,12 @@ is needed.
   Pair using its invitation, reopen the app and open a thread.
 - **Own relay:** Repeat with a self-hosted relay and its invitation. The
   computer should reconnect and the thread should open.
+- **Relay to direct:** Paired with the own relay's invitation, on the same
+  Wi-Fi as the computer, with Settings › Reach › Same Wi-Fi or network on at
+  the computer. Connection and speed should say Relay, then within a few
+  seconds Direct (same Wi-Fi) and "found the computer directly". Leave the
+  Wi-Fi: it should say Relay again at once and the thread should stay open.
+  With the computer's LAN switch off it should say why direct is not used.
 - **Mousse Plus relay:** Repeat with a host that has production Plus enabled
   and no other reachable route. The thread should open after a cold start.
   Production Plus still needs this check.

@@ -69,6 +69,19 @@ pub(crate) struct AppConnection {
     pub transport: Arc<Connection>,
     info: OnceCell<Value>,
     _hello: Hello,
+    /// App calls running on this connection now.
+    calls: tokio::sync::watch::Sender<usize>,
+}
+
+/// One app call running on a connection, until dropped.
+pub(crate) struct Busy(Arc<AppConnection>);
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        self.0
+            .calls
+            .send_modify(|calls| *calls = calls.saturating_sub(1));
+    }
 }
 
 impl AppConnection {
@@ -77,7 +90,20 @@ impl AppConnection {
             transport: Arc::new(transport),
             info: OnceCell::new(),
             _hello: hello,
+            calls: tokio::sync::watch::channel(0).0,
         }
+    }
+
+    /// Count a call on `connection` until the guard drops.
+    pub(crate) fn busy(connection: &Arc<Self>) -> Busy {
+        connection.calls.send_modify(|calls| *calls += 1);
+        Busy(connection.clone())
+    }
+
+    /// Wait until no call runs on this connection, for at most `within`.
+    pub(crate) async fn idle(&self, within: std::time::Duration) {
+        let mut calls = self.calls.subscribe();
+        let _ = tokio::time::timeout(within, calls.wait_for(|calls| *calls == 0)).await;
     }
 
     pub(crate) async fn info(&self) -> Result<&Value, rpc::RpcError> {

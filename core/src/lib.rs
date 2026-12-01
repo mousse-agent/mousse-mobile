@@ -1,5 +1,10 @@
 mod app_session;
 mod cache;
+mod direct;
+pub use direct::{
+    LocalNetworkBrowse, LocalNetworkBrowser, LocalNetworkOutcome, MobileDirectKind,
+    MobileDirectProblem,
+};
 mod perf;
 pub use perf::*;
 mod composer_text;

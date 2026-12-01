@@ -23,6 +23,8 @@ final class PairingDiscovery: NSObject, NetServiceDelegate {
     }
 
     func start() {
+        // This browse makes iOS ask for Local Network access; later browses for a direct path may run.
+        LanBrowser.asked = true
         browser.stateUpdateHandler = { [weak self] state in
             switch state {
             case .ready:

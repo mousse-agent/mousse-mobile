@@ -1,15 +1,18 @@
 use crate::{
     app_session::{AppConnection, Hello},
+    direct::{
+        self, direct_search, direct_wins, problem_of, LanFinder, LocalNetworkBrowser,
+        MobileDirectKind, MobileDirectProblem, Probes, RELAY_SWITCH_MARGIN,
+    },
     pairing::{hello, runtime},
-    routes::RelayState,
     CallFailure, CallFailureKind, ComputerStatus, ComputerStatusKind, MobileIdentity, PairingError,
 };
 use mousse_net_core::{identity::PublicKey, ErrorCode};
 use mousse_net_io::{
-    caller::{Caller, Search},
+    caller::Caller,
     pipe::{AddrPolicy, LocalRoute, Route},
     store::PeerRecord,
-    Connection, Limits, NetError, SystemClock,
+    CloseReason, Connection, Limits, NetError, Reached, RouteClass, SystemClock,
 };
 use std::{
     collections::BTreeMap,
@@ -95,6 +98,27 @@ pub struct MobileConnectionInfo {
     pub connect_ms: Option<u32>,
     /// Whether the last connect tried direct routes and none answered first.
     pub direct_failed: bool,
+    /// On a direct path: which kind.
+    pub direct_kind: Option<MobileDirectKind>,
+    /// When the path last changed (connected, moved to direct or back), in Unix ms.
+    pub changed_at_ms: Option<u64>,
+    /// Why the path last changed.
+    pub change: Option<MobilePathChange>,
+    /// Through the relay: why the phone is not on a direct path.
+    pub direct_problem: Option<MobileDirectProblem>,
+}
+
+/// Why the path to a computer last changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum MobilePathChange {
+    /// Connected.
+    Connected,
+    /// Connected again after the phone's network changed.
+    NetworkChanged,
+    /// Moved from the relay to a direct path that answered as this computer.
+    FoundDirect,
+    /// The direct path ended; back through the relay.
+    DirectLost,
 }
 
 #[derive(Clone)]
@@ -104,6 +128,10 @@ struct Link {
     path: Option<MobileConnectionPath>,
     connect_ms: Option<u32>,
     direct_failed: bool,
+    direct_kind: Option<MobileDirectKind>,
+    changed_at_ms: Option<u64>,
+    change: Option<MobilePathChange>,
+    direct_problem: Option<MobileDirectProblem>,
 }
 
 impl Link {
@@ -114,13 +142,26 @@ impl Link {
             path: None,
             connect_ms: None,
             direct_failed: false,
+            direct_kind: None,
+            changed_at_ms: None,
+            change: None,
+            direct_problem: None,
         }
     }
+}
+
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as u64)
 }
 
 struct Worker {
     record: PeerRecord,
     refresh: watch::Sender<()>,
+    /// Probe direct paths now: `false` on return to the foreground, `true` when the
+    /// person asked (which also lifts a flap hold-off).
+    kick: watch::Sender<bool>,
     link: watch::Sender<Link>,
 }
 
@@ -174,6 +215,12 @@ impl Book {
             true
         });
     }
+
+    /// The same statuses under a new revision: a path moved, so readers whose
+    /// streams ended with the old path open them again now.
+    fn nudge(&self) {
+        self.statuses.send_modify(|status| status.revision += 1);
+    }
 }
 
 /// Foreground-only, caller-only sessions to saved computers.
@@ -183,6 +230,7 @@ pub struct MobileSessions {
     caller: Arc<Caller>,
     name: String,
     book: Arc<Book>,
+    finder: Arc<LanFinder>,
 }
 
 #[uniffi::export]
@@ -211,6 +259,7 @@ impl MobileSessions {
                 }),
                 statuses,
             }),
+            finder: Arc::new(LanFinder::default()),
         });
         identity.remember_sessions(&sessions);
         crate::cache::open(&identity.sandbox);
@@ -232,18 +281,24 @@ impl MobileSessions {
             let identity = self.identity.clone();
             let caller = self.caller.clone();
             let name = self.name.clone();
+            let finder = self.finder.clone();
             runtime()?.spawn(async move {
                 let grace = BACKGROUND_GRACE_MS.load(std::sync::atomic::Ordering::Relaxed);
                 time::sleep(Duration::from_millis(grace)).await;
                 let Some(book) = book.upgrade() else { return };
                 let mut state = book.state.lock().unwrap();
                 if !state.foreground && state.background == trip {
-                    let _ = reconcile(&identity, &caller, &name, &book, &mut state);
+                    let _ = reconcile(&identity, &caller, &name, &finder, &book, &mut state);
                 }
             });
             return Ok(());
         }
         self.resume(&state)?;
+        // Back on screen: a computer still reached through the relay looks for a
+        // direct path again now.
+        for worker in state.workers.values() {
+            worker.kick.send_replace(false);
+        }
         if let Err(error) = self.reconcile(&mut state) {
             state.foreground = false;
             state.stop_all();
@@ -270,11 +325,29 @@ impl MobileSessions {
     }
 
     pub fn network_changed(&self) {
+        // What the last browse found was on the old network.
+        self.finder.forget();
         let state = self.book.state.lock().unwrap();
         if state.foreground {
             for worker in state.workers.values() {
                 worker.refresh.send_replace(());
             }
+        }
+    }
+
+    /// The app's browse for Mousse computers on the local network (NSD, Bonjour).
+    /// Without one, only saved direct addresses are tried.
+    pub fn set_local_network_browser(&self, browser: Box<dyn LocalNetworkBrowser>) {
+        self.finder.set_browser(Some(Arc::from(browser)));
+    }
+
+    /// Look for direct paths to every computer reached through the relay now, with
+    /// a fresh browse: the person asked, or allowed local network access.
+    pub fn look_for_direct(&self) {
+        self.finder.forget();
+        let state = self.book.state.lock().unwrap();
+        for worker in state.workers.values() {
+            worker.kick.send_replace(true);
         }
     }
 
@@ -367,6 +440,10 @@ impl MobileSessions {
                     path: link.path,
                     connect_ms: link.connect_ms,
                     direct_failed: link.direct_failed,
+                    direct_kind: link.direct_kind,
+                    changed_at_ms: link.changed_at_ms,
+                    change: link.change,
+                    direct_problem: link.direct_problem,
                 }
             })
             .collect()
@@ -390,7 +467,14 @@ impl Drop for MobileSessions {
 
 impl MobileSessions {
     fn reconcile(&self, state: &mut State) -> Result<(), PairingError> {
-        reconcile(&self.identity, &self.caller, &self.name, &self.book, state)
+        reconcile(
+            &self.identity,
+            &self.caller,
+            &self.name,
+            &self.finder,
+            &self.book,
+            state,
+        )
     }
 
     /// Measure the return from the background: a kept connection is checked with
@@ -531,6 +615,8 @@ impl MobileSessions {
         .await
         .map_err(|_| failed(CallFailureKind::Connecting))?
         .map_err(failed)?;
+        // Counted until it ends, so a path move waits for it before the old path closes.
+        let _busy = AppConnection::busy(&connection);
         let result = time::timeout(deadline, invoke(connection)).await;
         let kind = match result {
             Ok(Ok(value)) => return Ok(value),
@@ -538,10 +624,14 @@ impl MobileSessions {
             Err(_) => CallFailureKind::DidNotAnswer,
         };
         Err(failed(
+            // A write cut off on its way (its path dropped or was replaced) may
+            // have happened; it is never sent again on another path.
             if write
                 && matches!(
                     kind,
-                    CallFailureKind::Offline | CallFailureKind::DidNotAnswer
+                    CallFailureKind::Offline
+                        | CallFailureKind::DidNotAnswer
+                        | CallFailureKind::Connecting
                 )
             {
                 CallFailureKind::MayHaveHappened
@@ -556,6 +646,7 @@ fn reconcile(
     identity: &Arc<MobileIdentity>,
     caller: &Arc<Caller>,
     name: &str,
+    finder: &Arc<LanFinder>,
     book: &Arc<Book>,
     state: &mut State,
 ) -> Result<(), PairingError> {
@@ -578,6 +669,7 @@ fn reconcile(
             continue;
         }
         let (refresh, signal) = watch::channel(());
+        let (kick, kicks) = watch::channel(false);
         let initial = if state.foreground {
             ComputerStatusKind::Connecting
         } else {
@@ -586,13 +678,17 @@ fn reconcile(
         let (link, _) = watch::channel(Link::down(initial));
         if state.foreground {
             rt.spawn(run_peer(
-                caller.clone(),
-                identity.relay().clone(),
-                name.to_owned(),
-                record.clone(),
+                Peer {
+                    caller: caller.clone(),
+                    identity: identity.clone(),
+                    finder: finder.clone(),
+                    name: name.to_owned(),
+                    record: record.clone(),
+                    link: link.clone(),
+                    book: book.clone(),
+                },
                 signal,
-                link.clone(),
-                book.clone(),
+                kicks,
             ));
         }
         state.workers.insert(
@@ -600,6 +696,7 @@ fn reconcile(
             Worker {
                 record,
                 refresh,
+                kick,
                 link,
             },
         );
@@ -608,15 +705,16 @@ fn reconcile(
     Ok(())
 }
 
+/// Whether a saved record still describes the same computer. `last_route` is left
+/// out: the session itself notes there the direct route that worked.
 fn same_record(a: &PeerRecord, b: &PeerRecord) -> bool {
-    a.name == b.name
-        && a.routes == b.routes
-        && a.addresses == b.addresses
-        && a.last_route == b.last_route
+    a.name == b.name && a.routes == b.routes && a.addresses == b.addresses
 }
 
-fn candidates(record: &PeerRecord) -> Search {
-    let mut routes = Vec::new();
+/// The computer's saved direct candidates, in order: the direct route that worked
+/// last in this session, the last route saved, the owner's addresses, the ticket's.
+fn candidates(record: &PeerRecord, learned: Option<&LocalRoute>) -> Vec<LocalRoute> {
+    let mut routes: Vec<LocalRoute> = learned.into_iter().cloned().collect();
     for hint in record
         .last_route
         .iter()
@@ -631,7 +729,7 @@ fn candidates(record: &PeerRecord) -> Search {
             }
         }
     }
-    Search::of(routes)
+    routes
 }
 
 fn update(book: &Book, sender: &watch::Sender<Link>, link: Link) {
@@ -646,32 +744,105 @@ fn update(book: &Book, sender: &watch::Sender<Link>, link: Link) {
     }
 }
 
-async fn run_peer(
+/// Change the live link of a worker that still runs, without a status change.
+fn amend(book: &Book, sender: &watch::Sender<Link>, change: impl FnOnce(&mut Link) -> bool) {
+    let state = book.state.lock().unwrap();
+    if state
+        .workers
+        .values()
+        .any(|worker| worker.link.same_channel(sender))
+    {
+        sender.send_if_modified(change);
+    }
+}
+
+/// What one computer's worker needs.
+struct Peer {
     caller: Arc<Caller>,
-    relay: Arc<RelayState>,
+    identity: Arc<MobileIdentity>,
+    finder: Arc<LanFinder>,
     name: String,
     record: PeerRecord,
-    mut signal: watch::Receiver<()>,
     link: watch::Sender<Link>,
     book: Arc<Book>,
-) {
+}
+
+impl Peer {
+    fn foreground(&self) -> bool {
+        self.book.state.lock().unwrap().foreground
+    }
+
+    fn problem(&self, problem: MobileDirectProblem) {
+        amend(&self.book, &self.link, |link| {
+            if link.path != Some(MobileConnectionPath::Relay)
+                || link.direct_problem == Some(problem)
+            {
+                return false;
+            }
+            link.direct_problem = Some(problem);
+            true
+        });
+    }
+
+    /// Remember the direct route that reached the computer, so the next start tries
+    /// it first. The record is the engine's; only `last_route` changes.
+    fn note(&self, pin: &PublicKey, route: &LocalRoute) {
+        let (identity, pin, route) = (self.identity.clone(), *pin, route.uri());
+        // Written under the peers file's lock, off the runtime's threads.
+        tokio::task::spawn_blocking(move || {
+            let _ = identity.peers().note_route(&pin, route);
+        });
+    }
+}
+
+/// The connection a worker holds now.
+struct Live {
+    app: Arc<AppConnection>,
+    path: MobileConnectionPath,
+    since: time::Instant,
+}
+
+/// How a connection's time online ended.
+enum Ended {
+    /// The network changed or the worker stopped (`true`).
+    Wake(bool),
+    /// The connection closed.
+    Closed(CloseReason),
+}
+
+async fn run_peer(peer: Peer, mut signal: watch::Receiver<()>, mut kick: watch::Receiver<bool>) {
     use ComputerStatusKind::*;
-    let Ok(pin) = record.pin() else {
-        update(&book, &link, Link::down(Offline));
+    let (book, link) = (&peer.book, &peer.link);
+    let Ok(pin) = peer.record.pin() else {
+        update(book, link, Link::down(Offline));
         return;
     };
     let mut retry = Duration::from_secs(1);
     // The path that worked last, until the network changes.
     let mut last_path = None;
     let mut trying_since = time::Instant::now();
+    // The direct route that worked last in this session.
+    let mut learned: Option<LocalRoute> = None;
+    let mut probes = Probes::new(time::Instant::now());
+    let mut why = MobilePathChange::Connected;
+    // A direct path just ended: go back through the relay without the usual pause.
+    let mut at_once = false;
     loop {
         if signal.has_changed().is_err() {
             return;
         }
         signal.borrow_and_update();
-        update(&book, &link, Link::down(Connecting));
-        let timer = crate::perf::Timer::start("connect", &crate::perf::short(&record.identity));
+        if why == MobilePathChange::NetworkChanged {
+            // A hold earned on the last network does not carry over.
+            probes.clear_hold();
+        }
+        update(book, link, Link::down(Connecting));
+        let timer =
+            crate::perf::Timer::start("connect", &crate::perf::short(&peer.record.identity));
         let started = time::Instant::now();
+        // A direct path that keeps dropping is not dialled again before its hold
+        // ends, as long as the relay answers.
+        let held = probes.holding(started);
         let opened = tokio::select! {
             biased;
             wake = signal.changed() => {
@@ -679,68 +850,112 @@ async fn run_peer(
                 retry = Duration::from_secs(1);
                 last_path = None;
                 trying_since = time::Instant::now();
+                why = MobilePathChange::NetworkChanged;
                 continue;
             }
-            result = open(&caller, &relay, &record, pin, &name, last_path, &timer) => result,
+            result = open(&peer, pin, last_path, held, learned.as_ref(), &timer) => result,
         };
         let kind = match opened {
-            Ok((transport, hello, path, direct_failed)) => {
+            Ok(opened) => {
                 retry = Duration::from_secs(1);
-                last_path = Some(path);
+                last_path = Some(opened.path);
                 let connect_ms = started.elapsed().as_millis().min(u32::MAX as u128) as u32;
                 timer.mark("online");
                 drop(timer);
-                let app = Arc::new(AppConnection::new(transport, hello));
-                let connection = &app.transport;
+                if let Some(reached) = &opened.direct {
+                    learned = Some(reached.route.clone());
+                    peer.note(&pin, &reached.route);
+                }
+                let relayed = opened.path == MobileConnectionPath::Relay;
+                let now = time::Instant::now();
+                if relayed {
+                    probes.start(now);
+                }
+                let mut live = Live {
+                    app: Arc::new(AppConnection::new(opened.connection, opened.hello)),
+                    path: opened.path,
+                    since: now,
+                };
                 update(
-                    &book,
-                    &link,
+                    book,
+                    link,
                     Link {
                         kind: Online,
-                        connection: Some(app.clone()),
-                        path: Some(path),
+                        connection: Some(live.app.clone()),
+                        path: Some(opened.path),
                         connect_ms: Some(connect_ms),
-                        direct_failed,
+                        direct_failed: opened.direct_failed,
+                        direct_kind: opened
+                            .direct
+                            .as_ref()
+                            .map(|reached| MobileDirectKind::of(reached.class)),
+                        changed_at_ms: Some(unix_ms()),
+                        change: Some(why),
+                        direct_problem: relayed.then(|| {
+                            if probes.holding(now) {
+                                MobileDirectProblem::Unstable
+                            } else {
+                                MobileDirectProblem::Looking
+                            }
+                        }),
                     },
                 );
-                let reason = tokio::select! {
-                    biased;
-                    wake = signal.changed() => {
-                        connection.close(ErrorCode::Cancelled);
-                        update(&book, &link, Link::down(Connecting));
-                        if wake.is_err() { return; }
+                let ended = online(
+                    &peer,
+                    pin,
+                    &mut live,
+                    &mut signal,
+                    &mut kick,
+                    &mut probes,
+                    &mut learned,
+                )
+                .await;
+                trying_since = time::Instant::now();
+                match ended {
+                    Ended::Wake(stopped) => {
+                        if stopped {
+                            return;
+                        }
                         last_path = None;
-                        trying_since = time::Instant::now();
+                        why = MobilePathChange::NetworkChanged;
                         continue;
                     }
-                    reason = connection.closed() => reason,
-                    _ = relay.receive_manifests(connection) => connection.closed().await,
-                    _ = async {
-                        relay.exchange_key(connection).await;
-                        std::future::pending::<()>().await;
-                    } => unreachable!(),
-                };
-                trying_since = time::Instant::now();
-                CallFailureKind::from_net(&connection.closed_error(reason)).status()
+                    Ended::Closed(reason) => {
+                        why = MobilePathChange::Connected;
+                        if live.path == MobileConnectionPath::Direct {
+                            // Back through the relay at once, and do not come straight
+                            // back to a direct path that keeps dropping.
+                            probes.direct_ended(time::Instant::now(), live.since.elapsed());
+                            last_path = Some(MobileConnectionPath::Relay);
+                            why = MobilePathChange::DirectLost;
+                            at_once = true;
+                        }
+                        CallFailureKind::from_net(&live.app.transport.closed_error(reason)).status()
+                    }
+                }
             }
             Err(error) => error.status(),
         };
         // In the background, a dropped connection waits for the app to come back
         // (Android cuts the network of apps it has put aside) instead of retrying.
-        let foreground = book.state.lock().unwrap().foreground;
+        let foreground = peer.foreground();
         // Just back, or just dropped: keep trying quietly before saying offline.
         let quiet = foreground && kind == Offline && trying_since.elapsed() < OFFLINE_AFTER;
         update(
-            &book,
-            &link,
+            book,
+            link,
             Link::down(if quiet { Connecting } else { kind }),
         );
+        if std::mem::take(&mut at_once) && quiet {
+            continue;
+        }
         tokio::select! {
             wake = signal.changed() => {
                 if wake.is_err() { return; }
                 retry = Duration::from_secs(1);
                 last_path = None;
                 trying_since = time::Instant::now();
+                why = MobilePathChange::NetworkChanged;
             }
             _ = time::sleep(if quiet { QUIET_RETRY } else { retry }), if kind == Offline && foreground => {
                 if !quiet {
@@ -751,32 +966,290 @@ async fn run_peer(
     }
 }
 
+/// Keep `live` until it ends; meanwhile, through the relay, look for a direct path
+/// and move to it.
+async fn online(
+    peer: &Peer,
+    pin: PublicKey,
+    live: &mut Live,
+    signal: &mut watch::Receiver<()>,
+    kick: &mut watch::Receiver<bool>,
+    probes: &mut Probes,
+    learned: &mut Option<LocalRoute>,
+) -> Ended {
+    let relay = peer.identity.relay().clone();
+    // A kick from before this connection is served by the first probe.
+    kick.borrow_and_update();
+    loop {
+        let connection = live.app.transport.clone();
+        let relayed = live.path == MobileConnectionPath::Relay;
+        let moved = tokio::select! {
+            biased;
+            wake = signal.changed() => {
+                connection.close(ErrorCode::Cancelled);
+                update(&peer.book, &peer.link, Link::down(ComputerStatusKind::Connecting));
+                return Ended::Wake(wake.is_err());
+            }
+            reason = connection.closed() => return Ended::Closed(reason),
+            _ = async {
+                tokio::join!(relay.receive_manifests(&connection), relay.exchange_key(&connection));
+                std::future::pending::<()>().await;
+            } => unreachable!(),
+            moved = async {
+                if !relayed {
+                    return std::future::pending().await;
+                }
+                upgrade(peer, pin, &connection, kick, probes, learned.as_ref()).await
+            } => moved,
+        };
+        let (connection, hello, reached) = moved;
+        let app = Arc::new(AppConnection::new(connection, hello));
+        let old = std::mem::replace(&mut live.app, app.clone());
+        live.path = MobileConnectionPath::Direct;
+        live.since = time::Instant::now();
+        *learned = Some(reached.route.clone());
+        peer.note(&pin, &reached.route);
+        // New calls go to the direct path from now on.
+        amend(&peer.book, &peer.link, |link| {
+            link.connection = Some(app.clone());
+            link.path = Some(MobileConnectionPath::Direct);
+            link.direct_kind = Some(MobileDirectKind::of(reached.class));
+            link.direct_failed = false;
+            // The connect time shown was the relay's.
+            link.connect_ms = None;
+            link.changed_at_ms = Some(unix_ms());
+            link.change = Some(MobilePathChange::FoundDirect);
+            link.direct_problem = None;
+            true
+        });
+        tokio::spawn(hand_over(peer.caller.clone(), old, app, peer.book.clone()));
+    }
+}
+
+/// Calls that took the old path just before the move are counted after this.
+const HAND_OVER_SETTLE: Duration = Duration::from_millis(200);
+/// The longest a move waits for calls on the old path to finish. Calls still
+/// running then end with it: a read is read again, a write reports that it may
+/// have happened and is never sent twice.
+const HAND_OVER_MAX: Duration = Duration::from_secs(20);
+
+/// Finish a move from `old` to `new`: let the calls on `old` finish, then make `new`
+/// the computer's path; `old` closes with `PATH_REPLACED`, and readers whose streams
+/// ran on it open them again on `new` from their cursors.
+async fn hand_over(
+    caller: Arc<Caller>,
+    old: Arc<AppConnection>,
+    new: Arc<AppConnection>,
+    book: Arc<Book>,
+) {
+    let new_ended = tokio::select! {
+        _ = async {
+            time::sleep(HAND_OVER_SETTLE).await;
+            old.idle(HAND_OVER_MAX).await;
+        } => false,
+        _ = new.transport.closed() => true,
+    };
+    if new_ended || new.transport.is_closing() {
+        // The direct path ended during the move (it dropped, the network changed or
+        // the worker stopped): the worker connects again, and the relayed path,
+        // which no link holds any more, ends now rather than linger.
+        old.transport.close(ErrorCode::Cancelled);
+    } else if caller.is_reopening(&new.transport) {
+        let _ = caller.reopened(&new.transport);
+    } else {
+        old.transport.close(ErrorCode::PathReplaced);
+    }
+    book.nudge();
+}
+
+/// Probe the computer's direct paths on [`Probes`]' schedule until one can take
+/// over from the relayed `relayed`: live, authorized, the app hello done, a
+/// candidate path waiting for [`hand_over`].
+async fn upgrade(
+    peer: &Peer,
+    pin: PublicKey,
+    relayed: &Connection,
+    kick: &mut watch::Receiver<bool>,
+    probes: &mut Probes,
+    learned: Option<&LocalRoute>,
+) -> (Connection, Hello, Reached) {
+    let kicked = |kick: &mut watch::Receiver<bool>, probes: &mut Probes| {
+        if *kick.borrow_and_update() {
+            probes.clear_hold();
+        }
+        probes.kick(time::Instant::now());
+    };
+    loop {
+        tokio::select! {
+            _ = time::sleep_until(probes.due()) => {}
+            changed = kick.changed() => {
+                if changed.is_err() {
+                    std::future::pending::<()>().await;
+                }
+                kicked(kick, probes);
+                continue;
+            }
+        }
+        if !peer.foreground() {
+            // Nothing runs in the background: wait for the app to come back.
+            if kick.changed().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+            kicked(kick, probes);
+            continue;
+        }
+        let timer = crate::perf::Timer::start("direct", &crate::perf::short(&peer.record.identity));
+        match probe(peer, pin, relayed, learned, &timer).await {
+            Ok(found) => {
+                timer.note(match found.2.class {
+                    RouteClass::Lan => "same network",
+                    RouteClass::Tailnet => "tailnet",
+                    _ => "internet",
+                });
+                if !peer.foreground() {
+                    // The app left while this probe ran: nothing moves in the background.
+                    found.0.close(ErrorCode::Cancelled);
+                    timer.note("in the background");
+                    continue;
+                }
+                timer.mark("moving");
+                return found;
+            }
+            Err(Miss::Busy) => timer.note("busy"),
+            Err(Miss::Problem(problem)) => {
+                timer.note(match problem {
+                    MobileDirectProblem::NoAnswer => "no answer",
+                    MobileDirectProblem::RelayFaster => "relay faster",
+                    MobileDirectProblem::NoLocalNetwork => "not on wi-fi",
+                    MobileDirectProblem::PermissionNeeded => "not asked",
+                    MobileDirectProblem::PermissionDenied => "permission denied",
+                    _ => "no address",
+                });
+                peer.problem(problem);
+            }
+        }
+        probes.failed(time::Instant::now(), direct::spread());
+        if probes.holding(time::Instant::now()) {
+            peer.problem(MobileDirectProblem::Unstable);
+        }
+    }
+}
+
+/// Why one probe found nothing to move to.
+enum Miss {
+    /// A renewal or another candidate path is in progress: next time.
+    Busy,
+    Problem(MobileDirectProblem),
+}
+
+/// One probe: search the computer's direct paths, pinned to its identity, then the
+/// app hello on the path found. A path not on the same network must also not be
+/// slower than the relay.
+async fn probe(
+    peer: &Peer,
+    pin: PublicKey,
+    relayed: &Connection,
+    learned: Option<&LocalRoute>,
+    timer: &crate::perf::Timer,
+) -> Result<(Connection, Hello, Reached), Miss> {
+    let caller = &peer.caller;
+    let Some(_turn) = caller.try_path_turn(&pin) else {
+        return Err(Miss::Busy);
+    };
+    let policy = caller.addr_policy();
+    let (search, seen) = direct_search(candidates(&peer.record, learned), policy, &peer.finder);
+    let saved = !search.candidates.is_empty();
+    let searched = time::timeout(direct::PROBE_WITHIN, caller.search(search, pin)).await;
+    timer.mark("searched");
+    // A refusal from the computer reads as no answer too: the relayed path decides
+    // what this phone may do, and probes go on at their pace.
+    let missed = || Miss::Problem(problem_of(seen.outcome(), saved || seen.found_lan()));
+    let (connection, reached) = match searched {
+        Ok(Ok(found)) => found,
+        Ok(Err(_)) | Err(_) => return Err(missed()),
+    };
+    let hello = match hello::exchange(&connection, &peer.name).await {
+        Ok(hello) => hello,
+        Err(_) => {
+            connection.close(ErrorCode::Cancelled);
+            return Err(Miss::Problem(MobileDirectProblem::NoAnswer));
+        }
+    };
+    if reached.class != RouteClass::Lan {
+        let direct = round_trip(&connection).await;
+        let through = round_trip(relayed).await;
+        if !direct_wins(direct, through, RELAY_SWITCH_MARGIN) {
+            connection.close(ErrorCode::NoError);
+            return Err(Miss::Problem(MobileDirectProblem::RelayFaster));
+        }
+    }
+    Ok((connection, hello, reached))
+}
+
+/// The best of three pings on `connection`, or `None` if it did not answer.
+async fn round_trip(connection: &Connection) -> Option<Duration> {
+    let mut best: Option<Duration> = None;
+    for _ in 0..3 {
+        let start = time::Instant::now();
+        if !connection.ping(Duration::from_secs(1)).await {
+            return None;
+        }
+        let took = start.elapsed();
+        best = Some(best.map_or(took, |best| best.min(took)));
+    }
+    best
+}
+
 /// Search the computer's direct routes and, after a short head start, its relay
 /// at the same time; the first to connect is used. A direct route on the same
 /// network wins its head start; on mobile data, where saved LAN addresses never
 /// answer, the relay no longer waits for every direct try to time out. When the
 /// relay worked last and the network has not changed, it starts at once.
 async fn race(
-    caller: &Caller,
-    relay: &RelayState,
-    record: &PeerRecord,
+    peer: &Peer,
     pin: PublicKey,
     last: Option<MobileConnectionPath>,
+    held: bool,
+    learned: Option<&LocalRoute>,
     timer: &crate::perf::Timer,
-) -> Result<(Connection, MobileConnectionPath, bool), CallFailureKind> {
+) -> Result<(Opened, MobileConnectionPath, bool), CallFailureKind> {
+    let caller = &peer.caller;
+    if held {
+        // The direct path kept dropping: the relay alone first.
+        if let Ok(connection) = peer
+            .identity
+            .relay()
+            .reconnect(caller, pin, &peer.record.routes)
+            .await
+        {
+            timer.note("relay, direct held");
+            return Ok(((connection, None), MobileConnectionPath::Relay, false));
+        }
+    }
     let head_start = if last == Some(MobileConnectionPath::Relay) {
         Duration::ZERO
     } else {
         DIRECT_HEAD_START
     };
+    let (search, _) = direct_search(
+        candidates(&peer.record, learned),
+        caller.addr_policy(),
+        &peer.finder,
+    );
     first_path(
         async {
             caller
-                .search(candidates(record), pin)
+                .search(search, pin)
                 .await
-                .map(|(connection, _)| connection)
+                .map(|(connection, reached)| (connection, Some(reached)))
         },
-        relay.reconnect(caller, pin, &record.routes),
+        async {
+            peer.identity
+                .relay()
+                .reconnect(caller, pin, &peer.record.routes)
+                .await
+                .map(|connection| (connection, None))
+        },
         head_start,
         timer,
     )
@@ -851,31 +1324,51 @@ async fn first_path<C>(
     }
 }
 
+/// A connection up to the app hello, and how it was reached.
+type Opened = (Connection, Option<Reached>);
+
+struct OpenedPath {
+    connection: Connection,
+    hello: Hello,
+    path: MobileConnectionPath,
+    /// How a direct path was reached.
+    direct: Option<Reached>,
+    direct_failed: bool,
+}
+
 async fn open(
-    caller: &Caller,
-    relay: &RelayState,
-    record: &PeerRecord,
+    peer: &Peer,
     pin: PublicKey,
-    name: &str,
     last: Option<MobileConnectionPath>,
+    held: bool,
+    learned: Option<&LocalRoute>,
     timer: &crate::perf::Timer,
-) -> Result<(Connection, Hello, MobileConnectionPath, bool), CallFailureKind> {
-    let (connection, path, direct_failed) = race(caller, relay, record, pin, last, timer).await?;
+) -> Result<OpenedPath, CallFailureKind> {
+    let ((connection, direct), path, direct_failed) =
+        race(peer, pin, last, held, learned, timer).await?;
     timer.mark("secure");
-    let app_hello = hello::exchange(&connection, name)
-        .await
-        .map_err(|error| match error {
-            PairingError::NeedsUpdate => CallFailureKind::UpdateNeeded,
-            PairingError::NotAuthorized => CallFailureKind::AccessDenied,
-            PairingError::Busy => CallFailureKind::Busy,
-            _ => CallFailureKind::Offline,
-        })?;
+    let app_hello =
+        hello::exchange(&connection, &peer.name)
+            .await
+            .map_err(|error| match error {
+                PairingError::NeedsUpdate => CallFailureKind::UpdateNeeded,
+                PairingError::NotAuthorized => CallFailureKind::AccessDenied,
+                PairingError::Busy => CallFailureKind::Busy,
+                _ => CallFailureKind::Offline,
+            })?;
+    let caller = &peer.caller;
     if caller.is_reopening(&connection) {
         caller
             .reopened(&connection)
             .map_err(|error| CallFailureKind::from_net(&error))?;
     }
-    Ok((connection, app_hello, path, direct_failed))
+    Ok(OpenedPath {
+        connection,
+        hello: app_hello,
+        path,
+        direct,
+        direct_failed,
+    })
 }
 
 #[cfg(test)]
