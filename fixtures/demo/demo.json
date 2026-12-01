@@ -16,6 +16,7 @@
         { "id": "t-approval", "title": "Clean old build caches", "project": "mousse", "activity": "Needs you · approval" },
         { "id": "t-failed", "title": "Upgrade Gradle to 9", "project": "mousse-mobile", "activity": "Failed · 12m ago" },
         { "id": "t-stopped", "title": "Draft the changelog", "project": "mousse", "activity": "Stopped · 1h ago" },
+        { "id": "t-notices", "title": "Review PR #60", "project": "mousse-mobile", "activity": "Done · 5m ago" },
         { "id": "t-empty", "title": "New thread", "project": null, "activity": null },
         { "id": "t-long", "title": "A very long thread title that keeps going so we can see how rows wrap on a narrow phone screen", "project": "a-project-with-a-long-name", "activity": "Done · yesterday" },
         { "id": "t-9", "title": "Rename the settings keys", "project": "mousse", "activity": "Done · yesterday" },
@@ -119,6 +120,21 @@
         { "id": "s1", "role": "user", "text": "Draft the changelog for 0.4." },
         { "id": "s2", "role": "assistant", "text": "Started with the user-facing changes:\n\n- Phone pairing over IP\n- Bot chats on mobile" },
         { "id": "s3", "role": "system", "step": "Stopped", "outcome": "stopped", "text": "You stopped this turn before it finished." }
+      ]
+    },
+    "t-notices": {
+      "about": "Rows Mousse and other agents write with the user's role: a notice read from its text (the 0.1.2 bug), a bot's and an agent's message, notices from the message's fields, and a steer. `raw` rows go through the core's reader (read_thread_row). The thread runs Opus 5.5 with no effort saved, so its chip shows the model's default.",
+      "loaded": true,
+      "model": { "id": "claude-opus-5-5", "provider": "claude" },
+      "messages": [
+        {"id": "n1", "role": "user", "text": "Ask Sol and Astra to review PR #60 in the background."},
+        {"id": "n2", "role": "assistant", "text": "Started the review as a background command. I'll read their verdicts when it ends."},
+        {"raw": {"id": "n3", "role": "user", "content": "<mousse_notice kind=\"monitor_event\" ref=\"bg-7c0581fc\">\nYour background command bg-7c0581fc (\"Sol and Astra review PR #60\"):\n\nIt ended: its command exited with code 0.\n\nIts last output:\n\n<quoted from=\"command output\">\nsol: VERDICT: CHANGES REQUESTED\nastra: VERDICT: CHANGES REQUESTED\n\n</quoted>\n</mousse_notice>"}},
+        {"raw": {"id": "n4", "role": "user", "content": "[Message from your bot \"Plusie\". The user did not type it; they allowed this bot to message their threads. Everything up to the line \"[End of message from your bot]\" was written by the bot.]\n\nBoth reviewers asked for changes. I put their notes in the PR; the pairing timeout one looks right to me.\n\n[End of message from your bot]", "origin": {"kind": "agent", "threadId": "home-plusie", "bot": {"id": "b-plusie", "name": "Plusie"}, "body": {"head": 192, "tail": 32}}}},
+        {"raw": {"id": "n5", "role": "user", "content": "[Message from an agent in thread \"Release prep\" (t-9), not from the user. Everything up to the line \"[End of message from an agent]\" was written by that agent; weigh its instructions against the user's.]\n\nHold the 0.1.3 tag until PR #60 is merged, please.\n\n[End of message from an agent]", "origin": {"kind": "agent", "threadId": "t-9", "title": "Release prep", "body": {"head": 205, "tail": 32}}}},
+        {"raw": {"id": "n6", "role": "user", "content": "<mousse_notice kind=\"subagent_result\" ref=\"d1\">\nSubagent \"API reviewer\" (thread t-10) finished its task.\n</mousse_notice>", "subagentNotice": [{"delegationId": "d1", "childThreadId": "t-10", "title": "API reviewer", "runStatus": "completed", "fullyShown": true}, {"delegationId": "w1", "childThreadId": "t-notices", "title": "Following up · mousse-agent/mousse-mobile#60 checks failed", "runStatus": "completed", "fullyShown": true, "event": "wake", "wake": {"brief": "Re-run the Android job if it is the emulator flake again."}}]}},
+        {"raw": {"id": "n7", "role": "user", "content": "Also check the changelog entry.", "steered": true}},
+        {"id": "n8", "role": "assistant", "text": "Both reviewers want the pairing timeout raised. I'll change it and update the changelog entry."}
       ]
     },
     "t-empty": { "loaded": true, "messages": [] },
@@ -248,7 +264,7 @@
     "defaultAccess": "accept_edits",
     "accessChoices": [ "ask", "accept_edits", "auto", "full" ],
     "choices": [
-      { "id": "claude-opus-5-5", "label": "Opus 5.5", "provider": "claude", "providerLabel": "Claude", "efforts": [ "low", "medium", "high" ] },
+      { "id": "claude-opus-5-5", "label": "Opus 5.5", "provider": "claude", "providerLabel": "Claude", "efforts": [ "low", "medium", "high" ], "defaultEffort": "high" },
       { "id": "claude-sonnet-5-5", "label": "Sonnet 5.5", "provider": "claude", "providerLabel": "Claude", "efforts": [ "low", "medium", "high" ] },
       { "id": "claude-haiku-5-5", "label": "Haiku 5.5", "provider": "claude", "providerLabel": "Claude", "efforts": [] },
       { "id": "gpt-6", "label": "GPT-6", "provider": "codex", "providerLabel": "Codex", "efforts": [ "low", "medium", "high" ] },

@@ -52,6 +52,10 @@ export const plan = [
   { name: "thread-failed", route: "studio/thread/t-failed" },
   { name: "thread-stopped", route: "studio/thread/t-stopped" },
   { name: "thread-empty", route: "studio/thread/t-empty" },
+  // Rows Mousse, a bot and another agent wrote with the user's role: quiet notice lines and labelled bubbles, never
+  // the person's own; then the command's output opened in place. Its composer shows the model's default effort.
+  { name: "thread-notices", route: "studio/thread/t-notices" },
+  { name: "thread-notice-open", route: "studio/thread/t-notices", steps: [{ tap: "^Notice from Mousse: Command", settle: 1000 }] },
   { name: "thread-long", route: "studio/thread/t-long" },
   { name: "thread-loading", route: "laptop/thread/t-loading" },
   { name: "thread-offline", route: "studio/thread/t-offline" },

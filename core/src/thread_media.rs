@@ -178,10 +178,16 @@ impl MobileThreadMedia {
             .as_array()?
             .iter()
             .find(|row| row["id"] == message)?;
-        row["thinking"]["content"]
+        let text = row["thinking"]["content"]
             .as_str()
-            .or_else(|| row["content"].as_str())
-            .map(str::to_owned)
+            .or_else(|| row["content"].as_str())?;
+        // An agent's message shows its words without Mousse's header, here as in the transcript.
+        if row["role"] == "user" {
+            if let Some(words) = super::notice::read(row, text).text {
+                return Some(words);
+            }
+        }
+        Some(text.to_owned())
     }
 
     async fn read_image(&self, message: &str, item: MobileMedia) -> Result<Vec<u8>, &'static str> {

@@ -432,3 +432,28 @@ fn a_thread_too_large_to_save_whole_keeps_only_its_newest_rows_and_no_position()
     // Older rows are read from the computer before paging back.
     assert_eq!(shown.live.before.as_deref(), Some(""));
 }
+
+#[test]
+fn a_notice_with_the_users_role_is_read_as_mousses_not_the_persons() {
+    let content = "<mousse_notice kind=\"monitor_event\" ref=\"bg-1\">
+Your background command bg-1 (\"Build\"):
+
+It ended: its command exited with code 0.
+</mousse_notice>";
+    let row =
+        message(&json!({"id": "n", "role": "user", "content": content, "steered": true})).unwrap();
+    assert_eq!(row.notice.unwrap().lines[0].name, "Command “Build”");
+    assert!(row.steered && row.sender.is_none());
+    assert!(!row.text.contains("<mousse_notice"));
+    // A reply that quotes a notice is still the agent's reply.
+    let reply = message(&json!({"id": "a", "role": "assistant", "content": content})).unwrap();
+    assert!(reply.notice.is_none() && reply.text == content);
+}
+
+#[test]
+fn rows_cached_before_notices_still_read() {
+    let old = json!({"id": "1", "role": "user", "step": null, "text": "hi", "attachments": false, "shortened": false,
+        "media": [], "hidden": false, "send_keys": [], "outcome": null});
+    let row: MobileMessage = serde_json::from_value(old).unwrap();
+    assert!(row.notice.is_none() && row.sender.is_none() && !row.steered);
+}

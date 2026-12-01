@@ -26,6 +26,9 @@ pub use workspace::*;
 #[path = "terminal.rs"]
 mod terminal;
 pub use terminal::*;
+#[path = "notice.rs"]
+mod notice;
+pub use notice::*;
 #[path = "thread.rs"]
 mod thread;
 #[path = "thread_actions.rs"]

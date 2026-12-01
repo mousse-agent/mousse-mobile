@@ -134,7 +134,9 @@ final class DemoWorld: @unchecked Sendable {
             messages: value.objects("messages").map(Self.message),
             working: value.flag("working"), runId: value.text("runId"),
             requests: value.objects("requests").map(Self.request),
-            settingsRevision: 1, model: nil, access: nil,
+            settingsRevision: 1, model: value.object("model").map {
+                MobileModelSelection(id: $0.text("id") ?? "", provider: $0.text("provider"), instance: nil, effort: $0.text("effort"))
+            }, access: nil,
             hasEarlier: value.flag("hasEarlier"), viewingHistory: false,
             failure: value.text("failure").map(Self.failureKind), reason: value.text("reason")
         )) { $0.revision }
@@ -178,7 +180,8 @@ final class DemoWorld: @unchecked Sendable {
             revision: "m1",
             choices: value.objects("choices").map {
                 MobileModel(id: $0.text("id") ?? "", label: $0.text("label") ?? "", provider: $0.text("provider") ?? "",
-                            providerLabel: $0.text("providerLabel") ?? "", instance: nil, efforts: $0.strings("efforts"))
+                            providerLabel: $0.text("providerLabel") ?? "", instance: nil, efforts: $0.strings("efforts"),
+                            defaultEffort: $0.text("defaultEffort"))
             },
             canSetModel: value.flag("canSetModel"),
             defaultModel: MobileModelSelection(id: fallback.text("id") ?? "", provider: fallback.text("provider"), instance: nil, effort: fallback.text("effort")),
@@ -224,7 +227,12 @@ final class DemoWorld: @unchecked Sendable {
     }
 
     static func message(_ value: JSON) -> MobileMessage {
-        MobileMessage(id: value.text("id") ?? "", role: value.text("role") ?? "assistant", step: value.text("step"),
+        // A `raw` row is stored as the computer stores it and read by the core, as a real thread reads it.
+        if let raw = value.object("raw"), let bytes = try? JSONSerialization.data(withJSONObject: raw),
+           let json = String(data: bytes, encoding: .utf8), let row = readThreadRow(json: json) {
+            return row
+        }
+        return MobileMessage(id: value.text("id") ?? "", role: value.text("role") ?? "assistant", step: value.text("step"),
                       text: value.text("text") ?? "", attachments: false, shortened: value.flag("shortened"),
                       media: value.objects("media").map { MobileMedia(name: $0.text("name") ?? "", index: ($0["index"] as? Int).map(UInt32.init), source: nil) },
                       hidden: false, sendKeys: [], outcome: Self.outcome(value.text("outcome")))

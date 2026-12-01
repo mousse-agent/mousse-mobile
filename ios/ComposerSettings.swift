@@ -50,7 +50,10 @@ struct ComposerSettings: View {
                 settingButton(.model, modelName, icon: mark, tint: MousseColor.text)
                     .layoutPriority(-1)
                 if showEffort {
-                    settingButton(.effort, selection?.effort.map { $0.capitalized }, icon: effortIcon(selection?.effort)).fixedSize()
+                    // With none saved, the level the model runs at, as desktop's chip says it (`composer_effort` in the core).
+                    settingButton(.effort, composerEffort(saved: selection?.effort, efforts: model?.efforts ?? [],
+                                                          defaultEffort: model?.defaultEffort),
+                                  icon: effortIcon(selection?.effort)).fixedSize()
                 }
                 settingButton(.access, access.map(accessLabel), shown: access.map(shortAccessLabel),
                               icon: accessIcon(access), tint: access == "full" ? MousseColor.warning : MousseColor.textSecondary)

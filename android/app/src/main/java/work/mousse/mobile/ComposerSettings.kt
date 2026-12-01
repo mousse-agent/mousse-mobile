@@ -119,7 +119,8 @@ internal fun ComposerSettings(
     }
 
     // Effort is left out only when the model is known to have no effort choices and none is saved.
-    val effort = selection?.effort?.replaceFirstChar { it.uppercase() }
+    // With none saved, the level the model runs at, as desktop's chip says it (`composer_effort` in the core).
+    val effort = composerEffort(selection?.effort, model?.efforts.orEmpty(), model?.defaultEffort)
     val showEffort = effort != null || model == null || model.efforts.isNotEmpty()
     Column(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, bottom = 2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {

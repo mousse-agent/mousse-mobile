@@ -114,6 +114,18 @@ pub struct MobileMessage {
     /// How the turn ended, on the line Mousse writes when it stopped, was
     /// interrupted or failed. `step` then holds the desktop's title for it.
     pub outcome: Option<MobileTurnEnd>,
+    /// A notice from Mousse that came with the user's role (`notice.rs`): drawn as a quiet row, never as the person's.
+    #[serde(default)]
+    #[uniffi(default)]
+    pub notice: Option<super::MobileNotice>,
+    /// Another agent or one of the owner's bots wrote it into the thread; `text` holds its words only.
+    #[serde(default)]
+    #[uniffi(default)]
+    pub sender: Option<super::MobileSender>,
+    /// The person sent it into a turn that was already running (desktop's "Steer").
+    #[serde(default)]
+    #[uniffi(default)]
+    pub steered: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
@@ -373,6 +385,12 @@ fn message(value: &Value) -> Result<MobileMessage, RpcError> {
             .or_else(|| value["content"].as_str())
             .unwrap_or_default(),
     };
+    let reading = if value["role"] == "user" && step.is_none() {
+        super::notice::read(value, text)
+    } else {
+        super::notice::Reading::default()
+    };
+    let text = reading.text.as_deref().unwrap_or(text);
     let mut display = limited(text, TEXT_BYTES);
     if display.len() < text.len() {
         display.push_str("\n[Message shortened on this phone]");
@@ -391,9 +409,21 @@ fn message(value: &Value) -> Result<MobileMessage, RpcError> {
         shortened: text.len() > TEXT_BYTES,
         media: super::thread_media::media(value, text),
         send_keys: super::send::conversation_send_keys(value),
-        hidden: value["hidden"] == true || !value["launchedThread"].is_null(),
+        hidden: value["hidden"] == true || !value["launchedThread"].is_null() || reading.hidden,
         outcome: ended.map(|(end, _, _)| end),
+        notice: reading.notice,
+        sender: reading.sender,
+        steered: value["steered"] == true,
     })
+}
+
+/// One row as the computer stores it, read as the thread shows it. The debug build's demo transcripts use it, so they
+/// show notices and agents' messages through the same reading as a real thread.
+#[uniffi::export]
+pub fn read_thread_row(json: String) -> Option<MobileMessage> {
+    serde_json::from_str::<Value>(&json)
+        .ok()
+        .and_then(|value| message(&value).ok())
 }
 
 #[derive(Clone, Default)]

@@ -80,8 +80,13 @@ struct ThreadView: View {
                                 StepGroup(key: entry.id, rows: rows, open: $openSteps,
                                           live: state.working && entry.id == list.last?.id)
                             case let .message(row, index):
-                                messageRow(row, index: index, rows: state.messages, streaming: row.id == streaming)
-                                    .onAppear { if !row.sendKeys.isEmpty { sendTrace("host row appeared") } }
+                                // A notice from Mousse is never drawn as the person's own message (ThreadNotices.swift).
+                                if let notice = row.notice {
+                                    NoticeRow(notice: notice)
+                                } else {
+                                    messageRow(row, index: index, rows: state.messages, streaming: row.id == streaming)
+                                        .onAppear { if !row.sendKeys.isEmpty { sendTrace("host row appeared") } }
+                                }
                             }
                         }
                         .plainRow()
@@ -242,10 +247,11 @@ struct ThreadView: View {
         switch row.role {
         case "user":
             VStack(alignment: .trailing, spacing: 6) {
-                if !text.isEmpty {
-                    Text(text).font(MousseType.body).foregroundStyle(MousseColor.text).textSelection(.enabled)
-                        .padding(.horizontal, 14).padding(.vertical, 10)
-                        .background(MousseColor.bubble, in: RoundedRectangle(cornerRadius: MousseTokens.radiusBubble, style: .continuous))
+                if row.steered { SteerLabel() }
+                if !text.isEmpty || row.sender != nil {
+                    SentBubble(sender: row.sender) {
+                        Text(text).font(MousseType.body).foregroundStyle(MousseColor.text).textSelection(.enabled)
+                    }
                 }
                 details(row, index: index, rows: rows)
             }
