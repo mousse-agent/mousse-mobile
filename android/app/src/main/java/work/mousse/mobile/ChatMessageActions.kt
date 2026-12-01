@@ -136,6 +136,8 @@ internal class ReadAloud(context: Context) {
         private set
     private val main = Handler(Looper.getMainLooper())
     private var ready = false
+    /** The voice finished starting, well or not: a failed start fails every later [speak] at once. */
+    private var started = false
     private var paragraphs: List<String> = emptyList()
     private var next = 0
     private var waiting: (() -> Unit)? = null
@@ -143,8 +145,10 @@ internal class ReadAloud(context: Context) {
     private val voice: TextToSpeech = TextToSpeech(context.applicationContext) { status ->
         main.post {
             ready = status == TextToSpeech.SUCCESS
+            started = true
             if (ready) waiting?.invoke() else unavailable?.invoke()
             waiting = null
+            unavailable = null
         }
     }
 
@@ -175,6 +179,11 @@ internal class ReadAloud(context: Context) {
         next = 0
         if (paragraphs.isEmpty()) {
             speaking = null
+            return
+        }
+        if (started && !ready) {
+            speaking = null
+            failed()
             return
         }
         speaking = Speaking(id, title, paused = false)
@@ -288,6 +297,8 @@ internal fun MessageSelectionBar(
         })
         addAll(more)
     }
+    // Copy, Read aloud and Share end the selection once their words are in: ending it first would take this bar, and
+    // the scope reading a shortened row's full text, away before the text arrives.
     SelectionBar(selection.ids.size, ::done, overflow = overflow) {
         if (one != null && reply != null) IconButton(MousseIcons.reply, "Reply", {
             reply(one)
@@ -295,26 +306,37 @@ internal fun MessageSelectionBar(
         }, tint = tint)
         IconButton(MousseIcons.copy, "Copy", {
             scope.launch {
-                copyToClipboard(context, wordsOf(picked))
-                // Android 13 and later show their own note for a copy.
-                if (android.os.Build.VERSION.SDK_INT < 33) {
-                    android.widget.Toast.makeText(context, if (picked.size == 1) "Message copied" else "Messages copied", android.widget.Toast.LENGTH_SHORT).show()
+                try {
+                    copyToClipboard(context, wordsOf(picked))
+                    // Android 13 and later show their own note for a copy.
+                    if (android.os.Build.VERSION.SDK_INT < 33) {
+                        android.widget.Toast.makeText(context, if (picked.size == 1) "Message copied" else "Messages copied", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                } finally {
+                    done()
                 }
             }
-            done()
         }, tint = tint, enabled = picked.isNotEmpty())
         if (one != null) IconButton(MousseIcons.speaker, "Read aloud", {
             scope.launch {
-                val words = one.fullText?.invoke() ?: one.text
-                voice.speak(one.id, titleOf(one), words) {
-                    android.widget.Toast.makeText(context, "This phone has no voice to read with.", android.widget.Toast.LENGTH_SHORT).show()
+                try {
+                    val words = one.fullText?.invoke() ?: one.text
+                    voice.speak(one.id, titleOf(one), words) {
+                        android.widget.Toast.makeText(context, "This phone has no voice to read with.", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                } finally {
+                    done()
                 }
             }
-            done()
         }, tint = tint)
         IconButton(MousseIcons.share, "Share", {
-            scope.launch { shareText(context, wordsOf(picked)) }
-            done()
+            scope.launch {
+                try {
+                    shareText(context, wordsOf(picked))
+                } finally {
+                    done()
+                }
+            }
         }, tint = tint, enabled = picked.isNotEmpty())
     }
 }
