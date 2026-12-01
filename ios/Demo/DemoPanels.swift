@@ -54,7 +54,7 @@ final class DemoPanels: @unchecked Sendable {
 
     func messages(_ bot: String?) -> [MobileBotMessage] {
         (of(bot)?.objects("messages") ?? []).map {
-            MobileBotMessage(id: $0.text("id") ?? "", owner: $0.flag("owner"), text: $0.text("text") ?? "", placeholder: nil, sendKeys: [], card: nil)
+            MobileBotMessage(id: $0.text("id") ?? "", owner: $0.flag("owner"), text: $0.text("text") ?? "", placeholder: nil, media: [], sendKeys: [], card: nil)
         }
     }
 

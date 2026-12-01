@@ -159,7 +159,8 @@ final class DemoWorld: @unchecked Sendable {
             bots: bot.map { id in bots.filter { $0.id == id } } ?? bots,
             messages: chat.objects("messages").map {
                 MobileBotMessage(id: $0.text("id") ?? "", owner: $0.flag("owner"), text: $0.text("text") ?? "",
-                                 placeholder: $0.text("placeholder"), sendKeys: [], card: Self.card($0.object("card")))
+                                 placeholder: $0.text("placeholder"), media: Self.media($0.objects("media")), sendKeys: [],
+                                 card: Self.card($0.object("card")))
             } + panels.messages(bot),
             reply: nil, activity: chat.text("activity"), live: bot.flatMap { panels.live($0) }, failure: nil, reason: nil)
     }
@@ -203,6 +204,32 @@ final class DemoWorld: @unchecked Sendable {
         return try? Data(contentsOf: folder.appendingPathComponent(file))
     }
 
+    /// A fixture picture by where the message names it; anything else reads as missing, as a gone file does.
+    func picture(_ item: MobileMedia) async -> MobileImage {
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        for name in [item.path, item.source, item.name].compactMap({ $0 }) {
+            if let bytes = image(name) { return MobileImage(bytes: bytes, reason: nil) }
+        }
+        return MobileImage(bytes: Data(), reason: "File not found")
+    }
+
+    func botFile(_ path: String?) -> MobileFileInfo {
+        guard let path, let file = data.object("botFiles")?.object(path) else {
+            return MobileFileInfo(size: 0, mime: "", reason: "File not found")
+        }
+        return MobileFileInfo(size: (file["size"] as? NSNumber)?.uint64Value ?? 0, mime: file.text("mime") ?? "", reason: nil)
+    }
+
+    static func media(_ list: [JSON]) -> [MobileMedia] {
+        list.map {
+            let kinds: [String: MobileMediaKind] = ["file": .file, "link": .link]
+            let kind = kinds[$0.text("kind") ?? ""] ?? .picture
+            return MobileMedia(kind: kind, name: $0.text("name") ?? "", index: ($0["index"] as? Int).map(UInt32.init),
+                               source: $0.text("source"), path: $0.text("path"), url: $0.text("url"), mime: $0.text("mime"),
+                               size: ($0["size"] as? NSNumber)?.uint64Value, note: $0.text("note"))
+        }
+    }
+
     func files(_ path: String) -> [WorkspaceEntry]? {
         (data.object("files")?[path] as? [JSON])?.map {
             WorkspaceEntry(name: $0.text("name") ?? "", path: $0.text("path") ?? "", directory: $0.flag("directory"))
@@ -234,7 +261,7 @@ final class DemoWorld: @unchecked Sendable {
         }
         return MobileMessage(id: value.text("id") ?? "", role: value.text("role") ?? "assistant", step: value.text("step"),
                       text: value.text("text") ?? "", attachments: false, shortened: value.flag("shortened"),
-                      media: value.objects("media").map { MobileMedia(name: $0.text("name") ?? "", index: ($0["index"] as? Int).map(UInt32.init), source: nil) },
+                      media: media(value.objects("media")),
                       hidden: false, sendKeys: [], outcome: Self.outcome(value.text("outcome")))
     }
 
@@ -331,7 +358,7 @@ private final class DemoCore: CoreObjects, @unchecked Sendable {
             state.update {
                 $0.revision += 1
                 $0.activity = "\(name) is thinking…"
-                $0.messages.append(MobileBotMessage(id: "u-\(key)", owner: true, text: text, placeholder: nil, sendKeys: [key], card: nil))
+                $0.messages.append(MobileBotMessage(id: "u-\(key)", owner: true, text: text, placeholder: nil, media: [], sendKeys: [key], card: nil))
             }
             try? await Task.sleep(nanoseconds: 2_500_000_000)
             state.update {
@@ -339,11 +366,12 @@ private final class DemoCore: CoreObjects, @unchecked Sendable {
                 $0.activity = nil
                 $0.messages.append(MobileBotMessage(id: "b-\(key)", owner: false,
                                                     text: "Demo mode: I can't run anything, but this is where my answer would appear.",
-                                                    placeholder: nil, sendKeys: [], card: nil))
+                                                    placeholder: nil, media: [], sendKeys: [], card: nil))
             }
         }
     }
     override func media(_ sessions: MobileSessions, computer: String, thread: String) -> MobileThreadMedia { DemoMedia(world: world, thread: thread) }
+    override func botMedia(_ sessions: MobileSessions, computer: String, bot: String) -> MobileBotMedia { DemoBotMedia(world: world) }
     override func workspace(_ sessions: MobileSessions, computer: String, thread: String) -> MobileWorkspace { DemoWorkspace(world: world) }
     override func bots(_ sessions: MobileSessions, computer: String, bot: String?) throws -> MobileBots { DemoBots(world.chat(computer, bot: bot)) }
     override func threadStart(_ sessions: MobileSessions, computer: String) -> MobileThreadStart { DemoStart(world: world) }
@@ -497,8 +525,20 @@ private final class DemoMedia: MobileThreadMedia, @unchecked Sendable {
         world.fullText(thread: thread, message: message)
     }
     override func image(message: String, item: MobileMedia) async -> MobileImage {
-        guard let bytes = world.image(item.name) else { return MobileImage(bytes: Data(), reason: "Not in the demo data") }
-        return MobileImage(bytes: bytes, reason: nil)
+        await world.picture(item)
+    }
+}
+
+private final class DemoBotMedia: MobileBotMedia, @unchecked Sendable {
+    unowned let world: DemoWorld
+    init(world: DemoWorld) { self.world = world; super.init(noHandle: NoHandle()) }
+    required init(unsafeFromHandle handle: UInt64) { fatalError("demo only") }
+    override func image(item: MobileMedia) async -> MobileImage { await world.picture(item) }
+    override func info(item: MobileMedia) async -> MobileFileInfo { world.botFile(item.path) }
+    override func save(item: MobileMedia, to: String) async -> MobileFileInfo {
+        let info = world.botFile(item.path)
+        if info.reason == nil { try? Data("Demo file: \(item.name)".utf8).write(to: URL(fileURLWithPath: to)) }
+        return info
     }
 }
 

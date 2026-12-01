@@ -776,89 +776,6 @@ let threadPictures: NSCache<NSString, UIImage> = {
     return cache
 }()
 
-/// A picture in the transcript: a rounded thumbnail that opens full screen.
-struct ThreadPicture: View {
-    let media: MobileThreadMedia
-    let owner: String
-    let thread: String
-    let message: String
-    let item: MobileMedia
-    /// Called once the picture is drawn at its real size, so the transcript can keep its end in view.
-    var shown: () -> Void = {}
-    @State private var picture: UIImage?
-    @State private var reason: String?
-    @State private var retry = 0
-    @State private var viewing = false
-
-    private var key: String {
-        [owner, thread, message, item.index.map(String.init) ?? "", item.source ?? ""]
-            .map { "\($0.utf8.count):\($0)" }.joined()
-    }
-
-    var body: some View {
-        Group {
-            if item.index == nil && item.source == nil {
-                HStack(spacing: 8) {
-                    IconView(icon: MousseIcons.file, size: 18)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(item.name).font(MousseType.subhead).foregroundStyle(MousseColor.text)
-                        Text("Open this on the computer.").font(MousseType.footnote).foregroundStyle(MousseColor.textSecondary)
-                    }
-                }
-                .padding(12)
-                .background(MousseColor.sunken, in: RoundedRectangle(cornerRadius: MousseTokens.radiusControl, style: .continuous))
-            } else if let picture {
-                let ratio = min(2.4, max(0.5, picture.size.width / max(1, picture.size.height)))
-                Button { viewing = true } label: {
-                    Image(uiImage: picture).resizable().scaledToFill()
-                        .frame(width: ratio >= 1 ? 260 : 260 * ratio, height: ratio >= 1 ? 260 / ratio : 260)
-                        .clipShape(RoundedRectangle(cornerRadius: MousseTokens.radiusCard, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: MousseTokens.radiusCard, style: .continuous).stroke(MousseColor.line, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(item.name.isEmpty ? "Picture" : item.name)
-                .accessibilityHint("Opens the picture")
-                .fullScreenCover(isPresented: $viewing) {
-                    PictureViewer(picture: picture, name: item.name.isEmpty ? "Picture" : item.name) { viewing = false }
-                }
-            } else if let reason {
-                Button { retry += 1 } label: {
-                    HStack(spacing: 8) {
-                        IconView(icon: MousseIcons.refresh, size: 16)
-                        Text("Picture can’t load · \(reason)").font(MousseType.footnote).foregroundStyle(MousseColor.textSecondary)
-                    }
-                    .padding(12)
-                    .background(MousseColor.sunken, in: RoundedRectangle(cornerRadius: MousseTokens.radiusControl, style: .continuous))
-                }
-                .buttonStyle(.plain)
-            } else {
-                RoundedRectangle(cornerRadius: MousseTokens.radiusCard, style: .continuous).fill(MousseColor.skeleton)
-                    .frame(width: 180, height: 120)
-                    .accessibilityLabel("Loading picture…")
-            }
-        }
-        .task(id: "\(key)/\(retry)") {
-            guard item.index != nil || item.source != nil else { return }
-            if let cached = threadPictures.object(forKey: key as NSString) {
-                picture = cached
-                shown()
-                return
-            }
-            reason = nil
-            let reply = await media.image(message: message, item: item)
-            guard !Task.isCancelled else { return }
-            if let problem = reply.reason { reason = problem; return }
-            guard let image = cachePicture(reply.bytes, key: key) else {
-                reason = "Can’t be read"
-                return
-            }
-            picture = image
-            shown()
-        }
-        .onDisappear { if !viewing { picture = nil } }
-    }
-}
-
 func cachePicture(_ bytes: Data, key: String) -> UIImage? {
     guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
           let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
@@ -875,17 +792,24 @@ func cachePicture(_ bytes: Data, key: String) -> UIImage? {
 struct PictureViewer: View {
     let picture: UIImage
     let name: String
+    /// A sharper decode of the same picture (read from the phone's copy), swapped in when there is one.
+    var sharper: (() async -> UIImage?)? = nil
     let close: () -> Void
+    @State private var shown: UIImage?
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             Color.black.ignoresSafeArea()
-            ZoomableImage(image: picture).ignoresSafeArea().accessibilityLabel(name)
+            ZoomableImage(image: shown ?? picture).id(shown == nil ? 0 : 1).ignoresSafeArea().accessibilityLabel(name)
             HStack(spacing: 0) {
                 IconButton(icon: MousseIcons.close, label: "Close", color: .white, action: close)
                 Text(name).font(MousseType.subhead).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
             }
             .padding(.horizontal, 4)
+        }
+        .task {
+            guard let sharper, let better = await sharper(), better.size.width > picture.size.width else { return }
+            shown = better
         }
     }
 }

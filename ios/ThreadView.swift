@@ -316,9 +316,7 @@ struct ThreadView: View {
             }
         }
         if let media {
-            ForEach(Array(row.media.enumerated()), id: \.offset) { _, item in
-                ThreadPicture(media: media, owner: computer, thread: thread.id, message: row.id, item: item) { picturesShown += 1 }
-            }
+            MessageMedia(items: row.media, reader: .thread(media, computer: computer, thread: thread.id), message: row.id) { picturesShown += 1 }
         }
         if (row.step == nil || row.outcome != nil) && !row.text.isEmpty {
             CopyButton {

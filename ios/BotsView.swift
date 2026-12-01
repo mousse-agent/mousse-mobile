@@ -11,6 +11,7 @@ struct BotsView: View {
     @State private var watcher: MobileBots?
     @State private var fault = false
     @State private var composer: MobileComposer?
+    @State private var pictures: MediaReader?
     @State private var composing = false
     @State private var chatFace: UIImage?
     @State private var outbox: MobileOutbox?
@@ -52,6 +53,7 @@ struct BotsView: View {
                         .background(MousseColor.ownerBubble, in: BubbleShape(owner: true))
                         .padding(.leading, 48)
                 }
+                if let pictures { MessageMedia(items: message.media, reader: pictures, message: message.id).padding(.top, 6) }
                 if let placeholder = message.placeholder { Placeholder(text: placeholder) }
                 if !message.text.isEmpty { CopyButton(text: message.text).padding(.trailing, -12) }
                 card(message)
@@ -60,6 +62,7 @@ struct BotsView: View {
             .padding(.vertical, 4)
         } else {
             BotReply(profile: chatProfile, picture: chatFace, text: message.text, placeholder: message.placeholder) {
+                if let pictures { MessageMedia(items: message.media, reader: pictures, message: message.id) }
                 card(message)
                 ThreadLinkRows(links: threadLinks(text: message.text), describe: describe)
                 if !message.text.isEmpty { CopyButton(text: message.text).padding(.leading, -12) }
@@ -92,6 +95,7 @@ struct BotsView: View {
         .task {
             if let bot {
                 composer = core.botComposer(sessions, computer: computer, bot: bot.id)
+                pictures = .bot(core.botMedia(sessions, computer: computer, bot: bot.id), computer: computer, bot: bot.id)
             }
             do {
                 let watcher = try core.bots(sessions, computer: computer, bot: bot?.id)

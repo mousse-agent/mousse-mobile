@@ -121,6 +121,7 @@ internal fun BotsScreen(
     val profile = view?.bots?.firstOrNull { it.id == botId }
     val chatFace = profile?.let { rememberBotPicture(computer, it, reader) }
     val composer = remember(sessions, computer, botId) { core.botComposer(sessions, computer, botId) }
+    val pictures = remember(sessions, computer, botId) { botMediaReader(core.botMedia(sessions, computer, botId), computer, botId) }
     val confirmed = remember(view?.messages) { view?.messages.orEmpty().flatMap { it.sendKeys } }
     val outgoing = rememberOutgoing(composer, confirmed)
     val transcript = rememberLazyListState()
@@ -210,12 +211,14 @@ internal fun BotsScreen(
                                     Text(message.text, style = Mousse.type.body, color = c.text,
                                         modifier = Modifier.clip(OwnerBubbleShape).background(c.ownerBubble).padding(horizontal = 14.dp, vertical = 10.dp))
                                 }
+                                MessageMedia(message.media, pictures, message.id, Modifier.padding(top = 6.dp))
                                 message.placeholder?.let { Placeholder(it) }
                                 if (message.text.isNotEmpty()) CopyButton { message.text }
                                 card()
                             }
                         } else {
                             BotReply(profile, chatFace, message.text, message.placeholder) {
+                                MessageMedia(message.media, pictures, message.id)
                                 card()
                                 val links = remember(message.text) { threadLinks(message.text) }
                                 ThreadLinkRows(links, describe)

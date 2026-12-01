@@ -1,6 +1,5 @@
 package work.mousse.mobile
 
-import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -92,11 +91,11 @@ internal fun ThreadScreen(
     }
     val composer = remember(sessions, computer, thread) { core.composer(sessions, computer, thread) }
     val media = remember(sessions, computer, thread) { core.media(sessions, computer, thread) }
+    val pictures = remember(media) { threadMediaReader(media, computer, thread) }
     var expanded by remember(computer, thread) { mutableStateOf<String?>(null) }
     var fullText by remember(computer, thread) { mutableStateOf<String?>(null) }
     var textMissing by remember(computer, thread) { mutableStateOf(false) }
     var openSteps by remember(computer, thread) { mutableStateOf(emptySet<String>()) }
-    var viewing by remember { mutableStateOf<Pair<Bitmap, String>?>(null) }
     val current = state
     val confirmed = remember(current?.messages) { current?.messages.orEmpty().flatMap { it.sendKeys } }
     val outgoing = rememberOutgoing(composer, confirmed)
@@ -193,9 +192,7 @@ internal fun ThreadScreen(
                                             }
                                         }
                                     }
-                                    row.media.forEach { item ->
-                                        ThreadPicture(media, computer, thread, row.id, item) { bitmap, name -> viewing = bitmap to name }
-                                    }
+                                    MessageMedia(row.media, pictures, row.id)
                                     if ((row.step == null || row.outcome != null) && row.text.isNotEmpty()) CopyButton {
                                         // A shortened row copies the whole message, never the phone's excerpt.
                                         if (!row.shortened) row.text else media.fullText(row.id, entry.older, entry.newer)
@@ -227,7 +224,6 @@ internal fun ThreadScreen(
             Spacer(Modifier.padding(listPadding()))
         }
     }
-    viewing?.let { (bitmap, name) -> PictureViewer(bitmap, name) { viewing = null } }
 }
 
 /** What the transcript shows, newest first: single messages, and runs of steps folded together. */

@@ -71,6 +71,8 @@ pub struct MobileBotMessage {
     pub owner: bool,
     pub text: String,
     pub placeholder: Option<String>,
+    /// Pictures and files the message shows: the owner's attachments, files a tool saved, and pictures in its words.
+    pub media: Vec<super::thread_media::MobileMedia>,
     pub send_keys: Vec<String>,
     /// An ask, question or held action this phone can answer.
     pub card: Option<MobileBotCard>,
@@ -636,21 +638,25 @@ impl Projection {
         if has_rows(&value["applets"]) {
             unavailable.push("Applet");
         }
-        if has_rows(&value["cards"])
+        // A gallery's pictures show as the message's own pictures.
+        if (has_rows(&value["cards"]) && !super::bot_media::only_galleries(value))
             || ["action", "ask", "question"]
                 .iter()
                 .any(|key| value.get(key).is_some_and(|v| !v.is_null()))
         {
             unavailable.push("Card");
         }
-        if has_rows(&value["attachments"]) {
-            unavailable.push("Attachment");
-        }
         let bot = self
             .view
             .bots
             .first()
             .map_or("This bot", |row| row.name.as_str());
+        let bot_id = self
+            .view
+            .bots
+            .first()
+            .map(|row| row.id.clone())
+            .unwrap_or_default();
         let card = MobileBotCard::parse(value, bot);
         if card.is_some() && !has_rows(&value["cards"]) {
             unavailable.retain(|kind| *kind != "Card");
@@ -660,7 +666,7 @@ impl Projection {
         let raw = value["text"].as_str().ok_or_else(RpcError::protocol)?;
         // The host appends a Markdown fallback after this UTF-16 offset. The native
         // transcript already renders its own placeholder for the referenced applet.
-        let words = if placeholder.is_some() || card.is_some() {
+        let words = if placeholder.is_some() || card.is_some() || has_rows(&value["cards"]) {
             value["plainFrom"]
                 .as_u64()
                 .and_then(|offset| {
@@ -697,6 +703,7 @@ impl Projection {
                 id: text(&value["id"], 128)?,
                 owner: value["author"] == "owner",
                 text: limited(words, TEXT_BYTES),
+                media: super::bot_media::bot_media(value, words, &bot_id),
                 placeholder,
                 send_keys: super::send::bot_send_keys(value),
                 card,

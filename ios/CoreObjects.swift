@@ -24,6 +24,9 @@ class CoreObjects: @unchecked Sendable {
     func bots(_ sessions: MobileSessions, computer: String, bot: String?) throws -> MobileBots {
         try MobileBots(sessions: sessions, computer: computer, bot: bot)
     }
+    func botMedia(_ sessions: MobileSessions, computer: String, bot: String) -> MobileBotMedia {
+        MobileBotMedia(sessions: sessions, computer: computer, bot: bot)
+    }
     func threadStart(_ sessions: MobileSessions, computer: String) -> MobileThreadStart {
         MobileThreadStart(sessions: sessions, computer: computer)
     }

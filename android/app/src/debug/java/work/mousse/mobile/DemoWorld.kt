@@ -21,6 +21,7 @@ import uniffi.mousse_mobile_core.MobileBotCard
 import uniffi.mousse_mobile_core.MobileBotCardKind
 import uniffi.mousse_mobile_core.MobileBotChoice
 import uniffi.mousse_mobile_core.MobileBotMessage
+import uniffi.mousse_mobile_core.MobileBotMedia
 import uniffi.mousse_mobile_core.MobileBotRow
 import uniffi.mousse_mobile_core.MobileBotView
 import uniffi.mousse_mobile_core.MobileBots
@@ -29,8 +30,10 @@ import uniffi.mousse_mobile_core.MobileConversation
 import uniffi.mousse_mobile_core.MobileImage
 import uniffi.mousse_mobile_core.MobileHome
 import uniffi.mousse_mobile_core.MobileLists
+import uniffi.mousse_mobile_core.MobileFileInfo
 import uniffi.mousse_mobile_core.MobileReach
 import uniffi.mousse_mobile_core.MobileMedia
+import uniffi.mousse_mobile_core.MobileMediaKind
 import uniffi.mousse_mobile_core.MobileMessage
 import uniffi.mousse_mobile_core.MobileModel
 import uniffi.mousse_mobile_core.MobileModelSelection
@@ -135,11 +138,33 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
         text = value.getString("text"),
         attachments = false,
         shortened = value.optBoolean("shortened"),
-        media = value.optJSONArray("media").objects().map { MobileMedia(it.getString("name"), it.getInt("index").toUInt(), null) },
+        media = media(value.optJSONArray("media")),
         hidden = false,
         sendKeys = emptyList(),
         outcome = value.text("outcome")?.let { MobileTurnEnd.valueOf(it.uppercase()) },
     )
+
+    private fun media(list: JSONArray?) = list.objects().map {
+        MobileMedia(
+            kind = MobileMediaKind.valueOf(it.optString("kind", "picture").uppercase()),
+            name = it.getString("name"),
+            index = if (it.has("index")) it.getInt("index").toUInt() else null,
+            source = it.text("source"),
+            path = it.text("path"),
+            url = it.text("url"),
+            mime = it.text("mime"),
+            size = if (it.has("size")) it.getLong("size").toULong() else null,
+            note = it.text("note"),
+        )
+    }
+
+    /** A fixture picture by where the message names it; anything else reads as missing, as a gone file does. */
+    private fun picture(item: MobileMedia): MobileImage {
+        val images = data.getJSONObject("images")
+        val file = listOfNotNull(item.path, item.source, item.name).firstNotNullOfOrNull { images.text(it) }
+            ?: return MobileImage(ByteArray(0), "File not found")
+        return MobileImage(asset(file), null)
+    }
 
     private fun card(value: JSONObject?) = value?.let {
         MobileBotCard(
@@ -195,8 +220,8 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
             canAttach = value.optBoolean("canAttach"),
             bots = if (bot == null) bots else bots.filter { it.id == bot },
             messages = chat.optJSONArray("messages").objects().map {
-                MobileBotMessage(it.getString("id"), it.getBoolean("owner"), it.getString("text"), it.text("placeholder"), emptyList(),
-                    card(it.optJSONObject("card")))
+                MobileBotMessage(it.getString("id"), it.getBoolean("owner"), it.getString("text"), it.text("placeholder"),
+                    media(it.optJSONArray("media")), emptyList(), card(it.optJSONObject("card")))
             } + panels.messages(bot),
             reply = null,
             activity = chat.text("activity"),
@@ -237,6 +262,7 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
         override fun media(sessions: MobileSessions, computer: String, thread: String): MobileThreadMedia = DemoMedia(thread)
         override fun workspace(sessions: MobileSessions, computer: String, thread: String): MobileWorkspace = DemoWorkspace()
         override fun bots(sessions: MobileSessions, computer: String, bot: String?): MobileBots = DemoBots(chat(computer, bot))
+        override fun botMedia(sessions: MobileSessions, computer: String, bot: String): MobileBotMedia = DemoBotMedia()
         override fun threadStart(sessions: MobileSessions, computer: String): MobileThreadStart = DemoStart()
         override fun botPanel(sessions: MobileSessions, computer: String, bot: String) = panels.panel(bot, chat(computer, bot))
         override fun botBrowser(sessions: MobileSessions, computer: String, bot: String, width: UInt, fps: UInt) = panels.browser(bot, fps)
@@ -267,13 +293,13 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
         val name = flow.value.bots.firstOrNull()?.name ?: "The bot"
         flow.update {
             it.copy(revision = it.revision + 1u, activity = "$name is thinking…",
-                messages = it.messages + MobileBotMessage("u-$key", true, text, null, listOf(key), null))
+                messages = it.messages + MobileBotMessage("u-$key", true, text, null, emptyList(), listOf(key), null))
         }
         delay(2500)
         flow.update {
             it.copy(revision = it.revision + 1u, activity = null,
                 messages = it.messages + MobileBotMessage("b-$key", false,
-                    "Demo mode: I can't run anything, but this is where my answer would appear.", null, emptyList(), null))
+                    "Demo mode: I can't run anything, but this is where my answer would appear.", null, emptyList(), emptyList(), null))
         }
     }
 
@@ -389,9 +415,25 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
         override suspend fun fullText(message: String, previous: String?, next: String?): String? =
             data.getJSONObject("conversations").optJSONObject(thread)?.optJSONObject("fullTexts")?.text(message)
         override suspend fun image(message: String, item: MobileMedia): MobileImage {
-            val file = data.getJSONObject("images").text(item.name)
-                ?: return MobileImage(ByteArray(0), "Not in the demo data")
-            return MobileImage(asset(file), null)
+            delay(400)
+            return picture(item)
+        }
+    }
+
+    private inner class DemoBotMedia : MobileBotMedia(NoHandle) {
+        override suspend fun image(item: MobileMedia): MobileImage {
+            delay(400)
+            return picture(item)
+        }
+        override suspend fun info(item: MobileMedia): MobileFileInfo {
+            val file = data.optJSONObject("botFiles")?.optJSONObject(item.path.orEmpty())
+                ?: return MobileFileInfo(0u, "", "File not found")
+            return MobileFileInfo(file.getLong("size").toULong(), file.getString("mime"), null)
+        }
+        override suspend fun save(item: MobileMedia, to: String): MobileFileInfo {
+            val info = info(item)
+            if (info.reason == null) java.io.File(to).writeText("Demo file: ${item.name}")
+            return info
         }
     }
 

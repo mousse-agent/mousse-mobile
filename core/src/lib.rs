@@ -4,11 +4,13 @@ mod perf;
 pub use perf::*;
 mod emoji;
 mod identity;
+mod media_cache;
 mod pairing;
 mod session;
 mod status;
 pub use app_session::*;
 pub use emoji::*;
+pub use media_cache::{media_cache_clear, media_cache_open};
 pub use session::*;
 pub use status::*;
 
