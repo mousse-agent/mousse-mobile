@@ -181,9 +181,11 @@ final class DemoWorld: @unchecked Sendable {
                                  replyTo: $0.object("replyTo").map {
                                      MobileBotQuote(id: $0.text("id") ?? "", owner: $0.text("author") == "owner", text: $0.text("text") ?? "",
                                                     gone: $0.flag("gone"))
-                                 })
+                                 },
+                                 reaction: $0.flag("owner") ? nil : $0.text("reaction"))
             } + panels.messages(bot),
-            reply: nil, activity: chat.text("activity"), live: bot.flatMap { panels.live($0) }, failure: nil, reason: nil)
+            reply: nil, activity: chat.text("activity"), live: bot.flatMap { panels.live($0) }, failure: nil, reason: nil,
+            canReact: bot != nil && value.flag("canReact"))
     }
 
     func chat(_ computer: String, bot: String?) -> DemoState<MobileBotView> {
@@ -621,6 +623,20 @@ private final class DemoBots: MobileBots, @unchecked Sendable {
                 var message = message
                 message.card = shown
                 return message
+            }
+        }
+        return nil
+    }
+    /// A reaction is set at once, as the computer answers it.
+    override func react(message: String, emoji: String?) async -> MobileActionFailure? {
+        state.update { view in
+            view.revision += 1
+            view.messages = view.messages.map { row in
+                guard row.id == message, !row.owner else { return row }
+                var row = row
+                row.reaction = emoji
+                row.reactionPending = false
+                return row
             }
         }
         return nil

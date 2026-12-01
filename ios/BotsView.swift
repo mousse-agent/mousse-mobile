@@ -39,6 +39,9 @@ struct BotsView: View {
     @State private var replying: ReplyDraft?
     @State private var flash: String?
     @Environment(\.messageActionsStart) private var actionsStart
+    /// Reactions (desktop's `bots.chat.react`): every bot emoji open instead of the quick six, and why one wasn't set.
+    @State private var allReactions = false
+    @State private var reactionFailure: MobileActionFailure?
 
     private var confirmed: [String] { state?.messages.flatMap(\.sendKeys) ?? [] }
     private var outgoing: [MobileOutgoing] {
@@ -66,6 +69,35 @@ struct BotsView: View {
     /// The selected messages in the chat's order.
     private var picked: [ActionMessage] {
         (state?.messages ?? []).filter { selection.ids.contains($0.id) }.map { ActionMessage(id: $0.id, text: $0.text) }
+    }
+
+    /// Sets `emoji` on a bot message, or takes its reaction off with nil. The core shows it at once, dimmed until the
+    /// computer has it, and keeps it on the phone while the computer can't be reached.
+    private func react(_ message: MobileBotMessage, _ emoji: String?) {
+        guard let watcher else { return }
+        Task { @MainActor in
+            if let failure = await watcher.react(message: message.id, emoji: emoji) { reactionFailure = failure }
+        }
+    }
+
+    /// One bot message selected: its quick reactions just above it, the owner's own lit; "+" opens every bot emoji.
+    @ViewBuilder private func reactionPicker(_ message: MobileBotMessage) -> some View {
+        if state?.canReact == true, !message.owner, selection.ids == [message.id] {
+            let mine: Set<String> = message.reaction.map { [$0] } ?? []
+            let pick = { (emoji: String) -> Void in
+                selection.clear()
+                allReactions = false
+                react(message, reactionToggled(current: message.reaction, picked: emoji))
+            }
+            Group {
+                if allReactions {
+                    ReactionGrid(emoji: botReactionEmoji(), mine: mine, onPick: pick)
+                } else {
+                    QuickReactions(emoji: botQuickReactions(), mine: mine, onMore: { allReactions = true }, onPick: pick)
+                }
+            }
+            .padding(.bottom, 4)
+        }
     }
 
     /// A reply's quote goes to the message it answers, when that is loaded.
@@ -122,11 +154,17 @@ struct BotsView: View {
             .padding(.top, messageGap(grouped: grouped))
         } else {
             BotReply(text: message.text, placeholder: message.placeholder, grouped: grouped, picking: picking, onQuote: quote) {
+                reactionPicker(message)
                 if let quoted { replyQuote(quoted, jump: jump) }
             } extra: {
                 if let pictures { MessageMedia(items: message.media, reader: pictures, message: message.id) }
                 card(message)
                 MessageLinkRows(text: message.text, describe: describe)
+                if let reaction = message.reaction {
+                    // The owner's reaction, dimmed while it is on its way; a tap takes it off.
+                    ReactionChips(chips: [ReactionChipItem(emoji: reaction, count: 1, mine: true, pending: message.reactionPending)],
+                                  enabled: state?.canReact == true && !selection.active) { _ in react(message, nil) }
+                }
             }
         }
     }
@@ -381,10 +419,23 @@ struct BotsView: View {
         .task(id: actionsStart == nil ? nil : state?.messages.last(where: { !$0.text.isEmpty })?.id) {
             guard let messages = state?.messages else { return }
             let newest = messages.filter { !$0.text.isEmpty }.reversed().map { ActionMessage(id: $0.id, text: $0.text) }
-            startMessageActions(actionsStart, newest: newest, selection: selection, voice: voice) { message, words in
+            let reactable = messages.last { !$0.owner && !$0.text.isEmpty }.map { ActionMessage(id: $0.id, text: $0.text) }
+            startMessageActions(actionsStart, newest: newest, selection: selection, voice: voice, reactable: reactable) { message, words in
                 guard let found = messages.first(where: { $0.id == message.id }) else { return }
                 replying = words.map { quoteReply(title: replyTo(found).title, picked: $0) } ?? replyTo(found)
             }
+        }
+        // The grid of every bot emoji closes with the selection.
+        .onChange(of: selection.ids) { _ in allReactions = false }
+        // A reaction sent after the chat came back that the computer refused; the next reaction clears it.
+        .onChange(of: state?.reactionFailure?.reason) { _ in
+            if let failure = state?.reactionFailure { reactionFailure = failure }
+        }
+        .alert("Couldn’t react", isPresented: Binding(get: { reactionFailure != nil }, set: { if !$0 { reactionFailure = nil } }),
+               presenting: reactionFailure) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { failure in
+            Text(failure.reason)
         }
         .navigationTitle(chatProfile?.name ?? bot?.name ?? "Bots")
         .navigationBarTitleDisplayMode(.inline)
