@@ -166,6 +166,8 @@ internal fun BotsScreen(
     var flash by remember(computer, botId) { mutableStateOf<String?>(null) }
     val messages = view?.messages.orEmpty()
     val picked = messages.filter { it.id in selection.ids }.map { ActionMessage(it.id, it.text) }
+    val reactions = rememberBotReactions(reader)
+    ReactionRefusals(view?.reactionFailure, reactions)
     // A whole-message reply names the message it answers (desktop's `replyTo`), shown by its first line.
     fun replyTo(message: MobileBotMessage) = ReplyDraft(
         if (message.owner) "Replying to your message" else "Replying to ${name}’s message",
@@ -212,6 +214,7 @@ internal fun BotsScreen(
     DemoMessageActions(
         LocalMessageActionsStart.current,
         messages.filter { it.text.isNotEmpty() }.asReversed().map { ActionMessage(it.id, it.text) }, selection, voice,
+        reactable = messages.lastOrNull { !it.owner && it.text.isNotEmpty() }?.let { ActionMessage(it.id, it.text) },
     ) { message, words ->
         messages.firstOrNull { it.id == message.id }?.let {
             replying = if (words != null) quoteReply(replyTo(it).title, words) else replyTo(it)
@@ -312,11 +315,21 @@ internal fun BotsScreen(
                                 card()
                             }
                         } else {
-                            BotReply(message.text, message.placeholder, grouped = grouped, quote = quote, pickingText = pickingText, onQuote = onQuote) {
-                                MessageMedia(message.media, pictures, message.id)
-                                card()
-                                val links = remember(message.text) { threadLinks(message.text) }
-                                ThreadLinkRows(links, describe)
+                            Box {
+                                BotReply(message.text, message.placeholder, grouped = grouped, quote = quote, pickingText = pickingText, onQuote = onQuote) {
+                                    MessageMedia(message.media, pictures, message.id)
+                                    card()
+                                    val links = remember(message.text) { threadLinks(message.text) }
+                                    ThreadLinkRows(links, describe)
+                                    BotReactionChip(message, enabled = view.canReact && !selection.active) {
+                                        scope.launch { reactions.react(message, null) }
+                                    }
+                                }
+                                // One bot message selected: its quick reactions float just above it.
+                                if (view.canReact && selection.ids.singleOrNull() == message.id) ReactionPopup(message.reaction) { emoji ->
+                                    selection.clear()
+                                    scope.launch { reactions.react(message, emoji) }
+                                }
                             }
                         }
                         }

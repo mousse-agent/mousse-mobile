@@ -80,6 +80,9 @@ export const plan = [
   { name: "message-reply-quote", route: "studio/thread/t-markdown/actions/quote" },
   { name: "message-select-text", route: "studio/thread/t-markdown/actions/text" },
   { name: "message-read-aloud", route: "studio/thread/t-markdown/actions/speak" },
+  // Bot chat reactions: the quick reactions over a selected bot message (yours lit), and the reaction under it.
+  { name: "message-reactions", route: "studio/bot/b-plusie/actions/react" },
+  { name: "message-reaction-chips", route: "studio/bot/b-plusie" },
   {
     name: "message-swipe-reply", route: "studio/thread/t-markdown", themes: ["dark"],
     steps: [{ record: { name: "swipe", seconds: 4, steps: [{ swipe: "right" }, { wait: 1200 }] } }],

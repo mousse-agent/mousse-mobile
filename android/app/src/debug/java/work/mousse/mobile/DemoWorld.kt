@@ -229,13 +229,15 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
                     media(it.optJSONArray("media")), emptyList(), card(it.optJSONObject("card")),
                     it.optJSONObject("replyTo")?.let { quote ->
                         MobileBotQuote(quote.getString("id"), quote.optString("author") == "owner", quote.optString("text"), quote.optBoolean("gone"))
-                    })
+                    },
+                    reaction = it.text("reaction").takeIf { _ -> !it.getBoolean("owner") })
             } + panels.messages(bot),
             reply = null,
             activity = chat.text("activity"),
             live = if (bot == null) null else panels.live(bot),
             failure = null,
             reason = null,
+            canReact = bot != null && value.optBoolean("canReact"),
         )
     }
 
@@ -505,6 +507,15 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
                     val shown = message.card?.takeIf { it.id == card } ?: return@map message
                     val label = shown.choices.firstOrNull { it.id == choice }?.label
                     message.copy(card = shown.copy(choices = emptyList(), other = false, settled = label?.let { "Answered: $it" } ?: "Answered"))
+                })
+            }
+            return null
+        }
+        // A reaction is set at once, as the computer answers it.
+        override suspend fun react(message: String, emoji: String?): MobileActionFailure? {
+            state.update { view ->
+                view.copy(revision = view.revision + 1u, messages = view.messages.map {
+                    if (it.id == message && !it.owner) it.copy(reaction = emoji, reactionPending = false) else it
                 })
             }
             return null

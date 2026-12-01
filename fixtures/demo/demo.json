@@ -185,6 +185,7 @@
       "loaded": true,
       "canSend": true,
       "canAttach": true,
+      "canReact": true,
       "bots": [
         {
           "id": "b-plusie", "name": "Plusie", "colour": "#9150FF", "appearance": "mousse-purple-round-headphones",
@@ -352,7 +353,7 @@
     "b-plusie": {
       "messages": [
         { "id": "p1", "owner": false, "text": "I started [the pairing fix](mousse://thread/t-running) and asked you about the chart library in mousse://thread/t-question. The old Gradle upgrade is in mousse://thread/t-failed." },
-        { "id": "p2", "owner": false, "text": "The release script's long line, for reference:\n\n```bash\n./scripts/release-android.sh --version 0.1.3 --build 13 --sign /Volumes/xt1/plusy/keys/mousse-mobile-upload.properties --out /Volumes/xt1/plusy/release/0.1.3 --notes docs/release-notes/0.1.3.md\n```" }
+        { "id": "p2", "owner": false, "text": "The release script's long line, for reference:\n\n```bash\n./scripts/release-android.sh --version 0.1.3 --build 13 --sign /Volumes/xt1/plusy/keys/mousse-mobile-upload.properties --out /Volumes/xt1/plusy/release/0.1.3 --notes docs/release-notes/0.1.3.md\n```", "reaction": "👍" }
       ],
       "live": {
         "line": "Managing 2 threads", "browsing": true, "needsYou": true, "held": null, "error": null, "createdAt": "2026-10-01T09:00:00.000Z",

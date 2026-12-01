@@ -126,12 +126,38 @@ fun QuickReactions(
             Box(
                 Modifier.size(MousseTokens.touch).padding(4.dp).clip(CircleShape)
                     .background(if (on) c.accentTint else androidx.compose.ui.graphics.Color.Transparent)
-                    .clickable(role = Role.Button, onClickLabel = if (on) "Remove $item" else "React $item") { onPick(item) }
+                    .clickable(role = Role.Button, onClickLabel = if (on) "Remove your reaction $item" else "React $item") { onPick(item) }
                     .semantics { contentDescription = item; selected = on },
                 contentAlignment = Alignment.Center,
             ) { Text(item, fontSize = 24.sp) }
         }
         if (onMore != null) IconButton(MousseIcons.plus, "More reactions", onMore, tint = c.textSecondary)
+    }
+}
+
+/**
+ * Every reaction a message offers, as desktop's grid after "More reactions": [columns] to a row, the one already yours
+ * lit.
+ */
+@Composable
+fun ReactionGrid(emoji: List<String>, onPick: (String) -> Unit, modifier: Modifier = Modifier, mine: Set<String> = emptySet(), columns: Int = 8) {
+    val c = Mousse.colors
+    Column(modifier.lit(MousseShapes.card, c.elevated, LitKind.Card).clip(MousseShapes.card).padding(6.dp)
+        .semantics { contentDescription = "Reactions" }) {
+        for (row in emoji.chunked(columns)) {
+            Row {
+                for (item in row) {
+                    val on = item in mine
+                    Box(
+                        Modifier.size(38.dp).padding(2.dp).clip(CircleShape)
+                            .background(if (on) c.accentTint else androidx.compose.ui.graphics.Color.Transparent)
+                            .clickable(role = Role.Button, onClickLabel = if (on) "Remove your reaction $item" else "React $item") { onPick(item) }
+                            .semantics { contentDescription = item; selected = on },
+                        contentAlignment = Alignment.Center,
+                    ) { Text(item, fontSize = 22.sp) }
+                }
+            }
+        }
     }
 }
 
@@ -151,7 +177,8 @@ fun ReactionChips(chips: List<ReactionChipItem>, onToggle: (String) -> Unit, mod
                     .background(if (chip.mine) c.accentTint else c.pressed)
                     .then(if (chip.mine) Modifier.border(1.dp, c.accent.fade(0.5f), MousseShapes.pill) else Modifier)
                     .clickable(enabled = enabled, role = Role.Button,
-                        onClickLabel = if (chip.mine) "Remove your ${chip.emoji}" else "React ${chip.emoji}") { onToggle(chip.emoji) }
+                        onClickLabel = if (chip.mine) "Remove your reaction ${chip.emoji}" else "React ${chip.emoji}") { onToggle(chip.emoji) }
+                    .semantics { contentDescription = if (chip.mine) "Your reaction ${chip.emoji}" else chip.emoji }
                     .graphicsLayer { alpha = if (chip.pending) 0.6f else 1f }
                     .padding(horizontal = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,

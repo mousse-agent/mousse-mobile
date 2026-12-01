@@ -46,7 +46,8 @@ internal class DemoPanels(private val context: Context, private val data: JSONOb
     private fun of(bot: String?) = bot?.let { data?.optJSONObject(it) }
 
     fun messages(bot: String?): List<MobileBotMessage> = of(bot)?.optJSONArray("messages").objects().map {
-        MobileBotMessage(it.getString("id"), it.getBoolean("owner"), it.getString("text"), null, emptyList(), emptyList(), null)
+        MobileBotMessage(it.getString("id"), it.getBoolean("owner"), it.getString("text"), null, emptyList(), emptyList(), null,
+            reaction = it.optString("reaction").takeIf { reaction -> reaction.isNotEmpty() && !it.getBoolean("owner") })
     }
 
     fun live(bot: String?): MobileBotLive? {
