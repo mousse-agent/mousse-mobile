@@ -1,5 +1,6 @@
 package work.mousse.mobile
 
+import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
@@ -46,6 +47,9 @@ class DemoActivity : ComponentActivity() {
             },
         )
         val fontScale = intent.getStringExtra("font")?.toFloatOrNull()
+        // dictation=os keeps the phone's own recognizer, to try it; else a fake hears a sentence.
+        val dictation: (Context) -> DictationSource =
+            if (intent.getStringExtra("dictation") == "os") { context -> OsDictationSource(context) } else { _ -> DemoDictationSource() }
         val world = DemoWorld.load(this, empty = intent.getStringExtra("world") == "empty")
         val parts = intent.getStringExtra("route").orEmpty().split('/').filter { it.isNotEmpty() }
         val firstStep = if (parts.firstOrNull() == "pairing") parts.getOrNull(1)?.let(DemoPairing::step) else null
@@ -86,13 +90,16 @@ class DemoActivity : ComponentActivity() {
         setContent {
             DemoLooks(dark, fontScale) {
                 if (parts.firstOrNull() == "components") {
-                    Gallery(parts.getOrNull(1))
+                    Gallery(parts.getOrNull(1), dictation)
                 } else if (parts.firstOrNull() == "icons") {
                     MousseTheme { IconCatalogue(parts.getOrNull(1)) }
                 } else {
                     // studio/bot/b-plusie/<section> opens the bot's panel there; …/mini shows the browser's small window.
                     val panel = parts.getOrNull(3)?.takeIf { parts.getOrNull(1) == "bot" }
-                    CompositionLocalProvider(LocalCoreObjects provides world.core, LocalBotPanelStart provides panel) {
+                    CompositionLocalProvider(
+                        LocalCoreObjects provides world.core, LocalBotPanelStart provides panel,
+                        LocalDictationSource provides dictation,
+                    ) {
                         MousseApp(screen, world.sessions, showingPairing, { showingPairing = it }, start = start)
                     }
                 }
@@ -108,10 +115,10 @@ class DemoActivity : ComponentActivity() {
 
 /** The UI library's component gallery, themed and with a sheet layer like the app's root. */
 @Composable
-private fun Gallery(section: String?) {
+private fun Gallery(section: String?, dictation: (Context) -> DictationSource) {
     MousseTheme {
         val sheets = remember { SheetHost() }
-        CompositionLocalProvider(LocalSheetHost provides sheets) {
+        CompositionLocalProvider(LocalSheetHost provides sheets, LocalDictationSource provides dictation) {
             Box(Modifier.fillMaxSize().background(Mousse.colors.canvas)) {
                 ComponentGallery(section)
                 SheetLayer(sheets)

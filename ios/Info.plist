@@ -33,6 +33,10 @@
     </array>
     <key>NSCameraUsageDescription</key>
     <string>Scan a pairing QR code from Mousse on another computer, or take a photo to send in a chat.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Dictate a message: the microphone listens only while you dictate.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Turn what you say into text in the message box, so you can check it before you send.</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Find and connect to Mousse on your local network.</string>
     <key>NSBonjourServices</key><array><string>_mousse._tcp</string></array>

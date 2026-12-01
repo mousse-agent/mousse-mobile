@@ -74,10 +74,11 @@ Through mobile-mcp, launch the app with arguments `demo=1`, `route=…`, `theme=
 
 | Extra | Values |
 |---|---|
-| `route` | `icons` (every line icon and provider mark with its name; `icons/marks` and `icons/lines` show one half each), `components` (the UI library's gallery), `components/<section>` (one of `buttons`, `icons`, `fields`, `status`, `lists`, `states`, `progress`, `surfaces`, `composer`, `suggestions`, `emoji`, `sheet`, `panel`, `faces`, `type`, `home`; `sheet` opens the sheet), `home`, `home/bots`, `home/usage`, `home/archived`, `home/select`, `home/filter/<unread\|needs\|working>`, `home/project/<project>`, `new`, `new/<project>`, `settings`, `settings/<computer>`, `pairing`, `pairing/invite`, `pairing/code`, `pairing/wrong-code`, `pairing/waiting`, `pairing/paired`, `pairing/failed`, `<computer>/thread/<id>`, `<computer>/bot/<id>`, `<computer>/bot/<id>/<now\|browser\|limits\|settings\|about>` (the bot's panel open there), `<computer>/bot/<id>/mini` (its browser's small window) |
+| `route` | `icons` (every line icon and provider mark with its name; `icons/marks` and `icons/lines` show one half each), `components` (the UI library's gallery), `components/<section>` (one of `buttons`, `icons`, `fields`, `status`, `lists`, `states`, `progress`, `surfaces`, `composer`, `suggestions`, `emoji`, `dictation`, `sheet`, `panel`, `faces`, `type`, `home`; `sheet` opens the sheet), `home`, `home/bots`, `home/usage`, `home/archived`, `home/select`, `home/filter/<unread\|needs\|working>`, `home/project/<project>`, `new`, `new/<project>`, `settings`, `settings/<computer>`, `pairing`, `pairing/invite`, `pairing/code`, `pairing/wrong-code`, `pairing/waiting`, `pairing/paired`, `pairing/failed`, `<computer>/thread/<id>`, `<computer>/bot/<id>`, `<computer>/bot/<id>/<now\|browser\|limits\|settings\|about>` (the bot's panel open there), `<computer>/bot/<id>/mini` (its browser's small window) |
 | `theme` | `light`, `dark` (default: the system's) |
 | `font` | text scale, such as `1.6` |
 | `world` | `empty` for no paired computers (the home's empty state) |
+| `dictation` | `os` to dictate with the phone's own recognizer; by default a fake hears "Can you check the release notes" a word at a time |
 
 Computers in the fixture: `studio` (online, many threads, bots, files), `laptop` (online, a project it shares
 with `studio`), `nas` (offline, shown from its saved copy) and `old` (update needed). The home's records

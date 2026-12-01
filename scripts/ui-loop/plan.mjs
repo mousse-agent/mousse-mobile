@@ -3,7 +3,7 @@
 // Step kinds: tap (regex on text or label), type, wait (ms), swipe (up|down|left|right),
 // back, shot (extra screenshot suffix), record { name, seconds, steps }.
 // A swipe moves a list about a fifth of a screen, so the gallery takes a shot every three.
-const galleryPages = Array.from({ length: 9 }, (_, page) =>
+const galleryPages = Array.from({ length: 10 }, (_, page) =>
   [{ shot: String(page + 1) }, { swipe: "up" }, { swipe: "up" }, { swipe: "up" }]).flat();
 
 export const plan = [
@@ -19,6 +19,8 @@ export const plan = [
   // The icon catalogue: provider marks (with their sizes and id mapping), then the line icons over two screens.
   { name: "icons-marks", route: "icons/marks", steps: [{ shot: "1" }, { swipe: "up" }, { swipe: "up" }, { swipe: "up" }] },
   { name: "icons-lines", route: "icons/lines", steps: galleryPages.slice(0, 8) },
+  // Dictation's parts, then the live demo listening on the fake source (it hears a sentence a word at a time).
+  { name: "components-dictation", route: "components/dictation", steps: [{ shot: "idle" }, { tap: "^Dictate$", settle: 2000 }] },
   { name: "home", route: "home", steps: [{ record: { name: "working", seconds: 3 } }] },
   { name: "home-project", route: "home/project/mousse-mobile" },
   { name: "home-unread", route: "home/filter/unread" },

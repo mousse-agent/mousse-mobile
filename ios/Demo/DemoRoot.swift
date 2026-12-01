@@ -7,6 +7,8 @@ struct DemoRoot: View {
     let route: [String]
     let theme: String?
     let font: Double?
+    /// "os" keeps the phone's own recognizer, to try it; else a fake hears a sentence.
+    var dictation: String? = nil
 
     static func launched() -> DemoRoot? {
         let settings = UserDefaults.standard
@@ -16,7 +18,8 @@ struct DemoRoot: View {
             world: world,
             route: (settings.string(forKey: "route") ?? "").split(separator: "/").map(String.init),
             theme: settings.string(forKey: "theme"),
-            font: settings.string(forKey: "font").flatMap(Double.init))
+            font: settings.string(forKey: "font").flatMap(Double.init),
+            dictation: settings.string(forKey: "dictation"))
     }
 
     var body: some View {
@@ -26,6 +29,7 @@ struct DemoRoot: View {
         }
         .tint(MousseColor.accentText)
         .environment(\.coreObjects, world.core)
+        .environment(\.dictationSource, dictation == "os" ? { OsDictationSource() } : { DemoDictationSource() })
         .preferredColorScheme(theme == "dark" ? .dark : theme == "light" ? .light : nil)
         .dynamicTypeSize((font ?? 1) >= 1.5 ? .accessibility2 : (font ?? 1) > 1.1 ? .xxLarge : .large)
     }

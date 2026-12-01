@@ -33,7 +33,7 @@ permissions=$("$build_tools/aapt" dump permissions "$apk" | tr -d '\r' |
   sed -n "s/^uses-permission: name='\\([^']*\\)'.*/\\1/p" | LC_ALL=C sort)
 expected_permissions=$(printf '%s\n' \
   android.permission.ACCESS_NETWORK_STATE android.permission.CAMERA android.permission.INTERNET \
-  work.mousse.mobile.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION)
+  android.permission.RECORD_AUDIO work.mousse.mobile.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION)
 if [[ "$permissions" != "$expected_permissions" ]]; then
   echo "Unexpected Android release permissions:" >&2
   printf '%s\n' "$permissions" >&2
