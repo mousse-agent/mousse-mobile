@@ -325,8 +325,9 @@ struct ThreadComposer: View {
         .onDisappear {
             // The camera covers the screen, which counts as leaving it; the picked things stay for when it closes.
             if !sending && !shooting { dropAttachments() }
-            // Leaving the chat stops listening (the camera's cover isn't leaving).
-            if !shooting { dictation.cancel() }
+            // Leaving stops listening and keeps what was heard; a full-screen cover (a picture) counts as leaving.
+            // The camera's cover doesn't.
+            if !shooting { dictation.finish() }
         }
     }
 
