@@ -25,7 +25,8 @@
         { "id": "t-12", "title": "Profile the thread list", "project": "mousse", "activity": "Done · last week" },
         { "id": "t-13", "title": "Bump uniffi", "project": "mousse-mobile", "activity": "Done · last week" },
         { "id": "t-14", "title": "Dark mode contrast pass", "project": "mousse-client", "activity": "Done · last week" },
-        { "id": "t-files", "title": "Check the crash logs", "project": "mousse-mobile", "activity": "Done · last week" }
+        { "id": "t-files", "title": "Check the crash logs", "project": "mousse-mobile", "activity": "Done · last week" },
+        { "id": "t-links", "title": "Links to other places", "project": "mousse-mobile", "activity": "Done · 1m ago" }
       ]
     },
     "laptop": { "loaded": false, "threads": [] },
@@ -34,6 +35,13 @@
     "old": { "loaded": true, "failure": "update_needed", "reason": "Update Mousse on Old iMac to use it from this phone.", "threads": [] }
   },
   "conversations": {
+    "t-links": {
+      "loaded": true,
+      "messages": [
+        { "id": "l1", "role": "user", "text": "Where is everything? Link me to it." },
+        { "id": "l2", "role": "assistant", "text": "Where things stand:\n\n1. [the pairing fix](mousse://thread/t-running), on this computer\n2. Hidden: [building 0.1.3 now](mousse://thread/t-hidden-build)\n3. Its helper: mousse://thread/t-sub-dictation\n4. On the other Mac: [telegram logs](mousse://thread/nod_7xwp4dj8cje2ccefp29rcjnxs4:t-mac)\n5. A bot's own run: [Plusie's run](mousse://thread/t-bot-run)\n6. Ask [@Plusie](mousse://bot/b-plusie) or <mousse://thread/t-question>.\n7. [Mousse Plus sign-up](mousse://net/join?v=1&offer=o-1), only on a computer\n\nIn code it stays text: `mousse://thread/t-running`" }
+      ]
+    },
     "t-markdown": {
       "loaded": true,
       "hasEarlier": true,
@@ -328,6 +336,13 @@
       { "id": "gemini-3-pro", "label": "Gemini 3 Pro", "provider": "antigravity", "providerLabel": "Antigravity", "efforts": [ "low", "high" ] },
       { "id": "deepseek/deepseek-v4", "label": "DeepSeek V4", "provider": "pi:openrouter", "providerLabel": "OpenRouter", "efforts": [] }
     ]
+  },
+  "linkPeeks": {
+    "about": "What MobileThreadLinks.peek answers for a linked thread the home doesn't list (MessageLinks.kt): readable on a computer, or not_here / unreachable.",
+    "t-hidden-build": { "reach": "readable", "computer": "studio", "title": "Release 0.1.3 test build (Android)", "activity": "Working" },
+    "t-sub-dictation": { "reach": "readable", "computer": "studio", "title": "Dictation builder", "activity": "Input" },
+    "t-mac": { "reach": "not_here" },
+    "t-bot-run": { "reach": "not_here", "computer": "studio" }
   },
   "botPanels": {
     "about": "A bot's panel (docs/phone-bot-panel.md): its live row, what bots.get and bots.model.get answer, each thread's children, its browser's frames, and messages added to its chat.",

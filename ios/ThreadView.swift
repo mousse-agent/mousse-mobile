@@ -187,7 +187,7 @@ struct ThreadView: View {
         .navigationTitle(thread.title)
         .navigationBarTitleDisplayMode(.inline)
         .mousseDetailBar()
-        // A thread link in it opens that thread over it; Back comes back (ThreadLinks.swift).
+        // A link in it opens over it; Back comes back (ThreadLinks.swift).
         .opensThreadLinks(sessions: sessions, computer: computer)
         .toolbar {
             ToolbarItem(placement: .principal) {
@@ -261,6 +261,8 @@ struct ThreadView: View {
         case "assistant":
             VStack(alignment: .leading, spacing: 8) {
                 if !text.isEmpty { MarkdownView(text: text, streaming: streaming).textSelection(.enabled) }
+                // Its links as chips to tap, each with where it goes and how that stands (MessageLinks.swift).
+                if !streaming { MessageLinkRows(text: text) }
                 details(row, index: index, rows: rows)
             }
             .padding(.vertical, 6)

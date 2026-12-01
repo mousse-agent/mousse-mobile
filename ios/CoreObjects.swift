@@ -42,6 +42,9 @@ class CoreObjects: @unchecked Sendable {
     func reach(_ sessions: MobileSessions, computer: String) -> [MobileReach] {
         sessions.reach(computer: computer)
     }
+    func links(_ sessions: MobileSessions) -> MobileThreadLinks {
+        MobileThreadLinks(sessions: sessions)
+    }
 }
 
 private struct CoreObjectsKey: EnvironmentKey {

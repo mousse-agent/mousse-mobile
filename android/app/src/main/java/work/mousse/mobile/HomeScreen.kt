@@ -42,6 +42,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -118,6 +119,7 @@ internal fun HomeScreen(
     writes: CoroutineScope,
     pair: () -> Unit,
     start: HomeStart = HomeStart(),
+    pairLink: (String) -> Unit = { pair() },
 ) {
     var view by remember(home) { mutableStateOf(home.current()) }
     LaunchedEffect(home) { while (true) view = home.next(view.revision) }
@@ -131,12 +133,25 @@ internal fun HomeScreen(
     )) { start.stack.toMutableStateList() }
     var creating by rememberSaveable { mutableStateOf(start.newThread) }
     var creatingIn by rememberSaveable { mutableStateOf(start.newProject) }
+    // Links in any text, and links from outside the app, open over the screen they came from (MessageLinks.kt).
+    val core = LocalCoreObjects.current
+    val linkScope = rememberCoroutineScope()
+    val currentView by rememberUpdatedState(view)
+    val opener = remember(sessions, home) {
+        LinkOpener(core.links(sessions), linkScope, { currentView }, { stack.add(it.route) }, { pairLink(it) })
+    }
     // Each screen keeps its own saved state (filter, search, scroll) while screens open over it; a closed one's goes.
+    // It is kept by the screen's place in the stack, as one thread can be open twice (a link back to it).
     val screens = rememberSaveableStateHolder()
-    val top = stack.lastOrNull()?.let(Above::parse)
-    val pop: () -> Unit = { if (stack.isNotEmpty()) screens.removeState(stack.removeAt(stack.lastIndex)) }
-    BackHandler(top != null) { pop() }
-    val open: (Above) -> Unit = { stack.add(it.route) }
+    val topKey = stack.lastOrNull()?.let { "${stack.lastIndex}/$it" }
+    val pop: () -> Unit = {
+        if (stack.isNotEmpty()) {
+            screens.removeState("${stack.lastIndex}/${stack.removeAt(stack.lastIndex)}")
+            opener.moved()
+        }
+    }
+    BackHandler(topKey != null) { pop() }
+    val open: (Above) -> Unit = { stack.add(it.route); opener.moved() }
     val openThread: (MobileHomeThread) -> Unit = { row ->
         open(Above.Thread(row.computer, row.id, row.title))
         // Desktop clears its unread "Done" when the thread is shown.
@@ -152,8 +167,7 @@ internal fun HomeScreen(
 
     val reduceMotion = Mousse.reduceMotion
     AnimatedContent(
-        targetState = top,
-        contentKey = { it?.route },
+        targetState = topKey,
         transitionSpec = {
             if (reduceMotion) fadeIn(tween(0)) togetherWith fadeOut(tween(0))
             else {
@@ -162,11 +176,12 @@ internal fun HomeScreen(
             }
         },
         label = "Home",
-    ) { shown ->
+    ) { key ->
+        val shown = key?.substringAfter('/')?.let(Above::parse)
         // A screen closes only itself: one still sliding out (Forget's computer, gone from the view) leaves the rest.
-        val back: () -> Unit = { if (shown != null && stack.lastOrNull() == shown.route) pop() }
-        screens.SaveableStateProvider(shown?.route ?: "home") {
-            CompositionLocalProvider(LocalHomeWrites provides writes) {
+        val back: () -> Unit = { if (key != null && topKey == key) pop() }
+        screens.SaveableStateProvider(key ?: "home") {
+            CompositionLocalProvider(LocalHomeWrites provides writes, LocalLinkOpener provides opener) {
                 when (shown) {
                     null -> HomeTabs(view, home, tab, { tab = it }, start, open, openThread,
                         newThread = { creatingIn = null; creating = true })
@@ -189,6 +204,7 @@ internal fun HomeScreen(
             }
         }
     }
+    LinkSheets(opener)
 }
 
 /** Where the home's writes run: the home's own scope, so leaving a screen never cancels a write on its way. */

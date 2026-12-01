@@ -139,7 +139,10 @@ internal fun parseMarkdown(source: String): List<MdBlock> {
 private fun cells(line: String): List<String> =
     line.trim().removePrefix("|").removeSuffix("|").split('|').map { it.trim() }
 
-/** Inline styles: `code`, **bold**, *italic* / _italic_, ~~strike~~, [links](url) and bare http(s) links. */
+/**
+ * Inline styles: `code`, **bold**, *italic* / _italic_, ~~strike~~, [links](url), bare http(s) links, and bare or
+ * `<…>` `mousse://` addresses (which the core checks before they show as a link, MessageLinks.kt).
+ */
 internal fun parseInline(source: String): MdInline {
     val out = StringBuilder()
     val spans = mutableListOf<MdSpan>()
@@ -188,12 +191,34 @@ internal fun parseInline(source: String): MdInline {
                     continue
                 }
             }
+            if ((c == 'm' || c == 'M') && MdStyle.Link !in outer && boundary(text, i - 1) &&
+                text.startsWith(MOUSSE_SCHEME, i, ignoreCase = true)
+            ) {
+                val end = bareMousseEnd(text, i)
+                if (end > i) {
+                    val start = out.length
+                    out.append(text, i, end)
+                    spans += MdSpan(start, out.length, MdStyle.Link, text.substring(i, end))
+                    i = end
+                    continue
+                }
+            }
+            if (c == '<' && MdStyle.Link !in outer && text.startsWith(MOUSSE_SCHEME, i + 1, ignoreCase = true)) {
+                val end = bareMousseEnd(text, i + 1)
+                if (end > i + 1 && end < text.length && text[end] == '>') {
+                    val start = out.length
+                    out.append(text, i + 1, end)
+                    spans += MdSpan(start, out.length, MdStyle.Link, text.substring(i + 1, end))
+                    i = end + 1
+                    continue
+                }
+            }
             if (c == '[') {
                 val close = text.indexOf("](", i + 1)
                 val end = if (close > 0) text.indexOf(')', close + 2) else -1
                 if (close > i && end > close) {
                     val start = out.length
-                    scan(text.substring(i + 1, close), outer)
+                    scan(text.substring(i + 1, close), outer + MdStyle.Link)
                     spans += MdSpan(start, out.length, MdStyle.Link, text.substring(close + 2, end).trim())
                     i = end + 1
                     continue
@@ -228,3 +253,37 @@ internal fun parseInline(source: String): MdInline {
 }
 
 private fun boundary(text: String, index: Int) = index !in text.indices || !text[index].isLetterOrDigit()
+
+internal const val MOUSSE_SCHEME = "mousse://"
+
+/**
+ * Where a bare `mousse://` address that starts at [start] ends, with the core's rule (`core/src/links.rs`,
+ * `address_end`): the run of characters an address may hold, without the punctuation that ends a sentence. [start]
+ * when it is cut short by a letter outside ASCII (`mousse://thread/t-ü`), which makes it other text.
+ */
+internal fun mousseAddressEnd(text: String, start: Int): Int {
+    var end = start
+    val limit = minOf(text.length, start + 4097)
+    while (end < limit) {
+        val ch = text[end]
+        if (ch.code !in 0x21..0x7e || ch in "<>[]`\"'()") break
+        end++
+    }
+    if (end - start > 4096) return start
+    while (end > start + MOUSSE_SCHEME.length && text[end - 1] in ".,;:!?)*~") end--
+    if (end < text.length && text[end].isLetterOrDigit()) return start
+    return if (end > start + MOUSSE_SCHEME.length) end else start
+}
+
+/**
+ * Where a bare or `<…>` Mousse address that starts at [start] ends, [start] when there is none. As in the core
+ * (`message_links`), only a thread or bot address counts outside a Markdown link: a pairing link or another kind shows
+ * as a link only where someone wrote it as one.
+ */
+internal fun bareMousseEnd(text: String, start: Int): Int {
+    // As the core, an address starts a word: not after a letter, a digit or `_`.
+    if (start > 0 && text[start - 1] == '_') return start
+    val host = start + MOUSSE_SCHEME.length
+    val named = text.startsWith("thread/", host, ignoreCase = true) || text.startsWith("bot/", host, ignoreCase = true)
+    return if (named) mousseAddressEnd(text, start) else start
+}

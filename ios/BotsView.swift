@@ -64,7 +64,7 @@ struct BotsView: View {
             BotReply(text: message.text, placeholder: message.placeholder, grouped: grouped) {
                 if let pictures { MessageMedia(items: message.media, reader: pictures, message: message.id) }
                 card(message)
-                ThreadLinkRows(links: threadLinks(text: message.text), describe: describe)
+                MessageLinkRows(text: message.text, describe: describe)
             }
         }
     }
@@ -330,9 +330,7 @@ struct BotsView: View {
             guard watching, !showingPanel, let bot else { mini = nil; return }
             await watchBotBrowser(core, sessions, computer: computer, bot: bot.id, watch: .mini) { mini = $0 }
         }
-        .opensThreadLinks(sessions: sessions, computer: computer) { link in
-            link.node == nil ? state?.live?.threads.first { $0.id == link.thread }?.title : nil
-        }
+        .opensThreadLinks(sessions: sessions, computer: computer)
         .onAppear {
             guard !started else { return }
             started = true

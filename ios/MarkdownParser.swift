@@ -157,7 +157,8 @@ private func cells(_ line: String) -> [String] {
     return text.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
 }
 
-/// Inline styles over Characters: `code`, **bold**, *italic* / _italic_, ~~strike~~, [links](url) and bare http(s) links.
+/// Inline styles over Characters: `code`, **bold**, *italic* / _italic_, ~~strike~~, [links](url), bare http(s) links,
+/// and bare or `<…>` `mousse://` addresses (which the core checks before they show as a link, MessageLinks.swift).
 func parseInline(_ source: String) -> (text: String, spans: [MdSpan]) {
     var out: [Character] = []
     var spans: [MdSpan] = []
@@ -173,7 +174,7 @@ func parseInline(_ source: String) -> (text: String, spans: [MdSpan]) {
         let m = Array(mark)
         return at + m.count <= text.count && Array(text[at..<at + m.count]) == m
     }
-    func scan(_ text: [Character]) {
+    func scan(_ text: [Character], inLink: Bool = false) {
         var i = 0
         while i < text.count {
             let c = text[i]
@@ -219,9 +220,29 @@ func parseInline(_ source: String) -> (text: String, spans: [MdSpan]) {
                     continue
                 }
             }
+            if (c == "m" || c == "M"), !inLink, boundary(text, i - 1) {
+                let end = bareMousseEnd(text, i)
+                if end > i {
+                    let start = out.count
+                    out.append(contentsOf: text[i..<end])
+                    spans.append(MdSpan(start: start, end: out.count, style: .link, url: String(text[i..<end])))
+                    i = end
+                    continue
+                }
+            }
+            if c == "<", !inLink {
+                let end = bareMousseEnd(text, i + 1)
+                if end > i + 1, end < text.count, text[end] == ">" {
+                    let start = out.count
+                    out.append(contentsOf: text[(i + 1)..<end])
+                    spans.append(MdSpan(start: start, end: out.count, style: .link, url: String(text[(i + 1)..<end])))
+                    i = end + 1
+                    continue
+                }
+            }
             if c == "[", let close = find(text, ["]", "("], from: i + 1), let end = find(text, [")"], from: close + 2) {
                 let start = out.count
-                scan(Array(text[(i + 1)..<close]))
+                scan(Array(text[(i + 1)..<close]), inLink: true)
                 let url = String(text[(close + 2)..<end]).trimmingCharacters(in: .whitespaces)
                 spans.append(MdSpan(start: start, end: out.count, style: .link, url: url))
                 i = end + 1
@@ -239,7 +260,7 @@ func parseInline(_ source: String) -> (text: String, spans: [MdSpan]) {
                 while let e = end, mark == "_", !boundary(text, e + 1) { end = find(text, m, from: e + 1) }
                 if let e = end, e > i + m.count, !text[e - 1].isWhitespace {
                     let start = out.count
-                    scan(Array(text[(i + m.count)..<e]))
+                    scan(Array(text[(i + m.count)..<e]), inLink: inLink)
                     spans.append(MdSpan(start: start, end: out.count, style: style))
                     i = e + m.count
                     continue
@@ -251,4 +272,39 @@ func parseInline(_ source: String) -> (text: String, spans: [MdSpan]) {
     }
     scan(Array(source))
     return (String(out), spans.sorted { $0.start < $1.start })
+}
+
+let mousseScheme = "mousse://"
+
+/// Where a bare `mousse://` address that starts at `start` ends, with the core's rule (`core/src/links.rs`,
+/// `address_end`): the run of characters an address may hold, without the punctuation that ends a sentence. `start` when
+/// none starts there, or when a letter outside ASCII cuts it short (`mousse://thread/t-ü`), which makes it other text.
+func mousseAddressEnd(_ text: [Character], _ start: Int) -> Int {
+    let scheme = Array(mousseScheme)
+    guard start >= 0, start + scheme.count <= text.count,
+          zip(text[start..<start + scheme.count], scheme).allSatisfy({ $0.lowercased() == String($1) }) else { return start }
+    var end = start
+    let limit = min(text.count, start + 4097)
+    while end < limit, let ascii = text[end].asciiValue, (0x21...0x7e).contains(ascii), !"<>[]`\"'()".contains(text[end]) {
+        end += 1
+    }
+    if end - start > 4096 { return start }
+    while end > start + scheme.count, ".,;:!?)*~".contains(text[end - 1]) { end -= 1 }
+    if end < text.count, text[end].isLetter || text[end].isNumber { return start }
+    return end > start + scheme.count ? end : start
+}
+
+/// Where a bare or `<…>` Mousse address that starts at `start` ends, `start` when there is none. As in the core
+/// (`message_links`), only a thread or bot address counts outside a Markdown link: a pairing link or another kind shows
+/// as a link only where someone wrote it as one.
+func bareMousseEnd(_ text: [Character], _ start: Int) -> Int {
+    // As the core, an address starts a word: not after a letter, a digit or `_`.
+    if start > 0, start <= text.count, text[start - 1] == "_" { return start }
+    let host = start + mousseScheme.count
+    func names(_ word: String) -> Bool {
+        let w = Array(word)
+        return host >= 0 && host + w.count <= text.count
+            && zip(text[host..<host + w.count], w).allSatisfy { $0.lowercased() == String($1) }
+    }
+    return names("thread/") || names("bot/") ? mousseAddressEnd(text, start) : start
 }

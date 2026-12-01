@@ -89,7 +89,7 @@ struct AppRoot: View {
     var body: some View {
         Group {
             if paired {
-                HomeView(sessions: sessions, pair: pair, start: start)
+                HomeView(sessions: sessions, pair: pair, start: start) { pairingSheet = PairingSheet(invitation: $0) }
             } else {
                 NavigationView {
                     PairingView(engine: pairing, invitationURL: invitation)
@@ -108,9 +108,22 @@ struct AppRoot: View {
                 statuses = await sessions.nextStatuses(afterRevision: statuses.revision)
             }
         }
+        // A `mousse://` link from outside the app (a browser, notes, another chat), also from a cold start. A pairing
+        // link opens pairing, which asks before anything is joined. A thread or bot link waits in LinkInbox until the
+        // home is up, then opens there; anything the core doesn't read as a Mousse address is dropped. A link only
+        // navigates.
         .onOpenURL { url in
-            guard url.scheme?.lowercased() == "mousse", url.host?.lowercased() == "pair" else { return }
-            if paired { pairingSheet = PairingSheet(invitation: url) } else { invitation = url }
+            guard url.scheme?.lowercased() == "mousse", let link = parseMousseLink(href: url.absoluteString) else { return }
+            switch link.kind {
+            case .pair:
+                guard let checked = URL(string: link.href) else { return }
+                if paired { pairingSheet = PairingSheet(invitation: checked) } else { invitation = checked }
+            case .thread, .bot:
+                // Kept while pairing finishes, as on Android; LinkInbox drops it if the home doesn't take it soon.
+                LinkInbox.shared.post(link)
+            case .other:
+                break
+            }
         }
         // The sheet carries its link: a sheet built from isPresented kept the link it had when the body last ran, and
         // the body doesn't read the link while paired, so a link that opened it was dropped.

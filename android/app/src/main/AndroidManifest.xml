@@ -17,11 +17,16 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- mousse:// links from outside the app: pairing, a thread, a bot. The core checks each address
+                 (core/src/links.rs) before the app does anything; a link only ever navigates. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="mousse" android:host="pair" />
+                <data android:scheme="mousse" />
+                <data android:host="pair" />
+                <data android:host="thread" />
+                <data android:host="bot" />
             </intent-filter>
         </activity>
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.files" android:exported="false" android:grantUriPermissions="true">

@@ -11,6 +11,7 @@ import uniffi.mousse_mobile_core.MobileLists
 import uniffi.mousse_mobile_core.MobileReach
 import uniffi.mousse_mobile_core.MobileSessions
 import uniffi.mousse_mobile_core.MobileThread
+import uniffi.mousse_mobile_core.MobileThreadLinks
 import uniffi.mousse_mobile_core.MobileThreadMedia
 import uniffi.mousse_mobile_core.MobileThreadStart
 import uniffi.mousse_mobile_core.MobileWorkspace
@@ -34,6 +35,7 @@ internal open class CoreObjects {
         MobileBotBrowser(sessions, computer, bot, width, fps)
     open fun home(sessions: MobileSessions) = MobileHome(sessions)
     open fun reach(sessions: MobileSessions, computer: String): List<MobileReach> = sessions.reach(computer)
+    open fun links(sessions: MobileSessions) = MobileThreadLinks(sessions)
 }
 
 internal val LocalCoreObjects = staticCompositionLocalOf { CoreObjects() }

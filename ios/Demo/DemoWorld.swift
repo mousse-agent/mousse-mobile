@@ -70,6 +70,7 @@ final class DemoWorld: @unchecked Sendable {
     private let lock = NSLock()
     lazy var sessions: MobileSessions = DemoSessions(world: self)
     lazy var core: CoreObjects = DemoCore(world: self)
+    var linkPeeks: JSON { data.object("linkPeeks") ?? [:] }
     lazy var panels = DemoPanels(data: data.object("botPanels") ?? [:], folder: folder)
     lazy var home = DemoHome(fixture: computers.isEmpty ? ["computers": [Any]()] : data.object("home") ?? [:], usage: data.object("usage"))
 
@@ -399,6 +400,27 @@ private final class DemoCore: CoreObjects, @unchecked Sendable {
     }
     override func home(_ sessions: MobileSessions) throws -> MobileHome { world.home }
     override func reach(_ sessions: MobileSessions, computer: String) -> [MobileReach] { world.reach(computer) }
+    override func links(_ sessions: MobileSessions) -> MobileThreadLinks { DemoLinks(peeks: world.linkPeeks) }
+}
+
+/// Linked threads the home doesn't list, answered from `linkPeeks` in the fixture after a short wait.
+private final class DemoLinks: MobileThreadLinks, @unchecked Sendable {
+    let peeks: JSON
+    init(peeks: JSON) { self.peeks = peeks; super.init(noHandle: NoHandle()) }
+    required init(unsafeFromHandle handle: UInt64) { fatalError("demo only") }
+    override func kept(computer: String?, thread: String) -> MobileThreadPeek? { nil }
+    override func peek(computer: String?, thread: String) async -> MobileThreadPeek {
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        let value = peeks.object(thread)
+        let reach: MobileThreadReach
+        switch value?.text("reach") {
+        case "readable": reach = .readable
+        case "unreachable": reach = .unreachable
+        default: reach = .notHere
+        }
+        return MobileThreadPeek(thread: thread, computer: value?.text("computer") ?? computer, reach: reach, title: value?.text("title"),
+                                activity: value?.text("activity"), archived: false, failure: reach == .unreachable ? .offline : nil)
+    }
 }
 
 private final class DemoSessions: MobileSessions, @unchecked Sendable {

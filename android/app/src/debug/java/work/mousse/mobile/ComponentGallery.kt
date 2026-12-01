@@ -61,7 +61,7 @@ import java.util.TimeZone
 /** The gallery's sections in order: `components/<id>` shows one of them; `components/sheet` also opens the sheet. */
 private val gallerySections = listOf(
     "buttons" to "Buttons", "icons" to "Icon buttons and icons", "fields" to "Text and search fields",
-    "status" to "Status chips and marks", "lists" to "Lists", "states" to "States and loading",
+    "status" to "Status chips and marks", "links" to "Link chips", "lists" to "Lists", "states" to "States and loading",
     "progress" to "Progress", "surfaces" to "Lit surfaces", "composer" to "Composer", "suggestions" to "Composer suggestions",
     "emoji" to "Emoji picker", "dictation" to "Dictation", "sheet" to "Sheet", "panel" to "Detail panel",
     "faces" to "Bot faces", "type" to "Type",
@@ -91,6 +91,7 @@ internal fun ComponentGallery(section: String?) {
                     "icons" -> item(key = id) { IconButtons() }
                     "fields" -> item(key = id) { Fields() }
                     "status" -> item(key = id) { Statuses() }
+                    "links" -> item(key = id) { LinkChips() }
                     "lists" -> lists()
                     "states" -> item(key = id) { States() }
                     "progress" -> item(key = id) { Progress() }
@@ -336,6 +337,27 @@ private fun Fields() = Padded {
     MousseTextField("Can’t change this", {}, "Disabled", enabled = false)
     SearchField(search, { search = it }, "Search threads")
     SearchField(searching, { searching = it }, "Search threads")
+}
+
+/** Links in text as chips (LinkChip): a thread with its state, one the phone can't open, a bot, a computer-only link. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LinkChips() = Padded {
+    var actions by remember { mutableStateOf<LinkChipLook?>(null) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(MousseTokens.space2), verticalArrangement = Arrangement.spacedBy(MousseTokens.space2)) {
+        for (look in listOf(
+            LinkChipLook(MousseIcons.chat, "Fix flaky pairing test", "Working", Tone.Running),
+            LinkChipLook(MousseIcons.chat, "Pick a chart library", "Needs you", Tone.NeedsYou),
+            LinkChipLook(MousseIcons.chat, "Upgrade Gradle to 9", "Failed", Tone.Danger),
+            LinkChipLook(MousseIcons.chat, "A thread"),
+            LinkChipLook(MousseIcons.chat, "A very long thread title that keeps going past the chip's width", "Done", Tone.Success),
+            LinkChipLook(MousseIcons.lock, "Plusie’s run", "Can’t open here", quiet = true),
+            LinkChipLook(MousseIcons.offline, "Nightly build", "Offline", quiet = true),
+            LinkChipLook(MousseIcons.bot, "Plusie"),
+            LinkChipLook(MousseIcons.computer, "Mousse Plus sign-up", "On computer", quiet = true),
+        )) LinkChip(look, onClick = {}, onLongClick = { actions = look }, modifier = Modifier.height(28.dp))
+    }
+    actions?.let { look -> LinkActionsSheet(look.label, "mousse://thread/t-running", onDismiss = { actions = null }, onOpen = {}) }
 }
 
 @OptIn(ExperimentalLayoutApi::class)

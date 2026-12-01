@@ -233,6 +233,10 @@ enum MarkdownCache {
                     link = true
                     if let target = span.url, target.hasPrefix("http://") || target.hasPrefix("https://") {
                         url = URL(string: target)
+                    } else if let target = span.url, target.lowercased().hasPrefix(mousseScheme), parseMousseLink(href: target) != nil {
+                        // A Mousse address the core reads is a place in the app: the screen's link host opens it there
+                        // (ThreadLinks.swift), and the message shows it as a chip too (MessageLinks.swift).
+                        url = URL(string: target)
                     }
                 }
             }

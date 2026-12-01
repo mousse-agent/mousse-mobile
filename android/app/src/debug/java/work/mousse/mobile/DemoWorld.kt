@@ -59,6 +59,9 @@ import uniffi.mousse_mobile_core.suggestionsFromOptions
 import uniffi.mousse_mobile_core.MobileThread
 import uniffi.mousse_mobile_core.MobileThreadActions
 import uniffi.mousse_mobile_core.MobileThreadList
+import uniffi.mousse_mobile_core.MobileThreadLinks
+import uniffi.mousse_mobile_core.MobileThreadPeek
+import uniffi.mousse_mobile_core.MobileThreadReach
 import uniffi.mousse_mobile_core.MobileThreadMedia
 import uniffi.mousse_mobile_core.MobileThreadRow
 import uniffi.mousse_mobile_core.MobileThreadStart
@@ -284,6 +287,7 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
         override fun botBrowser(sessions: MobileSessions, computer: String, bot: String, width: UInt, fps: UInt) = panels.browser(bot, fps)
         override fun home(sessions: MobileSessions): MobileHome = demoHome
         override fun reach(sessions: MobileSessions, computer: String): List<MobileReach> = DemoHome.reach(data.optJSONObject("reach"), computer)
+        override fun links(sessions: MobileSessions): MobileThreadLinks = DemoLinks()
     }
 
     private val demoHome by lazy {
@@ -425,6 +429,22 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
             outbox.update { box -> MobileOutbox(box.revision + 1u, box.rows.map { if (it.id == key) it.copy(status = MobileOutgoingStatus.SENT) else it }) }
             deliver(text, key)
             return MobileSendResult(null, null)
+        }
+    }
+
+    /** Linked threads the home doesn't list, answered from `linkPeeks` in the fixture after a short wait. */
+    private inner class DemoLinks : MobileThreadLinks(NoHandle) {
+        override fun kept(computer: String?, thread: String): MobileThreadPeek? = null
+        override suspend fun peek(computer: String?, thread: String): MobileThreadPeek {
+            delay(400)
+            val value = data.optJSONObject("linkPeeks")?.optJSONObject(thread)
+            val reach = when (value?.text("reach")) {
+                "readable" -> MobileThreadReach.READABLE
+                "unreachable" -> MobileThreadReach.UNREACHABLE
+                else -> MobileThreadReach.NOT_HERE
+            }
+            return MobileThreadPeek(thread, value?.text("computer") ?: computer, reach, value?.text("title"),
+                value?.text("activity"), false, if (reach == MobileThreadReach.UNREACHABLE) CallFailureKind.OFFLINE else null)
         }
     }
 
