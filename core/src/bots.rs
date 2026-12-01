@@ -1,5 +1,6 @@
 use super::{
     bot_cards::{Answers, MobileBotCard, MobileBotCardKind, FULL_NEEDED},
+    bot_reactions::{can_react, deliver, reaction_of, Reactions, NOT_REACTABLE},
     lists::has_stream,
     records::{Assembler, Binding, Cursor},
     rpc::{self, RpcError},
@@ -80,6 +81,14 @@ pub struct MobileBotMessage {
     #[serde(default)]
     #[uniffi(default)]
     pub reply_to: Option<MobileBotQuote>,
+    /// The owner's reaction on a bot's message (desktop's `reaction`), one emoji; never on the owner's own.
+    #[serde(default)]
+    #[uniffi(default)]
+    pub reaction: Option<String>,
+    /// The reaction shown is the owner's latest wish, not yet set on the computer.
+    #[serde(default)]
+    #[uniffi(default)]
+    pub reaction_pending: bool,
 }
 
 /// The message a bot chat message replies to: its id, whose it is and its first line (desktop's `BotChatQuote`).
@@ -125,6 +134,15 @@ pub struct MobileBotView {
     #[serde(skip)]
     pub failure: Option<CallFailureKind>,
     pub reason: Option<String>,
+    /// The bot's messages take the owner's reaction here: the chat sends and its computer lists `bots.chat.react`.
+    /// Kept through a dropped connection, when reactions wait on the phone.
+    #[serde(default)]
+    #[uniffi(default)]
+    pub can_react: bool,
+    /// A reaction sent while no one waited for it (after the chat came back) that the computer refused.
+    #[serde(skip)]
+    #[uniffi(default)]
+    pub reaction_failure: Option<super::MobileActionFailure>,
 }
 
 #[derive(uniffi::Object)]
@@ -133,6 +151,8 @@ pub struct MobileBots {
     computer: String,
     bot: Option<String>,
     answers: Answers,
+    /// The chat's reactions that wait or are on their way. Absent in the bots list.
+    reactions: Option<Arc<Reactions>>,
     updates: watch::Receiver<MobileBotView>,
     stop: watch::Sender<bool>,
 }
@@ -225,6 +245,54 @@ impl MobileBots {
             .await
             .err()
     }
+
+    /// Sets the owner's reaction on a bot's message, or takes it off with none. It shows at once, dimmed until the
+    /// computer has it; while the computer can't be reached it waits on this phone and goes when the chat is back.
+    /// Returns why it can't be set, or the computer's refusal when it was sent now.
+    pub async fn react(
+        &self,
+        message: String,
+        emoji: Option<String>,
+    ) -> Option<super::MobileActionFailure> {
+        let refused = |kind, reason: &str| {
+            Some(super::MobileActionFailure {
+                kind,
+                reason: reason.into(),
+            })
+        };
+        let (Some(bot), Some(reactions)) = (self.bot.clone(), self.reactions.clone()) else {
+            return refused(CallFailureKind::DidNotAnswer, NOT_REACTABLE);
+        };
+        {
+            let view = self.updates.borrow();
+            if !view.can_react {
+                return refused(
+                    CallFailureKind::UpdateNeeded,
+                    "This computer doesn’t take reactions from phones yet.",
+                );
+            }
+            match view.messages.iter().find(|row| row.id == message) {
+                Some(row) if !row.owner => {}
+                _ => return refused(CallFailureKind::DidNotAnswer, NOT_REACTABLE),
+            }
+        }
+        let request = match reactions.wish(&message, emoji.as_deref()) {
+            Ok(request) => request,
+            Err(failure) => return Some(failure),
+        };
+        reactions.wait_for(&request);
+        if let Ok(rt) = runtime() {
+            let _ = rt
+                .spawn(deliver(
+                    reactions.clone(),
+                    self.sessions.clone(),
+                    self.computer.clone(),
+                    bot,
+                ))
+                .await;
+        }
+        reactions.take_outcome(&request)
+    }
 }
 
 impl MobileBots {
@@ -239,7 +307,11 @@ impl MobileBots {
             &crate::perf::short(bot.as_deref().unwrap_or(&computer)),
         );
         let (kind, id) = cache_key(bot.as_deref());
-        let (send, updates) = watch::channel(MobileBotView::default());
+        let (send, raw) = watch::channel(MobileBotView::default());
+        let (shown, updates) = watch::channel(MobileBotView::default());
+        let reactions = bot
+            .as_deref()
+            .map(|bot| Reactions::shared(&sessions.identity.sandbox, &computer, bot));
         if let Some(mut view) = cache::read::<MobileBotView>(&computer, kind, id) {
             // Shown until the computer answers: nothing here can be sent or answered.
             view.loaded = true;
@@ -249,6 +321,7 @@ impl MobileBots {
             view.activity = None;
             view.failure = None;
             view.reason = None;
+            view.reaction_failure = None;
             for card in view.messages.iter_mut().filter_map(|row| row.card.as_mut()) {
                 card.choices.clear();
             }
@@ -256,21 +329,40 @@ impl MobileBots {
             timer.mark("cache");
             timer.note("cache hit");
         }
+        // What the cache showed, with the reactions waiting on this phone, shows at once.
+        let mut first = raw.borrow().clone();
+        if let Some(reactions) = &reactions {
+            reactions.show(&mut first);
+        }
+        publish(&shown, first);
         let (stop, cancelled) = watch::channel(false);
         let rt = runtime()?;
-        rt.spawn(keep(updates.clone(), computer.clone(), bot.clone(), timer));
+        rt.spawn(keep(raw.clone(), computer.clone(), bot.clone(), timer));
+        rt.spawn(show(
+            raw,
+            shown,
+            Delivery {
+                reactions: reactions.clone(),
+                sessions: sessions.clone(),
+                computer: computer.clone(),
+                bot: bot.clone(),
+            },
+            cancelled.clone(),
+        ));
         rt.spawn(run(
             sessions.clone(),
             computer.clone(),
             bot.clone(),
             send,
             cancelled,
+            reactions.clone(),
         ));
         Ok(Arc::new(Self {
             sessions,
             computer,
             bot,
             answers: Answers::default(),
+            reactions,
             updates,
             stop,
         }))
@@ -308,6 +400,60 @@ fn face_key(row: &MobileBotRow) -> String {
         row.colour,
         row.face_drawn
     )
+}
+
+struct Delivery {
+    reactions: Option<Arc<Reactions>>,
+    sessions: Arc<MobileSessions>,
+    computer: String,
+    bot: Option<String>,
+}
+
+/// Show the chat as its computer has it with the owner's reactions on it, and send the waiting ones each time the
+/// chat is back.
+async fn show(
+    mut raw: watch::Receiver<MobileBotView>,
+    shown: watch::Sender<MobileBotView>,
+    delivery: Delivery,
+    mut stop: watch::Receiver<bool>,
+) {
+    let mut changes = delivery
+        .reactions
+        .as_ref()
+        .map(|reactions| reactions.changed.subscribe());
+    let mut live = false;
+    loop {
+        let mut view = raw.borrow_and_update().clone();
+        if let Some(changes) = changes.as_mut() {
+            changes.borrow_and_update();
+        }
+        if let (Some(reactions), Some(bot)) = (&delivery.reactions, &delivery.bot) {
+            reactions.settle(&view);
+            let now = view.loaded && view.failure.is_none() && view.can_send && view.can_react;
+            if now && !live && reactions.has_waiting() {
+                tokio::spawn(deliver(
+                    reactions.clone(),
+                    delivery.sessions.clone(),
+                    delivery.computer.clone(),
+                    bot.clone(),
+                ));
+            }
+            live = now;
+            reactions.show(&mut view);
+        }
+        publish(&shown, view);
+        let reactions = async {
+            match changes.as_mut() {
+                Some(changes) => changes.changed().await.is_ok(),
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            _ = stop.changed() => return,
+            changed = raw.changed() => if changed.is_err() { return },
+            _ = reactions => {},
+        }
+    }
 }
 
 /// Write each settled live view to the cache, and time the first one.
@@ -434,8 +580,8 @@ impl Drop for MobileBots {
     }
 }
 
-/// Whether this chat may send and attach, and whether this device is at Full there.
-type Access = (bool, bool, Option<bool>);
+/// Whether this chat may send and attach, whether this device is at Full there, and whether it may react.
+type Access = (bool, bool, Option<bool>, bool);
 
 fn publish(send: &watch::Sender<MobileBotView>, mut view: MobileBotView) {
     view.revision = send.borrow().revision + 1;
@@ -738,6 +884,8 @@ impl Projection {
                 send_keys: super::send::bot_send_keys(value),
                 card,
                 reply_to: MobileBotQuote::parse(&value["replyTo"]),
+                reaction: reaction_of(value),
+                reaction_pending: false,
             },
         );
         while self.messages.len() > MAX_MESSAGES {
@@ -843,10 +991,15 @@ impl Projection {
         }
     }
 
-    fn publish(&self, send: &watch::Sender<MobileBotView>, (can_send, can_attach, full): Access) {
+    fn publish(
+        &self,
+        send: &watch::Sender<MobileBotView>,
+        (can_send, can_attach, full, can_react): Access,
+    ) {
         let mut view = self.view.clone();
         view.can_send = can_send;
         view.can_attach = can_attach;
+        view.can_react = can_react;
         view.messages = self.messages.values().cloned().collect();
         // An ask needs this device at Full. Say so in the computer's words, not with a dead card.
         if full == Some(false) {
@@ -868,6 +1021,7 @@ pub(super) async fn run(
     bot: Option<String>,
     send: watch::Sender<MobileBotView>,
     mut stop: watch::Receiver<bool>,
+    reactions: Option<Arc<Reactions>>,
 ) {
     let mut statuses = sessions.status_receiver();
     let (kind, subject, method, params) = match &bot {
@@ -912,7 +1066,8 @@ pub(super) async fn run(
                         let head = Cursor::parse(&opened["head"])?;
                         let channel = Channel::open(&app.transport, "mousse.botsub").await?;
                         let can_send = info["bots"]["bots.chat.send"].as_u64().unwrap_or(0) >= 1;
-                        Ok((binding, head, channel, (can_send, super::send::bot_upload_supported(info), full)))
+                        let access = (can_send, super::send::bot_upload_supported(info), full, can_react(info, can_send));
+                        Ok((binding, head, channel, access))
                     }.await)
                 }
             }) => result.map_err(|error| rpc::call_failure(error.kind)).and_then(|result| result),
@@ -920,7 +1075,7 @@ pub(super) async fn run(
         let error = match result {
             Ok((binding, head, channel, access)) => tokio::select! {
                 _ = stop.changed() => return,
-                result = follow(channel, binding, head, &subject, bot.as_deref(), &send, access) => result.unwrap_err(),
+                result = follow(channel, binding, head, &subject, bot.as_deref(), &send, access, reactions.as_deref()) => result.unwrap_err(),
             },
             Err(error) => error,
         };
@@ -968,6 +1123,7 @@ pub(super) async fn run(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn follow(
     mut channel: Channel,
     binding: Binding,
@@ -975,12 +1131,28 @@ async fn follow(
     subject: &str,
     bot: Option<&str>,
     send: &watch::Sender<MobileBotView>,
-    (can_send, can_attach, full): Access,
+    (can_send, can_attach, full, can_react): Access,
+    reactions: Option<&Reactions>,
 ) -> Result<std::convert::Infallible, RpcError> {
     if head.epoch == 0 {
         return Err(RpcError::protocol());
     }
-    let access = (bot.is_some() && can_send, bot.is_some() && can_attach, full);
+    let access = (
+        bot.is_some() && can_send,
+        bot.is_some() && can_attach,
+        full,
+        bot.is_some() && can_react,
+    );
+    // The stream brought rows from the computer: the view published next settles the reactions sent for them.
+    let seen = |message: Option<&str>| {
+        if let Some(reactions) = reactions {
+            let at = send.borrow().revision;
+            match message {
+                Some(message) => reactions.seen(message, at),
+                None => reactions.seen_all(at),
+            }
+        }
+    };
     let mut state = Projection::default();
     let mut cursor = Cursor {
         epoch: head.epoch,
@@ -1063,6 +1235,10 @@ async fn follow(
                         }
                         dirty |= projection.event(&envelope["body"], subject, bot, false)?
                             && !recovering;
+                        let body = &envelope["body"];
+                        if !recovering && body["type"] == "bots.message" {
+                            seen(body["data"]["message"]["id"].as_str());
+                        }
                     } else if let Some(snapshot) = assembler.apply(envelope)? {
                         if recovering {
                             let mut projection = Projection::default();
@@ -1072,6 +1248,7 @@ async fn follow(
                             state.snapshot(&snapshot, bot)?;
                             installed = true;
                             dirty = true;
+                            seen(None);
                         }
                     }
                 }
@@ -1080,6 +1257,7 @@ async fn follow(
                         return Err(RpcError::protocol());
                     }
                     state = pending.take().ok_or_else(RpcError::protocol)?;
+                    seen(None);
                     installed = true;
                     dirty = true;
                     recovering = false;
