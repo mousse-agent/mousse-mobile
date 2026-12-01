@@ -100,6 +100,7 @@ internal fun ThreadScreen(
     val composer = remember(sessions, computer, thread) { core.composer(sessions, computer, thread) }
     val media = remember(sessions, computer, thread) { core.media(sessions, computer, thread) }
     val pictures = remember(media) { threadMediaReader(media, computer, thread) }
+    val applets = remember(sessions, computer, thread) { core.threadApplets(sessions, computer, thread) }
     var expanded by remember(computer, thread) { mutableStateOf<String?>(null) }
     var fullText by remember(computer, thread) { mutableStateOf<String?>(null) }
     var textMissing by remember(computer, thread) { mutableStateOf(false) }
@@ -270,6 +271,7 @@ internal fun ThreadScreen(
                                         }
                                     }
                                     MessageMedia(row.media, pictures, row.id)
+                                    MessageApplets(row.applets, applets, row.id)
                                 }
                                 }
                             }

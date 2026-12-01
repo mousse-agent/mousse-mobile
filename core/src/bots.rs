@@ -89,6 +89,14 @@ pub struct MobileBotMessage {
     #[serde(default)]
     #[uniffi(default)]
     pub reaction_pending: bool,
+    /// The cards the bot showed with it (`show_card`), and Mousse's own, drawn on the phone.
+    #[serde(default)]
+    #[uniffi(default)]
+    pub cards: Vec<super::MobileShowCard>,
+    /// The applets it published, read from the computer when shown.
+    #[serde(default)]
+    #[uniffi(default)]
+    pub applets: Vec<super::MobileAppletRef>,
 }
 
 /// The message a bot chat message replies to: its id, whose it is and its first line (desktop's `BotChatQuote`).
@@ -811,11 +819,13 @@ impl Projection {
     fn message(&mut self, value: &Value) -> Result<(), RpcError> {
         let seq = value["seq"].as_u64().ok_or_else(RpcError::protocol)?;
         let mut unavailable = Vec::new();
-        if has_rows(&value["applets"]) {
+        let (cards, missed) = super::show_cards::cards(value);
+        let applets = super::applets::bot_applets(value);
+        // Applets and cards draw on the phone; one it can't draw, and an ask it can't answer, says where to open it.
+        if has_rows(&value["applets"]) && applets.is_empty() {
             unavailable.push("Applet");
         }
-        // A gallery's pictures show as the message's own pictures.
-        if (has_rows(&value["cards"]) && !super::bot_media::only_galleries(value))
+        if missed
             || ["action", "ask", "question"]
                 .iter()
                 .any(|key| value.get(key).is_some_and(|v| !v.is_null()))
@@ -834,7 +844,7 @@ impl Projection {
             .map(|row| row.id.clone())
             .unwrap_or_default();
         let card = MobileBotCard::parse(value, bot);
-        if card.is_some() && !has_rows(&value["cards"]) {
+        if card.is_some() && !missed {
             unavailable.retain(|kind| *kind != "Card");
         }
         let placeholder = (!unavailable.is_empty())
@@ -842,7 +852,11 @@ impl Projection {
         let raw = value["text"].as_str().ok_or_else(RpcError::protocol)?;
         // The host appends a Markdown fallback after this UTF-16 offset. The native
         // transcript already renders its own placeholder for the referenced applet.
-        let words = if placeholder.is_some() || card.is_some() || has_rows(&value["cards"]) {
+        let words = if placeholder.is_some()
+            || card.is_some()
+            || has_rows(&value["cards"])
+            || has_rows(&value["applets"])
+        {
             value["plainFrom"]
                 .as_u64()
                 .and_then(|offset| {
@@ -879,13 +893,20 @@ impl Projection {
                 id: text(&value["id"], 128)?,
                 owner: value["author"] == "owner",
                 text: limited(words, TEXT_BYTES),
-                media: super::bot_media::bot_media(value, words, &bot_id),
+                media: super::bot_media::bot_media(
+                    value,
+                    words,
+                    &bot_id,
+                    &super::show_cards::gallery_places(&cards),
+                ),
                 placeholder,
                 send_keys: super::send::bot_send_keys(value),
                 card,
                 reply_to: MobileBotQuote::parse(&value["replyTo"]),
                 reaction: reaction_of(value),
                 reaction_pending: false,
+                cards,
+                applets,
             },
         );
         while self.messages.len() > MAX_MESSAGES {

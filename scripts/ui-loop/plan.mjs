@@ -126,6 +126,14 @@ export const plan = [
   // a file chip, a picture that fails; then the owner's own attachment, and the picture full screen.
   { name: "bot-media", route: "studio/bot/b-scout", settle: 1800, steps: [{ shot: "latest" }, { swipe: "down" }, { wait: 1200 }] },
   { name: "bot-media-viewer", route: "studio/bot/b-scout", settle: 1800, steps: [{ tap: "^Chat screen$", settle: 1500 }] },
+  // A bot's applets (a progress bar whose height comes from its content, a chart, one the phone can't read) and, above
+  // them, every kind of card; then an applet full screen.
+  {
+    name: "bot-applets", route: "studio/bot/b-ledger", settle: 2500,
+    steps: [{ shot: "latest" }, ...[1, 2, 3, 4].flatMap((page) =>
+      [{ swipe: "down" }, { swipe: "down" }, { swipe: "down" }, { wait: 800 }, { shot: `up-${page}` }])],
+  },
+  { name: "bot-applet-full", route: "studio/bot/b-ledger", settle: 2500, steps: [{ tap: "^Full screen$", settle: 1500 }] },
   {
     name: "bot-send", route: "studio/bot/b-scout", themes: ["dark"],
     steps: [{

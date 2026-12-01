@@ -1,4 +1,4 @@
-use super::super::bot_media::{bot_file_ref, bot_media, is_bot_file_ref, only_galleries, OUTSIDE};
+use super::super::bot_media::{bot_file_ref, bot_media, is_bot_file_ref, OUTSIDE};
 use super::*;
 use serde_json::json;
 
@@ -17,7 +17,7 @@ fn a_local_picture_in_the_bots_folder_is_read_by_its_place() {
     let text = format!(
         "Before and after:\n\n![Chat screen]({FOLDER}\\gallery\\0.1.2\\android-before-after-chat.png)\n![](<{FOLDER}\\gallery\\with space.png>)"
     );
-    let media = bot_media(&json!({"author":"bot"}), &text, BOT);
+    let media = bot_media(&json!({"author":"bot"}), &text, BOT, &[]);
     assert_eq!(media.len(), 2);
     assert_eq!(media[0].kind, MobileMediaKind::Picture);
     assert_eq!(media[0].name, "Chat screen");
@@ -33,6 +33,7 @@ fn a_local_picture_in_the_bots_folder_is_read_by_its_place() {
         &json!({"author":"bot"}),
         r"![x](C:\Users\me\Desktop\shot.png)",
         BOT,
+        &[],
     );
     assert_eq!(outside[0].path, None);
     assert_eq!(outside[0].note.as_deref(), Some(OUTSIDE));
@@ -44,7 +45,7 @@ fn a_file_url_and_a_posix_path_name_the_same_places() {
     assert_eq!(bot_file_ref(mac, BOT).as_deref(), Some("shots/a.png"));
     let text =
         "![a](file:///C:/Users/me/.mousse/profiles/p1/bots/files/bot-5f6a410ce4c1/shots/b%20c.png)";
-    let media = bot_media(&json!({"author":"bot"}), text, BOT);
+    let media = bot_media(&json!({"author":"bot"}), text, BOT, &[]);
     assert_eq!(media[0].path.as_deref(), Some("shots/b c.png"));
 }
 
@@ -80,7 +81,7 @@ fn another_bots_folder_and_escapes_are_refused() {
 #[test]
 fn web_pictures_are_links_and_fenced_code_is_skipped() {
     let text = "![logo](https://example.com/logo.png)\n```\n![no](C:\\x\\bots\\files\\bot-5f6a410ce4c1\\no.png)\n```\n![](http://cdn.example.org/a.png \"title\")";
-    let media = bot_media(&json!({"author":"bot"}), text, BOT);
+    let media = bot_media(&json!({"author":"bot"}), text, BOT, &[]);
     assert_eq!(
         names(&media),
         vec![
@@ -106,7 +107,7 @@ fn attachments_show_as_pictures_or_files_owner_first() {
     });
     let text =
         format!("Look ![again]({FOLDER}\\attachments\\shot.png) and ![](https://x.test/y.png)");
-    let media = bot_media(&message, &text, BOT);
+    let media = bot_media(&message, &text, BOT, &[]);
     assert_eq!(
         names(&media),
         vec![
@@ -124,6 +125,7 @@ fn attachments_show_as_pictures_or_files_owner_first() {
         &json!({"author":"bot","attachments":[{"name":"b.png","image":true,"path":"b.png"}]}),
         &format!("![a]({FOLDER}\\a.png)"),
         BOT,
+        &[],
     );
     assert_eq!(
         bot.iter().map(|m| m.path.as_deref()).collect::<Vec<_>>(),
@@ -132,21 +134,18 @@ fn attachments_show_as_pictures_or_files_owner_first() {
 }
 
 #[test]
-fn gallery_pictures_show_once_and_only_galleries_need_no_placeholder() {
+fn a_gallery_cards_pictures_show_on_its_card_not_again_among_the_files() {
     let message = json!({
         "author": "bot",
-        "attachments": [{"name":"a.png","image":true,"path":"g/a.png"}],
-        "cards": [{"type":"gallery","files":[{"name":"a.png","path":"g/a.png","index":0},{"name":"b.png","path":"g/b.png"}]}]
+        "attachments": [{"name":"a.png","image":true,"path":"g/a.png"},{"name":"c.png","image":true,"path":"g/c.png"}],
     });
-    let media = bot_media(&message, "", BOT);
+    let media = bot_media(&message, "", BOT, &["g/a.png".into(), "g/b.png".into()]);
     assert_eq!(
         media.iter().map(|m| m.path.as_deref()).collect::<Vec<_>>(),
-        vec![Some("g/a.png"), Some("g/b.png")]
+        vec![Some("g/c.png")]
     );
-    assert!(only_galleries(&message));
-    assert!(!only_galleries(
-        &json!({"cards":[{"type":"gallery"},{"type":"link"}]})
-    ));
+    // Control: without the card, the attachment shows.
+    assert_eq!(bot_media(&message, "", BOT, &[]).len(), 2);
 }
 
 #[test]

@@ -1,7 +1,16 @@
 //! Client for the app protocol on an authenticated Mousse Net stream.
+#[path = "applet_document.rs"]
+mod applet_document;
+pub use applet_document::*;
+#[path = "applets.rs"]
+mod applets;
+pub use applets::*;
 #[path = "bot_cards.rs"]
 mod bot_cards;
 pub use bot_cards::*;
+#[path = "show_cards.rs"]
+mod show_cards;
+pub use show_cards::*;
 #[path = "bot_media.rs"]
 mod bot_media;
 pub use bot_media::*;

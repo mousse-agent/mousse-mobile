@@ -1,5 +1,5 @@
 use super::*;
-use crate::app_session::Frame;
+use crate::app_session::{Frame, MobileShowCard};
 
 fn feed(grant: &str, rows: Value) -> Value {
     json!({"kind":"mousse.bots","version":1,"grant":grant,"bots":rows})
@@ -193,9 +193,84 @@ fn a_bot_chat_shows_its_pictures_and_files_instead_of_a_placeholder() {
     assert_eq!(sent.placeholder, None);
     assert_eq!(sent.media[0].path.as_deref(), Some("attachments/shot.png"));
     let reply = &state.messages[&2];
-    // A gallery's picture shows once, and a message of only galleries needs no "open on your computer".
+    // A gallery's picture shows once, on its card, and the message needs no "open on your computer".
     assert_eq!(reply.placeholder, None);
-    assert_eq!(reply.media.len(), 1);
-    assert_eq!(reply.media[0].path.as_deref(), Some("gallery/chat.png"));
+    assert!(reply.media.is_empty());
+    let [MobileShowCard::Gallery { pictures, .. }] = reply.cards.as_slice() else {
+        panic!("one gallery card: {:?}", reply.cards);
+    };
+    assert_eq!(pictures[0].path.as_deref(), Some("gallery/chat.png"));
     assert_eq!(reply.text, "Done:\n\n");
+}
+
+fn chat(messages: Value) -> Value {
+    json!({"kind":"mousse.bot","version":1,"bot":row_value("bot-1"),"page":{"messages":messages}})
+}
+
+#[test]
+fn cards_and_applets_draw_on_the_phone_and_a_revised_message_replaces_its_cards() {
+    let mut state = Projection::default();
+    let applet = json!({"reference":{"appletId":"applet_1","revisionId":"rev_1","sourceHash":"ab","title":"Phone app progress","description":""}});
+    state
+        .snapshot(
+            &chat(json!([{"seq":1,"id":"m","author":"bot","text":"Status\n\nBuild: 2 of 5\n_Applet: Phone app progress. It opens on the computer._",
+                "plainFrom":6,"cards":[{"type":"progress","label":"Build","done":2,"total":5}],"applets":[applet]}])),
+            Some("bot-1"),
+        )
+        .unwrap();
+    let first = &state.messages[&1];
+    assert_eq!(first.placeholder, None);
+    assert_eq!(first.text, "Status");
+    assert_eq!(first.applets[0].title, "Phone app progress");
+    assert!(matches!(
+        first.cards[0],
+        MobileShowCard::Progress {
+            done: 2,
+            total: 5,
+            ..
+        }
+    ));
+    // The bot revises the card: the computer sends the message again under its seq, and the new card replaces the old.
+    let revised = json!({"threadId":"mousse:bot:bot-1","type":"bots.message","data":{"botId":"bot-1","message":
+        {"seq":1,"id":"m","author":"bot","text":"Status\n\nBuild: 5 of 5","plainFrom":6,
+         "cards":[{"type":"progress","label":"Build","done":5,"total":5}]}}});
+    assert!(state
+        .event(&revised, "mousse:bot:bot-1", Some("bot-1"), false)
+        .unwrap());
+    let shown = &state.messages[&1];
+    assert_eq!(shown.cards.len(), 1);
+    assert!(matches!(
+        shown.cards[0],
+        MobileShowCard::Progress {
+            done: 5,
+            total: 5,
+            ..
+        }
+    ));
+    assert!(shown.applets.is_empty());
+}
+
+#[test]
+fn a_card_or_applet_the_phone_cant_draw_still_says_to_open_it_on_the_computer() {
+    let mut state = Projection::default();
+    state
+        .snapshot(
+            &chat(json!([
+                {"seq":1,"id":"a","author":"bot","text":"x","cards":[{"type":"poll","options":[]}]},
+                {"seq":2,"id":"b","author":"bot","text":"x","applets":[{"reference":{"title":"Broken"}}]},
+                {"seq":3,"id":"c","author":"bot","text":"x","cards":[{"type":"facts","rows":[{"label":"OS","value":"Android"}]}]}
+            ])),
+            Some("bot-1"),
+        )
+        .unwrap();
+    assert_eq!(
+        state.messages[&1].placeholder.as_deref(),
+        Some("Card · Open on your computer")
+    );
+    assert_eq!(
+        state.messages[&2].placeholder.as_deref(),
+        Some("Applet · Open on your computer")
+    );
+    assert_eq!(state.messages[&3].placeholder, None);
+    assert_eq!(state.messages[&3].cards.len(), 1);
 }

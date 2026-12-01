@@ -149,6 +149,7 @@ internal fun BotsScreen(
     val chatFace = profile?.let { rememberBotPicture(computer, it, reader) }
     val composer = remember(sessions, computer, botId) { core.botComposer(sessions, computer, botId) }
     val pictures = remember(sessions, computer, botId) { botMediaReader(core.botMedia(sessions, computer, botId), computer, botId) }
+    val applets = remember(sessions, computer, botId) { core.botApplets(sessions, computer, botId) }
     val confirmed = remember(view?.messages) { view?.messages.orEmpty().flatMap { it.sendKeys } }
     val outgoing = rememberOutgoing(composer, confirmed)
     val transcript = rememberLazyListState()
@@ -274,6 +275,8 @@ internal fun BotsScreen(
                             if (message.sendKeys.isNotEmpty()) sendTrace("host row composed")
                         }
                         val card: @Composable () -> Unit = {
+                            MessageCards(message.cards, pictures, message.id)
+                            MessageApplets(message.applets, applets, message.id)
                             message.card?.let { card -> reader?.let { answers -> BotCard(card) { choice -> answers.answer(card.id, choice) } } }
                         }
                         // As on desktop, a reply shows what it answers unless that is the message right above it.

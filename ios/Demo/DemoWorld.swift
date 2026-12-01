@@ -182,7 +182,9 @@ final class DemoWorld: @unchecked Sendable {
                                      MobileBotQuote(id: $0.text("id") ?? "", owner: $0.text("author") == "owner", text: $0.text("text") ?? "",
                                                     gone: $0.flag("gone"))
                                  },
-                                 reaction: $0.flag("owner") ? nil : $0.text("reaction"))
+                                 reaction: $0.flag("owner") ? nil : $0.text("reaction"),
+                                 // Cards and applets in desktop's shapes, read by the core's own parsers.
+                                 cards: mobileShowCards(messageJson: Self.encoded($0)), applets: mobileBotApplets(messageJson: Self.encoded($0)))
             } + panels.messages(bot),
             reply: nil, activity: chat.text("activity"), live: bot.flatMap { panels.live($0) }, failure: nil, reason: nil,
             canReact: bot != nil && value.flag("canReact"))
@@ -285,7 +287,17 @@ final class DemoWorld: @unchecked Sendable {
         return MobileMessage(id: value.text("id") ?? "", role: value.text("role") ?? "assistant", step: value.text("step"),
                       text: value.text("text") ?? "", attachments: false, shortened: value.flag("shortened"),
                       media: media(value.objects("media")),
-                      hidden: false, sendKeys: [], outcome: Self.outcome(value.text("outcome")))
+                      hidden: false, sendKeys: [], outcome: Self.outcome(value.text("outcome")), applets: [])
+    }
+
+    /// A fixture record as JSON text, for the core's own parsers.
+    static func encoded(_ value: JSON) -> String {
+        (try? JSONSerialization.data(withJSONObject: value)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+    }
+
+    /// An applet's source record from `applets` in demo.json, as JSON text; nil when the demo has none for it.
+    func appletSource(_ applet: String) -> String? {
+        data.object("applets")?.object(applet)?.object("source").map(Self.encoded)
     }
 
     static func outcome(_ value: String?) -> MobileTurnEnd? {
@@ -381,7 +393,8 @@ private final class DemoCore: CoreObjects, @unchecked Sendable {
             state.update {
                 $0.revision += 1
                 $0.activity = "\(name) is thinking…"
-                $0.messages.append(MobileBotMessage(id: "u-\(key)", owner: true, text: text, placeholder: nil, media: [], sendKeys: [key], card: nil))
+                $0.messages.append(MobileBotMessage(id: "u-\(key)", owner: true, text: text, placeholder: nil, media: [], sendKeys: [key], card: nil,
+                                                    cards: [], applets: []))
             }
             try? await Task.sleep(nanoseconds: 2_500_000_000)
             state.update {
@@ -389,12 +402,14 @@ private final class DemoCore: CoreObjects, @unchecked Sendable {
                 $0.activity = nil
                 $0.messages.append(MobileBotMessage(id: "b-\(key)", owner: false,
                                                     text: "Demo mode: I can't run anything, but this is where my answer would appear.",
-                                                    placeholder: nil, media: [], sendKeys: [], card: nil))
+                                                    placeholder: nil, media: [], sendKeys: [], card: nil, cards: [], applets: []))
             }
         }
     }
     override func media(_ sessions: MobileSessions, computer: String, thread: String) -> MobileThreadMedia { DemoMedia(world: world, thread: thread) }
     override func botMedia(_ sessions: MobileSessions, computer: String, bot: String) -> MobileBotMedia { DemoBotMedia(world: world) }
+    override func botApplets(_ sessions: MobileSessions, computer: String, bot: String) -> MobileApplets { DemoApplets(world: world) }
+    override func threadApplets(_ sessions: MobileSessions, computer: String, thread: String) -> MobileApplets { DemoApplets(world: world) }
     override func workspace(_ sessions: MobileSessions, computer: String, thread: String) -> MobileWorkspace { DemoWorkspace(world: world) }
     override func bots(_ sessions: MobileSessions, computer: String, bot: String?) throws -> MobileBots { DemoBots(world.chat(computer, bot: bot)) }
     override func threadStart(_ sessions: MobileSessions, computer: String) -> MobileThreadStart { DemoStart(world: world) }
@@ -584,6 +599,32 @@ private final class DemoBotMedia: MobileBotMedia, @unchecked Sendable {
         let info = world.botFile(item.path)
         if info.reason == nil { try? Data("Demo file: \(item.name)".utf8).write(to: URL(fileURLWithPath: to)) }
         return info
+    }
+}
+
+/// Applets from `applets` in demo.json, built into a page by the core's own page builder; saves stay here.
+private final class DemoApplets: MobileApplets, @unchecked Sendable {
+    unowned let world: DemoWorld
+    private let lock = NSLock()
+    private var saved: [String: String] = [:]
+    init(world: DemoWorld) { self.world = world; super.init(noHandle: NoHandle()) }
+    required init(unsafeFromHandle handle: UInt64) { fatalError("demo only") }
+    override func `open`(message: String, applet: MobileAppletRef, appearance: MobileAppletAppearance) async -> MobileAppletPage {
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        guard let source = world.appletSource(applet.appletId) else {
+            return MobileAppletPage(html: nil, reason: "Can’t be read", fromCopy: false)
+        }
+        lock.lock()
+        let state = saved[applet.appletId]
+        lock.unlock()
+        let html = mobileAppletDocument(sourceJson: source, stateJson: state, appearance: appearance)
+        return MobileAppletPage(html: html, reason: html == nil ? "Can’t be read" : nil, fromCopy: false)
+    }
+    override func saveState(message: String, applet: MobileAppletRef, stateJson: String) async -> String? {
+        lock.lock()
+        saved[applet.appletId] = stateJson
+        lock.unlock()
+        return nil
     }
 }
 

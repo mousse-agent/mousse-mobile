@@ -27,6 +27,12 @@ class CoreObjects: @unchecked Sendable {
     func botMedia(_ sessions: MobileSessions, computer: String, bot: String) -> MobileBotMedia {
         MobileBotMedia(sessions: sessions, computer: computer, bot: bot)
     }
+    func botApplets(_ sessions: MobileSessions, computer: String, bot: String) -> MobileApplets {
+        MobileApplets.forBot(sessions: sessions, computer: computer, bot: bot)
+    }
+    func threadApplets(_ sessions: MobileSessions, computer: String, thread: String) -> MobileApplets {
+        MobileApplets.forThread(sessions: sessions, computer: computer, thread: thread)
+    }
     func threadStart(_ sessions: MobileSessions, computer: String) -> MobileThreadStart {
         MobileThreadStart(sessions: sessions, computer: computer)
     }

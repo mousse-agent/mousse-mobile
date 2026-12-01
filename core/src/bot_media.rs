@@ -6,9 +6,9 @@
 use super::{
     rpc,
     thread_media::{
-        away, decode_picture, file_name, image_result, is_picture, is_picture_name,
-        markdown_images, picture_error, source_of, web_link, MobileFileInfo, MobileImage,
-        MobileMedia, MobileMediaKind, Source, DOWNLOADS, IMAGE_LIMIT, MAX_MEDIA, ON_COMPUTER,
+        away, decode_picture, file_name, image_result, is_picture, markdown_images, picture_error,
+        source_of, web_link, MobileFileInfo, MobileImage, MobileMedia, MobileMediaKind, Source,
+        DOWNLOADS, IMAGE_LIMIT, MAX_MEDIA, ON_COMPUTER,
     },
 };
 use crate::{media_cache, pairing::runtime, MobileSessions};
@@ -75,8 +75,14 @@ pub(super) fn bot_file_ref(path: &str, bot: &str) -> Option<String> {
 }
 
 /// The pictures and files a bot chat message shows: the owner's attachments first, then pictures in their words; a
-/// bot's pictures in its words first, then the files it sent (desktop's `botChatImages` order). Each file once.
-pub(super) fn bot_media(value: &Value, text: &str, bot: &str) -> Vec<MobileMedia> {
+/// bot's pictures in its words first, then the files it sent (desktop's `botChatImages` order). Each file once; a
+/// picture a gallery card shows (`on_cards`, by its place) shows there instead.
+pub(super) fn bot_media(
+    value: &Value,
+    text: &str,
+    bot: &str,
+    on_cards: &[String],
+) -> Vec<MobileMedia> {
     let mut words = Vec::new();
     for (alt, src) in markdown_images(text) {
         match source_of(&src) {
@@ -133,22 +139,6 @@ pub(super) fn bot_media(value: &Value, text: &str, bot: &str) -> Vec<MobileMedia
         }
         files.push(item);
     }
-    // A gallery's pictures come as files too; one that didn't fit among them still shows.
-    for card in value["cards"].as_array().into_iter().flatten() {
-        if card["type"] != "gallery" {
-            continue;
-        }
-        for file in card["files"].as_array().into_iter().flatten() {
-            let (Some(name), Some(place)) = (file["name"].as_str(), file["path"].as_str()) else {
-                continue;
-            };
-            if is_bot_file_ref(place) && is_picture_name(name) {
-                let mut item = MobileMedia::new(MobileMediaKind::Picture, name);
-                item.path = Some(place.into());
-                files.push(item);
-            }
-        }
-    }
     let (first, second) = if value["author"] == "owner" {
         (files, words)
     } else {
@@ -159,19 +149,14 @@ pub(super) fn bot_media(value: &Value, text: &str, bot: &str) -> Vec<MobileMedia
         if result.len() >= MAX_MEDIA {
             break;
         }
-        let shown = item.path.is_some() && result.iter().any(|known| known.path == item.path);
+        let shown = item.path.as_ref().is_some_and(|path| {
+            on_cards.contains(path) || result.iter().any(|known| known.path.as_ref() == Some(path))
+        });
         if !shown {
             result.push(item);
         }
     }
     result
-}
-
-/// Whether every card of a message is a gallery, whose pictures the phone shows as the message's files.
-pub(super) fn only_galleries(value: &Value) -> bool {
-    value["cards"]
-        .as_array()
-        .is_some_and(|cards| cards.iter().all(|card| card["type"] == "gallery"))
 }
 
 /// Reads the pictures and files of one bot's chat from its computer, keeping copies in the phone's media cache.
