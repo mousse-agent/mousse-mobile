@@ -88,6 +88,14 @@ pub(super) fn bot_applets(message: &Value) -> Vec<MobileAppletRef> {
         .collect()
 }
 
+/// A bot message's applets, from the message as the chat stream sends it: for the demo and tests.
+#[uniffi::export]
+pub fn mobile_bot_applets(message_json: String) -> Vec<MobileAppletRef> {
+    serde_json::from_str::<Value>(&message_json)
+        .map(|message| bot_applets(&message))
+        .unwrap_or_default()
+}
+
 /// The applets a thread's reply shows (`presentationParts`, `{type:'applet', reference}`).
 pub(super) fn thread_applets(message: &Value) -> Vec<MobileAppletRef> {
     message["presentationParts"]

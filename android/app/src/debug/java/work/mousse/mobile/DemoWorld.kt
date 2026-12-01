@@ -24,6 +24,10 @@ import uniffi.mousse_mobile_core.MobileBotChoice
 import uniffi.mousse_mobile_core.MobileBotMessage
 import uniffi.mousse_mobile_core.MobileBotQuote
 import uniffi.mousse_mobile_core.MobileBotMedia
+import uniffi.mousse_mobile_core.MobileAppletAppearance
+import uniffi.mousse_mobile_core.MobileAppletPage
+import uniffi.mousse_mobile_core.MobileAppletRef
+import uniffi.mousse_mobile_core.MobileApplets
 import uniffi.mousse_mobile_core.MobileBotRow
 import uniffi.mousse_mobile_core.MobileBotView
 import uniffi.mousse_mobile_core.MobileBots
@@ -55,6 +59,9 @@ import uniffi.mousse_mobile_core.MobileSessions
 import uniffi.mousse_mobile_core.MobileSuggestions
 import uniffi.mousse_mobile_core.MobileFileMatch
 import uniffi.mousse_mobile_core.MobileFileMatches
+import uniffi.mousse_mobile_core.mobileAppletDocument
+import uniffi.mousse_mobile_core.mobileBotApplets
+import uniffi.mousse_mobile_core.mobileShowCards
 import uniffi.mousse_mobile_core.readThreadRow
 import uniffi.mousse_mobile_core.suggestionsFromOptions
 import uniffi.mousse_mobile_core.MobileThread
@@ -147,6 +154,7 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
         hidden = false,
         sendKeys = emptyList(),
         outcome = value.text("outcome")?.let { MobileTurnEnd.valueOf(it.uppercase()) },
+        applets = emptyList(),
     )
 
     private fun media(list: JSONArray?) = list.objects().map {
@@ -225,12 +233,14 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
             canAttach = value.optBoolean("canAttach"),
             bots = if (bot == null) bots else bots.filter { it.id == bot },
             messages = chat.optJSONArray("messages").objects().map {
+                // Cards and applets in desktop's shapes, read by the core's own parsers.
                 MobileBotMessage(it.getString("id"), it.getBoolean("owner"), it.getString("text"), it.text("placeholder"),
                     media(it.optJSONArray("media")), emptyList(), card(it.optJSONObject("card")),
                     it.optJSONObject("replyTo")?.let { quote ->
                         MobileBotQuote(quote.getString("id"), quote.optString("author") == "owner", quote.optString("text"), quote.optBoolean("gone"))
                     },
-                    reaction = it.text("reaction").takeIf { _ -> !it.getBoolean("owner") })
+                    reaction = it.text("reaction").takeIf { _ -> !it.getBoolean("owner") },
+                    cards = mobileShowCards(it.toString()), applets = mobileBotApplets(it.toString()))
             } + panels.messages(bot),
             reply = null,
             activity = chat.text("activity"),
@@ -288,6 +298,8 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
         override fun workspace(sessions: MobileSessions, computer: String, thread: String): MobileWorkspace = DemoWorkspace()
         override fun bots(sessions: MobileSessions, computer: String, bot: String?): MobileBots = DemoBots(chat(computer, bot))
         override fun botMedia(sessions: MobileSessions, computer: String, bot: String): MobileBotMedia = DemoBotMedia()
+        override fun botApplets(sessions: MobileSessions, computer: String, bot: String): MobileApplets = DemoApplets()
+        override fun threadApplets(sessions: MobileSessions, computer: String, thread: String): MobileApplets = DemoApplets()
         override fun threadStart(sessions: MobileSessions, computer: String): MobileThreadStart = DemoStart()
         override fun botPanel(sessions: MobileSessions, computer: String, bot: String) = panels.panel(bot, chat(computer, bot))
         override fun botBrowser(sessions: MobileSessions, computer: String, bot: String, width: UInt, fps: UInt) = panels.browser(bot, fps)
@@ -479,6 +491,24 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
             val info = info(item)
             if (info.reason == null) java.io.File(to).writeText("Demo file: ${item.name}")
             return info
+        }
+    }
+
+    /** Applets from `applets` in demo.json, built into a page by the core's own page builder; saves stay here. */
+    private inner class DemoApplets : MobileApplets(NoHandle) {
+        private val saved = mutableMapOf<String, String>()
+
+        override suspend fun open(message: String, applet: MobileAppletRef, appearance: MobileAppletAppearance): MobileAppletPage {
+            delay(300)
+            val kept = data.optJSONObject("applets")?.optJSONObject(applet.appletId)
+                ?: return MobileAppletPage(null, "Can’t be read", false)
+            val html = mobileAppletDocument(kept.getJSONObject("source").toString(), saved[applet.appletId], appearance)
+            return MobileAppletPage(html, if (html == null) "Can’t be read" else null, false)
+        }
+
+        override suspend fun saveState(message: String, applet: MobileAppletRef, stateJson: String): String? {
+            saved[applet.appletId] = stateJson
+            return null
         }
     }
 

@@ -12,6 +12,7 @@ struct BotsView: View {
     @State private var fault = false
     @State private var composer: MobileComposer?
     @State private var pictures: MediaReader?
+    @State private var applets: MobileApplets?
     @State private var composing = false
     @State private var chatFace: UIImage?
     @State private var outbox: MobileOutbox?
@@ -191,6 +192,8 @@ struct BotsView: View {
 
     /// A bot's ask, question or held action under its message, answered through the bots watch.
     @ViewBuilder private func card(_ message: MobileBotMessage) -> some View {
+        MessageCards(cards: message.cards, reader: pictures, message: message.id)
+        MessageApplets(applets: message.applets, host: applets, message: message.id)
         if let card = message.card, let watcher {
             BotCardView(card: card) { await watcher.answer(card: card.id, choice: $0) }
         }
@@ -204,6 +207,7 @@ struct BotsView: View {
             if let bot {
                 composer = core.botComposer(sessions, computer: computer, bot: bot.id)
                 pictures = .bot(core.botMedia(sessions, computer: computer, bot: bot.id), computer: computer, bot: bot.id)
+                applets = core.botApplets(sessions, computer: computer, bot: bot.id)
             }
             do {
                 let watcher = try core.bots(sessions, computer: computer, bot: bot?.id)

@@ -20,6 +20,7 @@ struct ThreadView: View {
     @State private var composing = false
     @State private var outbox: MobileOutbox?
     @State private var media: MobileThreadMedia?
+    @State private var applets: MobileApplets?
     @State private var expanded: String?
     @State private var fullText: String?
     @State private var fullTextMissing = false
@@ -166,6 +167,7 @@ struct ThreadView: View {
         .task(id: thread.id) {
             composer = core.composer(sessions, computer: computer, thread: thread.id)
             media = core.media(sessions, computer: computer, thread: thread.id)
+            applets = core.threadApplets(sessions, computer: computer, thread: thread.id)
             do {
                 let reader = try core.thread(sessions, computer: computer, thread: thread.id)
                 watcher = reader
@@ -464,6 +466,7 @@ struct ThreadView: View {
         if let media {
             MessageMedia(items: row.media, reader: .thread(media, computer: computer, thread: thread.id), message: row.id) { picturesShown += 1 }
         }
+        MessageApplets(applets: row.applets, host: applets, message: row.id)
     }
 }
 

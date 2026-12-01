@@ -3,7 +3,7 @@ use super::super::{
         mobile_applet_appearance_script, mobile_applet_document, mobile_applet_event,
         MobileAppletAppearance, MobileAppletColors, MobileAppletEvent,
     },
-    show_cards::{card, cards, gallery_places},
+    show_cards::{card, cards, gallery_places, mobile_show_cards},
     MobileChecklistState, MobileFactRow, MobileNoticeKind, MobileShowCard,
 };
 use super::*;
@@ -353,4 +353,73 @@ fn a_message_says_when_a_card_was_left_out_and_its_gallery_pictures_are_known() 
     let (_, missed) =
         cards(&json!({"cards":[{"type":"facts","rows":[{"label":"a","value":"b"}]}]}));
     assert!(!missed);
+}
+
+/// The demo's bot chat with every card kind and its applets, read by the same parsers the phone uses, so the screen
+/// walk shows what a real chat would.
+#[test]
+fn the_demo_cards_and_applets_parse_as_a_real_chat_would() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/demo/demo.json");
+    let demo: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let messages = demo["botChats"]["b-ledger"]["messages"].as_array().unwrap();
+    let all: Vec<MobileShowCard> = messages
+        .iter()
+        .flat_map(|message| mobile_show_cards(message.to_string()))
+        .collect();
+    let kinds: Vec<&str> = all
+        .iter()
+        .map(|card| match card {
+            MobileShowCard::Facts { .. } => "facts",
+            MobileShowCard::Checklist { .. } => "checklist",
+            MobileShowCard::Progress { .. } => "progress",
+            MobileShowCard::Gallery { .. } => "gallery",
+            MobileShowCard::Notice { kind, .. } => match kind {
+                MobileNoticeKind::Automation => "automation",
+                MobileNoticeKind::Watcher => "watcher",
+                MobileNoticeKind::Offer => "offer",
+                MobileNoticeKind::Sandbox => "sandbox",
+            },
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "progress",
+            "checklist",
+            "facts",
+            "gallery",
+            "automation",
+            "watcher",
+            "offer",
+            "sandbox"
+        ]
+    );
+    let applets: Vec<MobileAppletRef> = messages
+        .iter()
+        .flat_map(|message| mobile_bot_applets(message.to_string()))
+        .collect();
+    let ids: Vec<&str> = applets
+        .iter()
+        .map(|applet| applet.applet_id.as_str())
+        .collect();
+    assert_eq!(ids, ["app-progress", "build-times", "release-board"]);
+    // Every applet the demo serves builds a page; the one it doesn't serve is the fallback.
+    for id in ["app-progress", "build-times"] {
+        let source = demo["applets"][id]["source"].to_string();
+        assert!(
+            mobile_applet_document(source, None, appearance(true)).is_some(),
+            "{id}"
+        );
+    }
+    assert!(demo["applets"]["release-board"].is_null());
+
+    // Must fail: a card of a kind the phone doesn't know, or one that doesn't parse, isn't drawn.
+    let broken =
+        json!({"cards":[{"type":"progress","label":"x","done":9,"total":5},{"type":"poll"}]});
+    assert!(mobile_show_cards(broken.to_string()).is_empty());
+    assert!(mobile_show_cards("not json".into()).is_empty());
+    assert!(
+        mobile_bot_applets(json!({"applets":[{"reference":{"appletId":"a b"}}]}).to_string())
+            .is_empty()
+    );
 }

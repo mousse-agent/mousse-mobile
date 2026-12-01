@@ -1,6 +1,7 @@
 package work.mousse.mobile
 
 import androidx.compose.runtime.staticCompositionLocalOf
+import uniffi.mousse_mobile_core.MobileApplets
 import uniffi.mousse_mobile_core.MobileBotBrowser
 import uniffi.mousse_mobile_core.MobileBotPanel
 import uniffi.mousse_mobile_core.MobileBotMedia
@@ -29,6 +30,8 @@ internal open class CoreObjects {
     open fun workspace(sessions: MobileSessions, computer: String, thread: String) = MobileWorkspace(sessions, computer, thread)
     open fun bots(sessions: MobileSessions, computer: String, bot: String?) = MobileBots(sessions, computer, bot)
     open fun botMedia(sessions: MobileSessions, computer: String, bot: String) = MobileBotMedia(sessions, computer, bot)
+    open fun botApplets(sessions: MobileSessions, computer: String, bot: String) = MobileApplets.forBot(sessions, computer, bot)
+    open fun threadApplets(sessions: MobileSessions, computer: String, thread: String) = MobileApplets.forThread(sessions, computer, thread)
     open fun threadStart(sessions: MobileSessions, computer: String) = MobileThreadStart(sessions, computer)
     open fun botPanel(sessions: MobileSessions, computer: String, bot: String) = MobileBotPanel(sessions, computer, bot)
     open fun botBrowser(sessions: MobileSessions, computer: String, bot: String, width: UInt, fps: UInt) =

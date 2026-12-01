@@ -280,3 +280,11 @@ pub(super) fn gallery_places(cards: &[MobileShowCard]) -> Vec<String> {
         })
         .collect()
 }
+
+/// A bot message's cards, from the message as the chat stream sends it: for the demo and tests.
+#[uniffi::export]
+pub fn mobile_show_cards(message_json: String) -> Vec<MobileShowCard> {
+    serde_json::from_str::<Value>(&message_json)
+        .map(|message| cards(&message).0)
+        .unwrap_or_default()
+}
