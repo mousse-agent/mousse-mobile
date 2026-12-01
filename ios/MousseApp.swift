@@ -11,10 +11,9 @@ struct MousseApp: App {
 
     private let engines = Result {
         let identity = try openMobileIdentity()
-        return Engines(
-            pairing: try MobilePairing(identity: identity),
-            sessions: try MobileSessions(identity: identity, deviceName: UIDevice.current.name)
-        )
+        let sessions = try MobileSessions(identity: identity, deviceName: UIDevice.current.name)
+        sessions.setLocalNetworkBrowser(browser: LanBrowser.shared)
+        return Engines(pairing: try MobilePairing(identity: identity), sessions: sessions)
     }
 
     init() {

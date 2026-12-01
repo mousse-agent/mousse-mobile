@@ -54,6 +54,8 @@ impl CallFailureKind {
             ErrorCode::NotAuthorized | ErrorCode::GrantRevoked => Self::AccessDenied,
             ErrorCode::UnsupportedVersion => Self::UpdateNeeded,
             ErrorCode::RefusedStream => Self::Busy,
+            // The phone moved to a better path: readers open their streams again there.
+            ErrorCode::PathReplaced => Self::Connecting,
             _ => Self::Offline,
         }
     }
