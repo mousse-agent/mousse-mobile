@@ -28,14 +28,14 @@ const CHANGED: &str = "This changed since you saw it. Check it again before send
 const TOO_LARGE: &str =
     "This action is too large to review on this device. Use the computer to review and send it.";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum, serde::Serialize, serde::Deserialize)]
 pub enum MobileBotCardKind {
     Ask,
     Question,
     Action,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct MobileBotChoice {
     pub id: String,
     pub label: String,
@@ -44,7 +44,7 @@ pub struct MobileBotChoice {
     pub unavailable: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct MobileBotCard {
     pub kind: MobileBotCardKind,
     /// The ask, question or action ID on the computer.

@@ -335,6 +335,7 @@ private final class DemoSessions: MobileSessions, @unchecked Sendable {
     override func peersChanged() throws {}
     override func setForeground(foreground: Bool) throws {}
     override func forget(computer: String) throws {}
+    override func connections() -> [MobileConnectionInfo] { [] }
 }
 
 private final class DemoList: MobileLists, @unchecked Sendable {

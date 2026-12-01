@@ -687,12 +687,29 @@ async fn qr_requires_app_scan_and_matching_discovery_then_waits_for_allow() {
         CallFailureKind::MayHaveHappened
     );
 
+    // A short trip to the background keeps the connection: coming back needs no
+    // new handshake, and calls go through on the same connection.
+    sessions.set_foreground(false).unwrap();
+    assert_eq!(
+        sessions.statuses().computers[0].kind,
+        ComputerStatusKind::Online
+    );
+    sessions.set_foreground(true).unwrap();
+    assert!(
+        timeout(Duration::from_millis(500), desktop.hellos.recv())
+            .await
+            .is_err(),
+        "a warm return opened a new connection"
+    );
+    assert_eq!(
+        sessions.connections()[0].path,
+        Some(mousse_mobile_core::MobileConnectionPath::Direct)
+    );
+    // Once the grace is over the connection closes and calls are refused.
+    mousse_mobile_core::set_background_grace_for_tests(Duration::ZERO);
     for _ in 0..50 {
         sessions.set_foreground(false).unwrap();
-        assert_eq!(
-            sessions.statuses().computers[0].kind,
-            ComputerStatusKind::Offline
-        );
+        wait_for_kind(&sessions, &pin, ComputerStatusKind::Offline).await;
         assert_eq!(
             sessions
                 .call::<(), _, _>(&pin, false, |_| async { panic!("offline call ran") })

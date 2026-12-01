@@ -11,6 +11,7 @@ import org.json.JSONObject
 import uniffi.mousse_mobile_core.CallFailureKind
 import uniffi.mousse_mobile_core.ComputerStatus
 import uniffi.mousse_mobile_core.ComputerStatusKind
+import uniffi.mousse_mobile_core.MobileConnectionInfo
 import uniffi.mousse_mobile_core.InvitationArrival
 import uniffi.mousse_mobile_core.InvitationDetails
 import uniffi.mousse_mobile_core.MobileActionFailure
@@ -270,6 +271,7 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
         override fun peersChanged() = Unit
         override fun setForeground(foreground: Boolean) = Unit
         override fun forget(computer: String) = Unit
+        override fun connections() = emptyList<MobileConnectionInfo>()
     }
 
     private class StaticList(private val value: MobileThreadList) : MobileLists(NoHandle) {

@@ -16,7 +16,7 @@ mod records;
 #[path = "thread_media.rs"]
 mod thread_media;
 pub use thread_media::*;
-mod rpc;
+pub(crate) mod rpc;
 #[path = "send.rs"]
 mod send;
 pub use send::*;
@@ -71,7 +71,7 @@ impl AppConnection {
         }
     }
 
-    async fn info(&self) -> Result<&Value, rpc::RpcError> {
+    pub(crate) async fn info(&self) -> Result<&Value, rpc::RpcError> {
         self.info
             .get_or_try_init(|| rpc::info(&self.transport))
             .await
@@ -200,7 +200,9 @@ impl Channel {
     }
 
     async fn send(&self, header: Value) -> Result<(), AppError> {
-        self.writer.write(&Frame::encode_json(&header)?).await?;
+        let frame = Frame::encode_json(&header)?;
+        crate::perf::count_out(frame.len());
+        self.writer.write(&frame).await?;
         Ok(())
     }
 
@@ -213,6 +215,7 @@ impl Channel {
         let mut frame = (header.len() as u32).to_be_bytes().to_vec();
         frame.extend(header);
         frame.extend(part);
+        crate::perf::count_out(frame.len());
         self.writer.write(&frame).await?;
         Ok(())
     }
@@ -224,6 +227,7 @@ impl Channel {
                 return Ok(frame);
             }
             let chunk = self.reader.read().await?.ok_or(AppError::Protocol)?;
+            crate::perf::count_in(chunk.len());
             self.pending.extend(chunk);
         }
     }

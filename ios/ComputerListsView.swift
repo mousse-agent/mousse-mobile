@@ -35,6 +35,7 @@ struct ComputerListsView: View {
             }
             .listStyle(.insetGrouped)
             .mousseList()
+            .onAppear { Speed.coldStartMark("home shown") }
             .navigationTitle("Computers")
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -135,6 +136,10 @@ struct ComputerThreadsView: View {
                 SectionLabel(text: "Threads")
             }
             Section {
+                ConnectionAndSpeed(sessions: sessions, computer: computer)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
                 ForgetComputerButton(sessions: sessions, computer: computer) { dismiss() }
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
@@ -185,6 +190,7 @@ struct ComputerThreadsView: View {
                 var next = lists.current()
                 while !Task.isCancelled {
                     state = next
+                    if next.loaded { Speed.coldStartMark("threads shown", last: true) }
                     next = await lists.next(after: next.revision)
                 }
             } catch {

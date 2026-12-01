@@ -11,13 +11,13 @@ use std::{
 };
 use tokio::sync::watch;
 
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct MobileOption {
     pub id: String,
     pub label: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct MobileQuestion {
     pub id: String,
     pub prompt: String,
@@ -25,7 +25,7 @@ pub struct MobileQuestion {
     pub options: Vec<MobileOption>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct MobileRequest {
     pub id: String,
     pub approval: bool,
@@ -214,7 +214,7 @@ pub struct MobileModel {
     pub efforts: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
 pub struct MobileModelSelection {
     pub id: String,
     pub provider: Option<String>,

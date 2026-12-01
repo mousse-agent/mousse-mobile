@@ -1,4 +1,7 @@
 mod app_session;
+mod cache;
+mod perf;
+pub use perf::*;
 mod identity;
 mod pairing;
 mod session;

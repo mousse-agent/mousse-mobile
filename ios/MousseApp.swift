@@ -18,6 +18,7 @@ struct MousseApp: App {
     }
 
     init() {
+        Speed.processStarted()
         MousseStyle.applyChrome()
     }
 

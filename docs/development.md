@@ -97,6 +97,8 @@ iOS signing settings, checksums and later store uploads are in
   [android/](../android/).
 - **Real phones:** the checklist for each route and feature is in
   [Test Mousse on real phones](e2e-test.md).
+- **Speed:** the timing log, the on-phone cache and the shaped-link harness in
+  [tools/perf-link](../tools/perf-link/) are described in [Speed](performance.md).
 
 Each new check needs a must-fail control.
 
