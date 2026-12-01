@@ -21,9 +21,14 @@ import uniffi.mousse_mobile_core.MobileSuggestion
 import uniffi.mousse_mobile_core.MobileSuggestionGroup
 import uniffi.mousse_mobile_core.MobileSuggestionKind
 import uniffi.mousse_mobile_core.MobileThreadActions
+import uniffi.mousse_mobile_core.MobileTaggableBot
+import uniffi.mousse_mobile_core.botMention
+import uniffi.mousse_mobile_core.expandBotMentions
 import uniffi.mousse_mobile_core.mentionQuery
+import uniffi.mousse_mobile_core.taggableBots
 import uniffi.mousse_mobile_core.mentionSkills
-import uniffi.mousse_mobile_core.replaceTrailingToken
+import uniffi.mousse_mobile_core.replaceTokenAtCaret
+import uniffi.mousse_mobile_core.skillSlashQuery
 import uniffi.mousse_mobile_core.slashCommand
 import uniffi.mousse_mobile_core.slashQuery
 import uniffi.mousse_mobile_core.slashSections
@@ -57,9 +62,12 @@ internal class ComposerCommands(
     private var failure by mutableStateOf<String?>(null)
     private var files by mutableStateOf<MobileFileMatches?>(null)
 
-    /** Opened with the `/` button rather than by typing: every command and skill, or only the skills. */
+    /** Opened by picking `/skills`: only the skills, before anything is typed. */
     var browsing by mutableStateOf<MobileSuggestionGroup?>(null)
         private set
+
+    /** Closed with Back or Escape; the next keystroke opens it again, as on desktop. */
+    private var dismissed by mutableStateOf(false)
 
     /** The rows the phone can act on: `/new` only where a new thread can be started, `/skills` only with skills. */
     private val offered: List<MobileSuggestion>
@@ -94,13 +102,15 @@ internal class ComposerCommands(
         files = controls.searchFiles(query)
     }
 
-    fun toggleBrowsing() {
-        browsing = if (browsing == null) MobileSuggestionGroup.COMMANDS else null
-    }
-
-    /** Typing closes a list the button opened. */
+    /** Typing closes the skills list `/skills` opened, and opens a list Back or Escape closed. */
     fun typed() {
         browsing = null
+        dismissed = false
+    }
+
+    fun dismiss() {
+        browsing = null
+        dismissed = true
     }
 
     /** The command a message is, for the composer to run instead of sending; unknown `/words` send as written. */
@@ -110,16 +120,24 @@ internal class ComposerCommands(
     fun skillIn(text: String): Pair<String, String>? =
         takeSkillToken(text, items)?.let { it.skillId to it.text }
 
-    /** What the list shows for the field: a `/` word, `/skills …`, an `@` word, or the button's list. */
-    fun view(text: String): CommandView? {
+    /**
+     * What the list shows for the field, as desktop's composer: the commands and skills for a message that is `/` and
+     * one word, the skills for `/skills …` or for a `/` after a space or a line break, the skills and files for an `@`
+     * word, each read up to the caret; nothing while a range is selected or after Back or Escape.
+     */
+    fun view(field: TextFieldValue): CommandView? {
+        if (dismissed) return null
+        val text = field.text
         val skills = offered.filter { it.kind == MobileSuggestionKind.SKILL }
+        val caret = caretSplit(field)
         val skillsFilter = Regex("^/skills(?:\\s+(.*))?$", RegexOption.IGNORE_CASE).find(text)?.groupValues?.get(1)
         return when {
             browsing == MobileSuggestionGroup.SKILLS -> CommandView.Slash(slashSections(skills, "", recent()), "")
-            browsing != null -> CommandView.Slash(slashSections(offered, "", recent()), "")
             skillsFilter != null && skills.isNotEmpty() -> CommandView.Slash(slashSections(skills, skillsFilter, recent()), skillsFilter)
             else -> slashQuery(text)?.let { CommandView.Slash(slashSections(offered, it, recent()), it) }
-                ?: mentionQuery(text)?.let { CommandView.Mention(mentionSkills(skills, it), it) }
+                ?: caret?.let { (before, after) -> skillSlashQuery(before, after) }?.takeIf { skills.isNotEmpty() }
+                    ?.let { CommandView.Slash(slashSections(skills, it, recent()), it, midMessage = true) }
+                ?: caret?.let { mentionQuery(it.first) }?.let { CommandView.Mention(mentionSkills(skills, it), it) }
                 ?: command(text)?.takeIf { it.item.hint != null && it.argument.isEmpty() && it.item.name != "skills" }
                     ?.let { CommandView.Hint(it.item) }
         }
@@ -146,23 +164,19 @@ internal class ComposerCommands(
 
     fun filesLoading(query: String) = files?.query != query
 
-    /** What picking [row] does to [field]. */
-    fun pick(row: Suggestion, field: TextFieldValue): ComposerCommandAction? {
+    /** What picking [row] from [view] does to [field]. */
+    fun pick(row: Suggestion, field: TextFieldValue, view: CommandView?): ComposerCommandAction? {
         browsing = null
-        if (row.key.startsWith("file:")) {
-            return edit(replaceTrailingToken(field.text, "@" + row.key.removePrefix("file:")))
-        }
+        val inPlace = view is CommandView.Mention || (view is CommandView.Slash && view.midMessage)
+        if (row.key.startsWith("file:")) return atCaret(field, "@" + row.key.removePrefix("file:"))
         val item = items.firstOrNull { it.key() == row.key } ?: return null
         remember(item)
         val text = field.text
         val typedSlash = slashQuery(text) != null || text.startsWith("/skills", ignoreCase = true)
         return when (item.kind) {
-            MobileSuggestionKind.SKILL -> edit(
-                when {
-                    mentionQuery(text) != null && !typedSlash -> replaceTrailingToken(text, "@" + item.name)
-                    typedSlash -> "@${item.name} "
-                    else -> "@${item.name} " + text.trimStart()
-                },
+            // A skill typed mid-message goes where it was typed; one picked for the whole message leads it.
+            MobileSuggestionKind.SKILL -> if (inPlace) atCaret(field, "@" + item.name) else edit(
+                if (typedSlash) "@${item.name} " else "@${item.name} " + text.trimStart(),
             )
             MobileSuggestionKind.COMMAND -> when {
                 item.name == "skills" -> {
@@ -180,6 +194,11 @@ internal class ComposerCommands(
         command(field.text)?.let { TextFieldValue(it.argument, TextRange(it.argument.length)) } ?: field
 
     private fun edit(text: String) = ComposerCommandAction.Edit(TextFieldValue(text, TextRange(text.length)))
+
+    private fun atCaret(field: TextFieldValue, replacement: String): ComposerCommandAction? {
+        val (before, after) = caretSplit(field) ?: return null
+        return ComposerCommandAction.Edit(tokenEdit(before, after, replacement))
+    }
 
     fun row(item: MobileSuggestion): Suggestion = when (item.kind) {
         MobileSuggestionKind.COMMAND -> Suggestion(
@@ -208,7 +227,12 @@ private fun MobileSuggestion.key() = suggestionRecentKey(this)
 
 /** What a thread composer's list shows. */
 internal sealed interface CommandView {
-    data class Slash(val sections: List<uniffi.mousse_mobile_core.MobileSuggestionSection>, val query: String) : CommandView
+    /** [midMessage]: a `/` after a space or a line break, which lists skills and puts the pick where it was typed. */
+    data class Slash(
+        val sections: List<uniffi.mousse_mobile_core.MobileSuggestionSection>,
+        val query: String,
+        val midMessage: Boolean = false,
+    ) : CommandView
     data class Mention(val skills: List<MobileSuggestion>, val query: String) : CommandView
     data class Hint(val item: MobileSuggestion) : CommandView
 }
@@ -233,12 +257,12 @@ internal fun ComposerCommandList(
     onHintDismiss: (TextFieldValue) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val view = commands.view(field.text)
+    val view = commands.view(field)
     val open = view is CommandView.Slash || view is CommandView.Mention
     LaunchedEffect(open) { if (open) commands.refresh() }
     val mention = (view as? CommandView.Mention)?.query
     LaunchedEffect(mention) { if (mention != null) commands.searchFiles(mention) }
-    val pick = { row: Suggestion -> commands.pick(row, field)?.let(onAction); Unit }
+    val pick = { row: Suggestion -> commands.pick(row, field, view)?.let(onAction); Unit }
     if (view == null) return
     AboveComposer(modifier) { room ->
         val height = minOf(room, 312.dp)
@@ -273,5 +297,106 @@ internal fun ComposerCommandList(
                 )
             }
         }
+    }
+}
+
+/** The text before and after the caret, or null while a range is selected (no list opens then, as on desktop). */
+internal fun caretSplit(field: TextFieldValue): Pair<String, String>? {
+    if (!field.selection.collapsed) return null
+    val at = field.selection.start.coerceIn(0, field.text.length)
+    return field.text.substring(0, at) to field.text.substring(at)
+}
+
+/** The field after a pick replaced the word before the caret, with the caret after what was put in. */
+internal fun tokenEdit(before: String, after: String, replacement: String): TextFieldValue {
+    val edit = replaceTokenAtCaret(before, after, replacement)
+    return TextFieldValue(edit.before + edit.after, TextRange(edit.before.length))
+}
+
+/**
+ * The owner's other bots on a bot chat's computer, for its `@` list. A chat's own view carries only its bot, so the chat
+ * opens the computer's bot list when [wanted] (the first `@` typed) and keeps [rows] (null while it loads).
+ */
+@Stable
+internal class BotMentionFeed {
+    var wanted by mutableStateOf(false)
+    var rows by mutableStateOf<List<uniffi.mousse_mobile_core.MobileBotRow>?>(null)
+}
+
+/**
+ * A bot chat's `@` list, as desktop's: the owner's other bots on the chat's computer, names that start with what is
+ * typed first. A pick writes `@Name` in the field and remembers the bot; when the message goes, each `@Name` still
+ * standing becomes desktop's tag, `[@Name](mousse://bot/<id>)`.
+ */
+@Stable
+internal class BotMentions {
+    /** The bots to offer, refreshed by the composer from the chat's list. */
+    var offered: List<MobileTaggableBot> = emptyList()
+    private val picked = mutableListOf<MobileTaggableBot>()
+    private var dismissed by mutableStateOf(false)
+
+    fun typed() {
+        dismissed = false
+    }
+
+    fun dismiss() {
+        dismissed = true
+    }
+
+    /** The `@word` being typed at the caret, or null. */
+    fun query(field: TextFieldValue): String? = if (dismissed) null else caretSplit(field)?.let { mentionQuery(it.first) }
+
+    fun matches(query: String): List<MobileTaggableBot> = taggableBots(offered, query)
+
+    fun pick(bot: MobileTaggableBot, field: TextFieldValue): TextFieldValue? {
+        val (before, after) = caretSplit(field) ?: return null
+        picked.removeAll { it.id == bot.id }
+        picked += bot
+        return tokenEdit(before, after, botMention(bot.name))
+    }
+
+    /** The message as it goes: picked bots as desktop's tags. */
+    fun expand(text: String): String = if (picked.isEmpty()) text else expandBotMentions(text, picked)
+
+    fun sent() {
+        picked.clear()
+    }
+}
+
+/** The `@` list above a bot chat's composer: each bot's face and name. */
+@Composable
+internal fun BotMentionList(
+    mentions: BotMentions,
+    field: TextFieldValue,
+    feed: BotMentionFeed,
+    onEdit: (TextFieldValue) -> Unit,
+) {
+    val query = mentions.query(field)
+    LaunchedEffect(query != null) { if (query != null) feed.wanted = true }
+    if (query == null) return
+    val rows = feed.rows
+    mentions.offered = rows.orEmpty().map { MobileTaggableBot(it.id, it.name) }
+    val found = mentions.matches(query)
+    val byId = rows.orEmpty().associateBy { it.id }
+    AboveComposer { room ->
+        ComposerSuggestions(
+            listOf(
+                SuggestionSection("Bots", found.map { bot ->
+                    val row = byId[bot.id]
+                    Suggestion(
+                        "bot:${bot.id}", bot.name, row?.description, MousseIcons.mouse,
+                        art = row?.let { { BotFace(it, null, 36.dp, motion = FaceMotion.Still) } },
+                    )
+                }),
+            ),
+            onPick = { suggestion ->
+                found.firstOrNull { "bot:${it.id}" == suggestion.key }?.let { bot -> mentions.pick(bot, field)?.let(onEdit) }
+            },
+            modifier = Modifier.padding(bottom = 6.dp),
+            label = "Bots to tag",
+            loading = rows == null,
+            note = if (rows != null && found.isEmpty()) (if (rows.isEmpty()) "No other bots on this computer." else "No bot matches.") else null,
+            maxHeight = minOf(room, 312.dp),
+        )
     }
 }

@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -108,6 +109,12 @@ internal fun ThreadScreen(
         }
     }
     val controls = remember(watcher) { watcher?.controls() }
+    val settings = controls?.let { rememberThreadSettings(it, computer) }
+    var settingsOpen by rememberSaveable(computer, thread) { mutableStateOf(false) }
+    // The draft's length, for the empty thread's mark; only the mark's drawing reads it.
+    val draft = remember(computer, thread) { mutableIntStateOf(0) }
+    val empty = current != null && current.loaded && current.messages.isEmpty() && outgoing.isEmpty() &&
+        !current.hasEarlier && current.requests.isEmpty() && current.failure == null
     val c = Mousse.colors
 
     Screen {
@@ -125,6 +132,10 @@ internal fun ThreadScreen(
                 }
             },
         ) {
+            // An empty thread shows these controls inline; after its first message they live here.
+            if (settings != null && current != null && !empty) {
+                ThreadSettingsButton(settings, current) { settingsOpen = true }
+            }
             IconButton(MousseIcons.folder, "Files", { showingFiles = true })
         }
         current?.failure?.let { failure ->
@@ -141,10 +152,10 @@ internal fun ThreadScreen(
             when {
                 failed -> StateView(MousseIcons.alert, "Couldn’t open this thread.", tone = Tone.Danger)
                 current == null || (!current.loaded && current.failure == null) -> TranscriptSkeleton()
-                current.loaded && current.messages.isEmpty() && outgoing.isEmpty() && !current.hasEarlier && current.requests.isEmpty() ->
-                    StateView(MousseIcons.chat, "No messages", "Send a message to start.")
+                empty -> ThreadWelcome(thread, draft, settings, current!!, enabled = true)
             }
-            if (current != null) {
+            // The welcome takes taps for its controls, so the empty transcript isn't laid over it.
+            if (current != null && !empty) {
                 val entries = remember(current.messages, outgoing) { transcriptEntries(current.messages, outgoing) }
                 // Replies are parsed off the main thread ahead of drawing, newest first.
                 LaunchedEffect(current.messages) {
@@ -217,11 +228,14 @@ internal fun ThreadScreen(
             }
         }
         if (current?.loaded == true) {
-            ThreadComposer(composer, current.working, controls, current.runId, settings = current, computer = computer,
-                newThread = newThread)
+            ThreadComposer(composer, current.working, controls, current.runId, computer = computer,
+                newThread = newThread, settingsSaving = settings?.saving == true, draft = draft)
         } else {
             Spacer(Modifier.padding(listPadding()))
         }
+    }
+    if (settingsOpen && settings != null && current != null) {
+        ThreadSettingsSheet(settings, current, enabled = true) { settingsOpen = false }
     }
 }
 

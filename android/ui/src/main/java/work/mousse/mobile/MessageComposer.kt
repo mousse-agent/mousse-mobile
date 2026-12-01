@@ -2,6 +2,9 @@ package work.mousse.mobile
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -46,20 +49,25 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 /**
- * Desktop's composer on a phone: one raised, rounded field that grows with the text, holding the caller's controls.
- * [top] sits above the text (attachments waiting to go, a quoted reply), [leading] before it (attach), [trailing] after
- * it (emoji, the microphone, a steer pill), then [action] (send or stop), and [bottom] under it all (the thread's model,
- * effort and access). Focusing it runs desktop's rim glint once.
+ * Desktop's composer on a phone, laid out as WhatsApp's: one raised, rounded field that grows only with the text (up to
+ * [maxLines]), and the round [action] (send, stop or done) outside it on the right, as its own circle. [top] sits above
+ * the text (attachments waiting to go, a quoted reply), [leading] before it (emoji), [trailing] after it (attach, the
+ * microphone, a steer pill) and [bottom] under it (the listening bar while dictating). Focusing it runs desktop's rim
+ * glint once.
  */
 @Composable
 fun MessageComposer(
@@ -71,6 +79,7 @@ fun MessageComposer(
     placeholder: String = "Message",
     focusRequester: FocusRequester = remember { FocusRequester() },
     maxLines: Int = 6,
+    textModifier: Modifier = Modifier,
     top: (@Composable ColumnScope.() -> Unit)? = null,
     leading: (@Composable RowScope.() -> Unit)? = null,
     trailing: @Composable RowScope.() -> Unit = {},
@@ -81,68 +90,111 @@ fun MessageComposer(
     // Focusing it runs the rim glint once from 30% to the middle, then it rests there.
     val glint = remember { Animatable(0.5f) }
     val still = Mousse.still
-    Column(
-        modifier.fillMaxWidth()
-            .lit(MousseShapes.composer, c.raised, LitKind.Composer, glint.asState())
-            .clip(MousseShapes.composer)
-            .onFocusChanged { focus ->
-                if (focus.hasFocus && !still) scope.launch {
-                    glint.snapTo(0.3f)
-                    glint.animateTo(0.5f, tween(640, easing = FastOutSlowInEasing))
-                }
-            },
-    ) {
-        top?.invoke(this)
-        Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.Bottom) {
-            if (leading != null) leading() else Spacer(Modifier.width(MousseTokens.space3))
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                enabled = enabled,
-                textStyle = Mousse.type.body.copy(color = c.text),
-                cursorBrush = SolidColor(c.accent),
-                maxLines = maxLines,
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                modifier = Modifier.weight(1f).heightIn(min = MousseTokens.touch).focusRequester(focusRequester)
-                    .semantics { contentDescription = placeholder },
-                decorationBox = { inner ->
-                    Box(Modifier.padding(vertical = 12.dp), contentAlignment = Alignment.CenterStart) {
-                        if (value.text.isEmpty()) Text(placeholder, style = Mousse.type.body, color = c.placeholder, maxLines = 1)
-                        inner()
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+        Column(
+            Modifier.weight(1f)
+                .lit(MousseShapes.composer, c.raised, LitKind.Composer, glint.asState())
+                .clip(MousseShapes.composer)
+                .onFocusChanged { focus ->
+                    if (focus.hasFocus && !still) scope.launch {
+                        glint.snapTo(0.3f)
+                        glint.animateTo(0.5f, tween(640, easing = FastOutSlowInEasing))
                     }
                 },
-            )
-            trailing()
-            action()
+        ) {
+            top?.invoke(this)
+            // One line is the circle's height: the icons' 48dp targets sit in the rounded ends, the text between them.
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                if (leading != null) leading() else Spacer(Modifier.width(MousseTokens.space4))
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    enabled = enabled,
+                    textStyle = Mousse.type.body.copy(color = c.text),
+                    cursorBrush = SolidColor(c.accent),
+                    maxLines = maxLines,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    modifier = Modifier.weight(1f).heightIn(min = MousseTokens.touch).focusRequester(focusRequester)
+                        .then(textModifier)
+                        .semantics { contentDescription = placeholder },
+                    decorationBox = { inner ->
+                        Box(Modifier.padding(vertical = 12.dp), contentAlignment = Alignment.CenterStart) {
+                            if (value.text.isEmpty()) Text(placeholder, style = Mousse.type.body, color = c.placeholder, maxLines = 1)
+                            inner()
+                        }
+                    },
+                )
+                trailing()
+            }
+            bottom?.invoke(this)
         }
-        bottom?.invoke(this)
+        Spacer(Modifier.width(MousseTokens.composerGap))
+        action()
     }
 }
 
-/** What the round button at the composer's end does. */
-enum class SendButtonKind(val label: String) { Send("Send"), Queue("Queue message"), Retry("Retry"), Stop("Stop") }
+/** How long a composer tool takes to step aside for the text, or to come back. */
+const val TUCK_MS = 180
 
 /**
- * Desktop's round send button. Empty, it is a quiet neutral circle; once there is something to send it is the accent
- * gradient lit like desktop's (a sheen from the top, a light top edge, a dark bottom edge and a soft accent glow). Stop,
- * while a turn runs and nothing is typed, is a neutral circle with the accent's square.
+ * A composer tool that steps aside for the text: while [hidden] it fades out and slides [slide] towards the end while
+ * its width folds to [rest], in [TUCK_MS] with an ease-out, and comes back the same way. Under reduced motion it changes
+ * at once. Only layout and drawing read the animation, so nothing recomposes per frame. A hidden tool is left out of the
+ * accessibility tree; the caller also turns its button off.
+ */
+@Composable
+fun Tucked(
+    hidden: Boolean,
+    modifier: Modifier = Modifier,
+    slide: Dp = 16.dp,
+    rest: Dp = 0.dp,
+    content: @Composable () -> Unit,
+) {
+    val progress = animateFloatAsState(
+        if (hidden) 1f else 0f,
+        if (Mousse.reduceMotion) snap() else tween(TUCK_MS, easing = LinearOutSlowInEasing),
+        label = "tuck",
+    )
+    Box(
+        modifier
+            .then(if (hidden) Modifier.clearAndSetSemantics { } else Modifier)
+            .layout { measurable, constraints ->
+                val p = progress.value
+                val placeable = measurable.measure(constraints.copy(minWidth = 0))
+                val folded = minOf(rest.roundToPx(), placeable.width)
+                val width = (placeable.width + (folded - placeable.width) * p).roundToInt()
+                val shift = slide.toPx() * p
+                layout(width, placeable.height) {
+                    placeable.placeWithLayer(0, 0) {
+                        // Gone before it has moved far, so it never sits over the text that takes its place.
+                        alpha = (1f - p * 1.6f).coerceAtLeast(0f)
+                        translationX = shift
+                    }
+                }
+            },
+    ) { content() }
+}
+
+/** What the round button beside the composer does. */
+enum class SendButtonKind(val label: String) { Send("Send"), Queue("Queue message"), Retry("Retry"), Stop("Stop"), Done("Done") }
+
+/**
+ * Desktop's round send button as WhatsApp's circle beside the field, at the field's height. Empty, it is a quiet raised
+ * circle lit like the field; once there is something to send it is the accent gradient lit like desktop's (a sheen from
+ * the top, a light top edge, a dark bottom edge and a soft accent glow). Stop, while a turn runs and nothing is typed,
+ * is the raised circle with the accent's square. Done, while dictating, is desktop's recorder Done: the text colour with
+ * a check.
  */
 @Composable
 fun SendButton(kind: SendButtonKind, ready: Boolean, busy: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val c = Mousse.colors
-    val filled = ready && kind != SendButtonKind.Stop
+    val filled = ready && kind != SendButtonKind.Stop && kind != SendButtonKind.Done
     val gradient = sendBrush()
     Box(
-        modifier.size(MousseTokens.touch)
-            .clip(CircleShape)
-            .clickable(enabled = ready && !busy, role = Role.Button, onClickLabel = kind.label, onClick = onClick)
-            .semantics { contentDescription = kind.label },
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            Modifier.size(MousseTokens.sendButton)
-                .then(
-                    if (filled) Modifier.shadow(6.dp, CircleShape, ambientColor = c.sendGlow, spotColor = c.sendGlow)
+        modifier.size(MousseTokens.sendCircle)
+            .then(
+                when {
+                    filled -> Modifier.shadow(6.dp, CircleShape, ambientColor = c.sendGlow, spotColor = c.sendGlow)
                         .drawBehind {
                             drawCircle(gradient)
                             drawCircle(Brush.verticalGradient(0f to c.sendSheen, 0.24f to c.sendSheenMid, 0.52f to Color.Transparent))
@@ -153,20 +205,25 @@ fun SendButton(kind: SendButtonKind, ready: Boolean, busy: Boolean, onClick: () 
                             drawArc(c.sendEdgeBottom, 20f, 140f, false, Offset(edge / 2, edge / 2),
                                 Size(size.width - edge, size.height - edge), style = Stroke(edge))
                         }
-                    else Modifier.clip(CircleShape).background(c.pressed),
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            when {
-                busy -> Spinner(16.dp, if (filled) c.onAccent else c.textSecondary)
-                // Desktop's square fills about a third of the circle.
-                kind == SendButtonKind.Stop -> Icon(MousseIcons.stop, if (ready) c.accentText else c.textMuted, size = 30.dp)
-                else -> Icon(
-                    if (kind == SendButtonKind.Retry) MousseIcons.refresh else MousseIcons.send,
-                    if (filled) c.onAccent else c.textMuted.fade(if (ready) 1f else 0.7f),
-                    size = 19.dp, weight = 2.2f,
-                )
-            }
+                    kind == SendButtonKind.Done -> Modifier.clip(CircleShape).background(if (busy) c.text.fade(0.12f) else c.text)
+                    else -> Modifier.lit(CircleShape, c.raised, LitKind.Composer)
+                },
+            )
+            .clip(CircleShape)
+            .clickable(enabled = ready && !busy, role = Role.Button, onClickLabel = kind.label, onClick = onClick)
+            .semantics { contentDescription = kind.label },
+        contentAlignment = Alignment.Center,
+    ) {
+        when {
+            busy -> Spinner(16.dp, if (filled) c.onAccent else c.textSecondary)
+            // Desktop's square fills about a third of the circle.
+            kind == SendButtonKind.Stop -> Icon(MousseIcons.stop, if (ready) c.accentText else c.textMuted, size = 38.dp)
+            kind == SendButtonKind.Done -> Icon(MousseIcons.check, c.raised, size = 20.dp, weight = 2.4f)
+            else -> Icon(
+                if (kind == SendButtonKind.Retry) MousseIcons.refresh else MousseIcons.send,
+                if (filled) c.onAccent else c.textMuted.fade(if (ready) 1f else 0.7f),
+                size = 21.dp, weight = 2.2f,
+            )
         }
     }
 }

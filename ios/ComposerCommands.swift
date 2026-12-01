@@ -8,17 +8,28 @@ enum ComposerCommandAction {
     case edit(String)
 }
 
-/// What a thread composer's list shows.
+/// What a thread composer's list shows. `midMessage`: a `/` after a space or a line break, which lists skills and puts
+/// the pick where it was typed.
 enum CommandView {
-    case slash([MobileSuggestionSection], query: String)
+    case slash([MobileSuggestionSection], query: String, midMessage: Bool)
     case mention([MobileSuggestion], query: String)
     case hint(MobileSuggestion)
 }
 
+/// The text before and after the caret. SwiftUI's field doesn't say where its caret is, so it is the end of the text.
+func caretSplit(_ text: String) -> (before: String, after: String) { (text, "") }
+
+/// The text after a pick replaced the word before the caret (the `/query` or `@query`), with a space after it.
+func tokenEdit(_ text: String, replacement: String) -> String {
+    let split = caretSplit(text)
+    let edit = replaceTokenAtCaret(before: split.before, after: split.after, replacement: replacement)
+    return edit.before + edit.after
+}
+
 /// A thread composer's `/` and `@` lists, as desktop's: the commands and skills the thread's computer offers
 /// (`composer.options`), kept per thread so they open at once and read again in the background, recent picks first, and
-/// the thread's files for `@`. The phone runs the commands itself through its own calls, as desktop's window does; a
-/// picked skill is written `@name` and goes with the message as its skill.
+/// the thread's files for `@`. They open only from what is typed. The phone runs the commands itself through its own
+/// calls, as desktop's window does; a picked skill is written `@name` and goes with the message as its skill.
 @MainActor
 final class ComposerCommands: ObservableObject {
     let controls: MobileThreadActions
@@ -28,8 +39,10 @@ final class ComposerCommands: ObservableObject {
     @Published private var loading = false
     @Published private var failure: String?
     @Published private var files: MobileFileMatches?
-    /// Opened with the `/` button rather than by typing: every command and skill, or only the skills.
+    /// Opened by picking `/skills`: only the skills, before anything is typed.
     @Published private(set) var browsing: MobileSuggestionGroup?
+    /// Closed with Escape or by leaving the field; the next keystroke opens it again, as on desktop.
+    @Published private(set) var dismissed = false
 
     init(controls: MobileThreadActions, computer: String, canStartThread: Bool) {
         self.controls = controls
@@ -68,10 +81,16 @@ final class ComposerCommands: ObservableObject {
         files = await controls.searchFiles(query: query)
     }
 
-    func toggleBrowsing() { browsing = browsing == nil ? .commands : nil }
+    /// Typing closes the skills list `/skills` opened, and opens a list Escape closed.
+    func typed() {
+        if browsing != nil { browsing = nil }
+        if dismissed { dismissed = false }
+    }
 
-    /// Typing closes a list the button opened.
-    func typed() { if browsing != nil { browsing = nil } }
+    func dismiss() {
+        if browsing != nil { browsing = nil }
+        if !dismissed { dismissed = true }
+    }
 
     /// The command a message is, for the composer to run instead of sending; unknown `/words` send as written.
     func command(_ text: String) -> MobileSlashCommand? { slashCommand(text: text, items: offered) }
@@ -79,16 +98,28 @@ final class ComposerCommands: ObservableObject {
     /// A message's `@skill` token: the skill to send it with, and the text without it.
     func skill(in text: String) -> MobileSkillToken? { takeSkillToken(text: text, skills: items) }
 
-    /// What the list shows for the field: a `/` word, `/skills …`, an `@` word, or the button's list.
+    /// What the list shows for the field, as desktop's composer: the commands and skills for a message that is `/` and
+    /// one word, the skills for `/skills …` or for a `/` after a space or a line break, the skills and files for an `@`
+    /// word, each read up to the caret; nothing after Escape until the next keystroke.
     func view(_ text: String) -> CommandView? {
+        if dismissed { return nil }
         let skills = offered.filter { $0.kind == .skill }
-        if browsing == .skills { return .slash(slashSections(items: skills, query: "", recent: recent), query: "") }
-        if browsing != nil { return .slash(slashSections(items: offered, query: "", recent: recent), query: "") }
-        if let filter = skillsFilter(text), !skills.isEmpty {
-            return .slash(slashSections(items: skills, query: filter, recent: recent), query: filter)
+        let caret = caretSplit(text)
+        if browsing == .skills {
+            return .slash(slashSections(items: skills, query: "", recent: recent), query: "", midMessage: false)
         }
-        if let query = slashQuery(text: text) { return .slash(slashSections(items: offered, query: query, recent: recent), query: query) }
-        if let query = mentionQuery(text: text) { return .mention(mentionSkills(skills: skills, query: query), query: query) }
+        if let filter = skillsFilter(text), !skills.isEmpty {
+            return .slash(slashSections(items: skills, query: filter, recent: recent), query: filter, midMessage: false)
+        }
+        if let query = slashQuery(text: text) {
+            return .slash(slashSections(items: offered, query: query, recent: recent), query: query, midMessage: false)
+        }
+        if !skills.isEmpty, let query = skillSlashQuery(before: caret.before, after: caret.after) {
+            return .slash(slashSections(items: skills, query: query, recent: recent), query: query, midMessage: true)
+        }
+        if let query = mentionQuery(text: caret.before) {
+            return .mention(mentionSkills(skills: skills, query: query), query: query)
+        }
         if let found = command(text), found.item.hint != nil, found.argument.isEmpty, found.item.name != "skills" {
             return .hint(found.item)
         }
@@ -121,20 +152,25 @@ final class ComposerCommands: ObservableObject {
 
     func filesLoading(_ query: String) -> Bool { files?.query != query }
 
-    /// What picking `row` does to `text`.
-    func pick(_ row: Suggestion, text: String) -> ComposerCommandAction? {
+    /// What picking `row` from `view` does to `text`.
+    func pick(_ row: Suggestion, text: String, view: CommandView?) -> ComposerCommandAction? {
         browsing = nil
+        let inPlace: Bool
+        switch view {
+        case .mention: inPlace = true
+        case .slash(_, _, let midMessage): inPlace = midMessage
+        default: inPlace = false
+        }
         if row.key.hasPrefix("file:") {
-            return .edit(replaceTrailingToken(text: text, replacement: "@" + row.key.dropFirst("file:".count)))
+            return .edit(tokenEdit(text, replacement: "@" + row.key.dropFirst("file:".count)))
         }
         guard let item = items.first(where: { suggestionRecentKey(item: $0) == row.key }) else { return nil }
         remember(item)
         let typedSlash = slashQuery(text: text) != nil || text.lowercased().hasPrefix("/skills")
         switch item.kind {
         case .skill:
-            if mentionQuery(text: text) != nil && !typedSlash {
-                return .edit(replaceTrailingToken(text: text, replacement: "@" + item.name))
-            }
+            // A skill typed mid-message goes where it was typed; one picked for the whole message leads it.
+            if inPlace { return .edit(tokenEdit(text, replacement: "@" + item.name)) }
             if typedSlash { return .edit("@\(item.name) ") }
             return .edit("@\(item.name) " + text.trimmingLeadingWhitespace)
         case .command:
@@ -200,7 +236,7 @@ struct ComposerCommandList: View {
                 EmptyView()
             case .hint(let item):
                 ComposerHint(item: commands.row(item)) { text = commands.dismissHint(text) }
-            case .slash(let sections, _):
+            case .slash(let sections, _, _):
                 let (note, tone) = commands.note(for: sections)
                 ComposerSuggestions(
                     sections: sections.map { section in
@@ -226,7 +262,7 @@ struct ComposerCommandList: View {
     }
 
     private func pick(_ row: Suggestion) {
-        if let action = commands.pick(row, text: text) { onAction(action) }
+        if let action = commands.pick(row, text: text, view: commands.view(text)) { onAction(action) }
     }
 
     private func title(_ group: MobileSuggestionGroup) -> String {
@@ -250,13 +286,89 @@ struct ComposerCommandList: View {
     }
 }
 
-/// The `/` button of the composer's control row.
-struct ComposerCommandButton: View {
-    @ObservedObject var commands: ComposerCommands
-    let enabled: Bool
+/// The owner's other bots on a bot chat's computer, for its `@` list. A chat's own view carries only its bot, so the
+/// chat opens the computer's bot list once `wanted` (the first `@` typed) and keeps `rows` (nil while it loads).
+@MainActor
+final class BotMentionFeed: ObservableObject {
+    @Published var wanted = false
+    @Published var rows: [MobileBotRow]?
+}
+
+/// A bot chat's `@` list, as desktop's: the owner's other bots on the chat's computer, names that start with what is
+/// typed first. A pick writes `@Name` in the field and remembers the bot; when the message goes, each `@Name` still
+/// standing becomes desktop's tag, `[@Name](mousse://bot/<id>)`.
+@MainActor
+final class BotMentions: ObservableObject {
+    private var picked: [MobileTaggableBot] = []
+    /// Closed with Escape or by leaving the field; the next keystroke opens it again.
+    @Published private(set) var dismissed = false
+
+    func typed() { if dismissed { dismissed = false } }
+
+    func dismiss() { if !dismissed { dismissed = true } }
+
+    /// The `@word` being typed at the caret, or nil.
+    func query(_ text: String) -> String? { dismissed ? nil : mentionQuery(text: caretSplit(text).before) }
+
+    /// The bots of `rows` to offer for `query`.
+    func matches(_ query: String, in rows: [MobileBotRow]) -> [MobileTaggableBot] {
+        taggableBots(bots: rows.map { MobileTaggableBot(id: $0.id, name: $0.name) }, query: query)
+    }
+
+    func pick(_ bot: MobileTaggableBot, text: String) -> String {
+        picked.removeAll { $0.id == bot.id }
+        picked.append(bot)
+        return tokenEdit(text, replacement: botMention(name: bot.name))
+    }
+
+    /// The message as it goes: picked bots as desktop's tags.
+    func expand(_ text: String) -> String { picked.isEmpty ? text : expandBotMentions(text: text, picked: picked) }
+
+    func sent() { picked.removeAll() }
+}
+
+/// The `@` list above a bot chat's composer: each bot's face, name and what it is for.
+struct BotMentionList: View {
+    @ObservedObject var mentions: BotMentions
+    @Binding var text: String
+    @ObservedObject var feed: BotMentionFeed
+    /// Told whether the list is shown.
+    var onShowing: (Bool) -> Void = { _ in }
+    /// The height there is for the list where it is placed.
+    var room: CGFloat? = nil
+    let onEdit: (String) -> Void
 
     var body: some View {
-        ComposerListButton(icon: MousseIcons.slash, label: "Commands and skills", open: commands.browsing != nil,
-                           enabled: enabled) { commands.toggleBrowsing() }
+        let query = mentions.query(text)
+        VStack(spacing: 0) {
+            if let query {
+                let rows = feed.rows ?? []
+                let found = mentions.matches(query, in: rows)
+                let byId = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                ComposerSuggestions(
+                    sections: [SuggestionSection(title: "Bots", items: found.map { bot in
+                        let row = byId[bot.id]
+                        return Suggestion(key: "bot:" + bot.id, title: bot.name, detail: row?.description, icon: MousseIcons.mouse,
+                                          art: row.map { AnyView(BotFace(row: $0, picture: nil, size: 36, motion: .still)) })
+                    })],
+                    label: "Bots to tag",
+                    loading: feed.rows == nil,
+                    note: feed.rows != nil && found.isEmpty ? (rows.isEmpty ? "No other bots on this computer." : "No bot matches.") : nil,
+                    room: room
+                ) { suggestion in
+                    if let bot = found.first(where: { "bot:" + $0.id == suggestion.key }) {
+                        onEdit(mentions.pick(bot, text: text))
+                    }
+                }
+            }
+        }
+        .onAppear {
+            onShowing(query != nil)
+            if query != nil { feed.wanted = true }
+        }
+        .onChange(of: query != nil) { showing in
+            onShowing(showing)
+            if showing { feed.wanted = true }
+        }
     }
 }

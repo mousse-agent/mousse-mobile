@@ -115,9 +115,9 @@ lighting" and `specular.css`), and the phone draws the same light natively
 - a radial sheen falling from the top and a hairline glint along the top edge,
   46% wide; the composer's glint runs once from 30% to the middle when it gets
   focus (640 ms), as desktop's chat composer does;
-- the filled send button: the accent gradient with desktop's top sheen, a light
-  top edge, a dark bottom edge and a soft accent glow. Empty, it is a quiet
-  neutral circle;
+- the filled send button, a circle beside the composer: the accent gradient with
+  desktop's top sheen, a light top edge, a dark bottom edge and a soft accent
+  glow. Empty, it is a quiet raised circle lit like the field;
 - a selected row (a chosen answer, the current model) is a band of light that
   drifts slowly across it;
 - the live "Working…" line has a light passing across it.
@@ -133,6 +133,24 @@ scale 0, iOS Reduce Motion) and under battery saver or Low Power Mode; spinners
 and the working dots keep moving under battery saver because they show
 progress. Everything stops off screen: a face or shimmer belongs to its row,
 and only its drawing changes as it moves, so nothing recomposes per frame.
+
+## Composer and welcome
+
+- **Steps aside for the text.** `Tucked` folds a composer tool's width away while it fades and slides to the end
+  (180 ms, ease-out), and back. Only layout and drawing read the animation.
+- **The listening wave** follows the microphone, not a timer. `LevelMeter` takes each level the recognizer reports
+  (not as state, so nothing recomposes), smooths it each frame (45 ms attack, 160 ms decay, a report fading over
+  220 ms), and keeps one bar per 70 ms. The wave redraws on every display frame from a frame clock, scrolling between
+  bars, so it moves at 60 or 120 fps with no layout work. On the Mac's Android emulator, listening with words streaming
+  in went from 9.9 to 60 fps drawn, with the UI thread at 1.2 ms a frame (p50) and 5.2 ms (p99), from 3.3 and 29.5.
+- **The empty thread's mark** is desktop's animated `EmptyThreadLogo` drawn natively from its outline
+  (`design/mousse-logo-outline.svg`, generated into `MousseLogo` on both phones): each part traces itself in, the swirl
+  sways in desktop's 9 s stop-motion loop, and a liquid rises in the glass as the draft grows (full at 200 characters),
+  its surface rolling. It rests after 30 s without typing and holds still when motion is off. Desktop's tilt toward
+  the pointer and pour on send are left out.
+- **The welcome line** is desktop's: one of three lines for the local time of day (morning 5–11, afternoon 12–17,
+  evening 18–22, late night 23–4), picked by the thread's id with desktop's hash, so a thread reads the same on both.
+  Desktop doesn't use the person's name, and neither does the phone (`welcome_line` in the core).
 
 ## Markdown
 

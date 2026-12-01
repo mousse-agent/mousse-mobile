@@ -46,6 +46,7 @@ import uniffi.mousse_mobile_core.MobileBotRow
 import uniffi.mousse_mobile_core.MobileBotView
 import uniffi.mousse_mobile_core.MobileBots
 import uniffi.mousse_mobile_core.MobileComposer
+import uniffi.mousse_mobile_core.plainBotTags
 import uniffi.mousse_mobile_core.MobileSessions
 import uniffi.mousse_mobile_core.MobileThreadLink
 import uniffi.mousse_mobile_core.threadLinks
@@ -120,6 +121,29 @@ internal fun BotsScreen(
     }
 
     val profile = view?.bots?.firstOrNull { it.id == botId }
+    // `@` tags the owner's other bots: the chat's own view holds only this bot, so the computer's list is read once the
+    // first `@` is typed, and kept while the chat is open.
+    val mentionFeed = remember(computer, botId) { BotMentionFeed() }
+    if (mentionFeed.wanted) LaunchedEffect(sessions, computer, botId) {
+        try {
+            val list = core.bots(sessions, computer, null)
+            try {
+                var next = list.current()
+                while (true) {
+                    if (next.loaded || next.bots.isNotEmpty()) mentionFeed.rows = next.bots.filter { it.id != botId }
+                    else if (next.failure != null) mentionFeed.rows = emptyList()
+                    next = list.next(next.revision)
+                }
+            } finally {
+                list.stop()
+                list.destroy()
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            mentionFeed.rows = emptyList()
+        }
+    }
     val chatFace = profile?.let { rememberBotPicture(computer, it, reader) }
     val composer = remember(sessions, computer, botId) { core.botComposer(sessions, computer, botId) }
     val pictures = remember(sessions, computer, botId) { botMediaReader(core.botMedia(sessions, computer, botId), computer, botId) }
@@ -215,7 +239,7 @@ internal fun BotsScreen(
                             Column(Modifier.fillMaxWidth().padding(horizontal = MousseTokens.space4).padding(top = messageGap(grouped)),
                                 horizontalAlignment = Alignment.End) {
                                 if (message.text.isNotEmpty()) SelectionContainer(Modifier.widthIn(max = 520.dp).fillMaxWidth(0.86f).wrapEnd()) {
-                                    Text(message.text, style = Mousse.type.body, color = c.text,
+                                    Text(plainBotTags(message.text), style = Mousse.type.body, color = c.text,
                                         modifier = Modifier.clip(OwnerBubbleShape).background(c.ownerBubble).padding(horizontal = 14.dp, vertical = 10.dp))
                                 }
                                 MessageMedia(message.media, pictures, message.id, Modifier.padding(top = 6.dp))
@@ -242,7 +266,9 @@ internal fun BotsScreen(
             }
         }
         ThreadComposer(composer, working = false, enabled = view?.canSend == true && !fault,
-            photoLimit = if (view?.canAttach == true) 10 else 0)
+            photoLimit = if (view?.canAttach == true) 10 else 0, placeholder = "Message $name",
+            // As desktop's bot chat: `@` tags the owner's other bots on this computer.
+            mentionBots = mentionFeed)
     }
     if (watching && profile != null) {
         BrowserMiniPlayer(browser, profile.name,

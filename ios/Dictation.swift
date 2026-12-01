@@ -71,21 +71,19 @@ func dictationMessage(_ error: DictationError, speech: Bool = false) -> String {
     }
 }
 
-/// The seconds listened and the wave's levels. They change ten times a second, so only the bar watches them.
-@MainActor final class DictationMeter: ObservableObject {
+/// The seconds listened. Only the listening bar watches it, so the composer doesn't redraw with the clock.
+@MainActor final class DictationClock: ObservableObject {
     @Published fileprivate(set) var seconds = 0
-    @Published fileprivate(set) var levels = Dictation.silence
 }
 
-/// A composer's dictation: idle or listening, the text heard so far (`partial`), the seconds listened and the last
-/// `levelCount` loudness values (in `meter`), and a short plain `message` when it couldn't listen. The final text goes
-/// to `onText`; typed text is never touched. It asks for the microphone (and speech recognition) the first time it
-/// starts, stops keeping the text when the app goes to the background, and drops a session still running when it goes.
+/// A composer's dictation: idle or listening, the text heard so far (`partial`), the seconds listened (`clock`), the
+/// microphone's loudness for the wave (`meter`, read by the wave's drawing only, so a level never makes a view work out
+/// its body again), and a short plain `message` when it couldn't listen. The final text goes to `onText`; typed text is
+/// never touched. It asks for the microphone (and speech recognition) the first time it starts, stops keeping the text
+/// when the app goes to the background, and drops a session still running when it goes.
 @MainActor final class Dictation: ObservableObject {
-    /// The bars the wave shows: about 2.4 s at a tenth of a second each.
-    static let levelCount = 24
-    static let silence = [Float](repeating: 0, count: levelCount)
-    private static let tick: TimeInterval = 0.1
+    /// How often the time listened is read again.
+    private static let tick: TimeInterval = 0.25
     /// How long Done waits for the source's final text before keeping the last partial text instead.
     private static let finishWait: TimeInterval = 4
 
@@ -96,7 +94,10 @@ func dictationMessage(_ error: DictationError, speech: Bool = false) -> String {
     @Published private(set) var message: String?
     /// A permission is off; `openSettings()` takes the person there.
     @Published private(set) var settingsNeeded = false
-    let meter = DictationMeter()
+    let clock = DictationClock()
+    /// The microphone's level for the wave; not published, so reports never redraw the composer.
+    let meter = LevelMeter()
+    var seconds: Int { clock.seconds }
 
     /// Where the words come from; the phone's own recognizer when nil. Set it before starting, for example from
     /// `\.dictationSource`.
@@ -105,7 +106,6 @@ func dictationMessage(_ error: DictationError, speech: Bool = false) -> String {
     var onText: (String) -> Void
 
     private var session = 0
-    private var peak: Float = 0
     private var started = Date()
     private var ticker: Timer?
     private var finishTimer: Timer?
@@ -217,13 +217,12 @@ func dictationMessage(_ error: DictationError, speech: Bool = false) -> String {
         listening = true
         finishing = false
         partial = ""
-        meter.seconds = 0
-        meter.levels = Self.silence
-        peak = 0
+        clock.seconds = 0
+        meter.reset()
         started = Date()
         ticker = Timer.scheduledTimer(withTimeInterval: Self.tick, repeats: true) { [weak self] timer in
             guard let self else { return timer.invalidate() }
-            Task { @MainActor in self.sample() }
+            Task { @MainActor in self.readClock() }
         }
         lifetime.end = { Task { @MainActor in source.cancel() } }
         source.start { [weak self] event in
@@ -232,19 +231,16 @@ func dictationMessage(_ error: DictationError, speech: Bool = false) -> String {
         }
     }
 
-    private func sample() {
+    private func readClock() {
         guard listening else { return }
-        meter.levels = Array(meter.levels.dropFirst()) + [peak]
-        // Halve rather than drop, so a source that reports less often than a tick still draws a wave.
-        peak *= 0.5
         let now = Int(Date().timeIntervalSince(started))
-        if now != meter.seconds { meter.seconds = now }
+        if now != clock.seconds { clock.seconds = now }
     }
 
     private func handle(_ event: DictationEvent) {
         switch event {
         case .partial(let text): partial = text
-        case .level(let level): peak = max(peak, min(1, max(0, level)))
+        case .level(let level): meter.report(level)
         case .final(let text):
             let kept = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !kept.isEmpty { onText(kept) }
@@ -264,7 +260,7 @@ func dictationMessage(_ error: DictationError, speech: Bool = false) -> String {
         listening = false
         finishing = false
         partial = ""
-        meter.levels = Self.silence
+        meter.reset()
     }
 }
 
@@ -274,18 +270,24 @@ private final class Lifetime {
     deinit { end?() }
 }
 
-/// `ListeningBar` for a dictation. It watches the meter itself, so the composer doesn't redraw with the wave.
+/// `ListeningBar` for a dictation. It watches the clock itself and the wave reads the meter while drawing, so the
+/// composer doesn't redraw with either. With `withDone` the bar has its own Done, for a composer without the round
+/// button beside it.
 struct DictationListeningBar: View {
     @ObservedObject var dictation: Dictation
-    @ObservedObject private var meter: DictationMeter
+    @ObservedObject private var clock: DictationClock
+    let withDone: Bool
 
-    init(dictation: Dictation) {
+    init(dictation: Dictation, withDone: Bool = false) {
         self.dictation = dictation
-        meter = dictation.meter
+        clock = dictation.clock
+        self.withDone = withDone
     }
 
     var body: some View {
-        ListeningBar(seconds: meter.seconds, levels: meter.levels, finishing: dictation.finishing,
-                     onCancel: dictation.cancel, onDone: dictation.finish)
+        let dictation = self.dictation
+        let done: (() -> Void)? = withDone ? { dictation.finish() } : nil
+        ListeningBar(seconds: clock.seconds, meter: dictation.meter, onCancel: { dictation.cancel() }, onDone: done,
+                     finishing: dictation.finishing)
     }
 }

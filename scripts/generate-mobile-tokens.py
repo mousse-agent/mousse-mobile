@@ -309,6 +309,48 @@ def generate_marks() -> dict[str, str]:
     return {ANDROID_MARKS: "\n".join(kt), IOS_MARKS: "\n".join(sw), IOS_RULES: "\n".join(rules_sw), SHIPPED_NOTICE: shipped}
 
 
+# The empty thread's mark --------------------------------------------------------------------------------------------
+
+ANDROID_LOGO = "android/ui/src/main/java/work/mousse/mobile/MousseLogo.kt"
+IOS_LOGO = "ios/MousseUI/Sources/MousseUI/MousseLogo.swift"
+# Desktop's outline logo (src/renderer/assets/mousse_logo_icon_outline.svg), in its file order.
+LOGO_PARTS = ["stem", "swirl", "glass", "inner", "rim", "eyeLeft", "eyeRight"]
+
+
+def generate_logo() -> dict[str, str]:
+    """design/mousse-logo-outline.svg as one ops string and stroke width per part, on its 514-unit grid."""
+    import xml.etree.ElementTree as ET
+
+    tree = ET.fromstring((root / "design/mousse-logo-outline.svg").read_text(encoding="utf-8"))
+    paths = [e for e in tree.iter() if e.tag.rsplit("}", 1)[-1] == "path"]
+    if len(paths) != len(LOGO_PARTS):
+        raise SystemExit(f"The outline logo has {len(paths)} paths, want {len(LOGO_PARTS)}")
+    view = [float(v) for v in tree.get("viewBox").split()]
+    parts = []
+    for name, elem in zip(LOGO_PARTS, paths):
+        try:
+            ops = mobile_svg.parse_path(elem.get("d"))
+        except mobile_svg.SvgError as error:
+            raise SystemExit(f"Bad logo path {name}: {error}")
+        parts.append((name, ops_text(ops), float(elem.get("stroke-width", "1"))))
+
+    kt = [notice, "package work.mousse.mobile", "",
+          "/** Desktop's outline Mousse logo (design/mousse-logo-outline.svg) as stroked parts on its own grid. */",
+          "object MousseLogo {",
+          f"    const val grid = {fmt(view[2])}"]
+    for name, ops, width in parts:
+        kt.append(f"    val {name} = LogoPart({kt_string(ops)}, {fmt(width)})")
+    kt += ["}", ""]
+    sw = [notice, "import SwiftUI", "",
+          "/// Desktop's outline Mousse logo (design/mousse-logo-outline.svg) as stroked parts on its own grid.",
+          "public enum MousseLogo {",
+          f"    public static let grid: CGFloat = {swift_num(view[2])}"]
+    for name, ops, width in parts:
+        sw.append(f"    public static let {name} = LogoPart({json.dumps(ops)}, width: {swift_num(width)})")
+    sw += ["}", ""]
+    return {ANDROID_LOGO: "\n".join(kt), IOS_LOGO: "\n".join(sw)}
+
+
 def generate() -> dict[str, str]:
     colors = tokens["colors"]
     problems = check_contrast(colors, tokens["contrast"])
@@ -373,7 +415,7 @@ def generate() -> dict[str, str]:
     sw.append("    /// Each line icon by its name in design/mobile-icons.json.")
     sw.append("    public static let byName: [String: MousseIcon] = Dictionary(uniqueKeysWithValues: all.map { ($0.name, $0) })")
     sw += ["}", ""]
-    return {ANDROID: "\n".join(kt), IOS: "\n".join(sw), **generate_marks()}
+    return {ANDROID: "\n".join(kt), IOS: "\n".join(sw), **generate_marks(), **generate_logo()}
 
 
 # The map's rules, as the phones run them -----------------------------------------------------------------------------

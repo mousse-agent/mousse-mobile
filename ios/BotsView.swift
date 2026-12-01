@@ -28,6 +28,9 @@ struct BotsView: View {
     @State private var watching = false
     @State private var mini: BrowserShown?
     @State private var started = false
+    /// `@` tags the owner's other bots: the chat's own view holds only this bot, so the computer's list is read once the
+    /// first `@` is typed, and kept while the chat is open.
+    @StateObject private var mentionFeed = BotMentionFeed()
     @Environment(\.botPanelStart) private var panelStart
 
     private var confirmed: [String] { state?.messages.flatMap(\.sendKeys) ?? [] }
@@ -49,7 +52,8 @@ struct BotsView: View {
         if message.owner {
             VStack(alignment: .trailing, spacing: 6) {
                 if !message.text.isEmpty {
-                    Text(message.text).font(MousseType.body).foregroundStyle(MousseColor.text).textSelection(.enabled)
+                    Text(plainBotTags(text: message.text)).font(MousseType.body).foregroundStyle(MousseColor.text)
+                        .textSelection(.enabled)
                         .padding(.horizontal, 14).padding(.vertical, 10)
                         .background(MousseColor.ownerBubble, in: BubbleShape(owner: true))
                         .padding(.leading, 48)
@@ -118,6 +122,28 @@ struct BotsView: View {
             watcher = nil
         }
         .onChange(of: state?.revision) { _ in cheer(state?.bots) }
+        .task(id: mentionFeed.wanted) {
+            guard mentionFeed.wanted, let bot else { return }
+            do {
+                let list = try core.bots(sessions, computer: computer, bot: nil)
+                defer { list.stop() }
+                await withTaskCancellationHandler {
+                    var next = list.current()
+                    while !Task.isCancelled {
+                        if next.loaded || !next.bots.isEmpty {
+                            mentionFeed.rows = next.bots.filter { $0.id != bot.id }
+                        } else if next.failure != nil {
+                            mentionFeed.rows = []
+                        }
+                        next = await list.next(after: next.revision)
+                    }
+                } onCancel: {
+                    list.stop()
+                }
+            } catch {
+                mentionFeed.rows = []
+            }
+        }
         .task(id: happy.values.min()) {
             guard let next = happy.values.min() else { return }
             try? await Task.sleep(nanoseconds: UInt64(max(0, next.timeIntervalSinceNow) * 1e9))
@@ -269,7 +295,10 @@ struct BotsView: View {
                     ThreadComposer(composer: composer, working: false,
                                    enabled: state?.canSend == true && !fault,
                                    photoLimit: state?.canAttach == true ? 10 : 0,
-                                   onFocusChange: { composing = $0 })
+                                   onFocusChange: { composing = $0 },
+                                   placeholder: "Message " + (chatProfile?.name ?? bot?.name ?? "bot"),
+                                   // As desktop's bot chat: `@` tags the owner's other bots on this computer.
+                                   mentionBots: mentionFeed)
                 }
             }
         }

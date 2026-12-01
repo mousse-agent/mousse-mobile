@@ -71,9 +71,8 @@ interface DictationSource {
 /** Makes the dictation source for a composer. The debug demo provides a fake one. */
 val LocalDictationSource = staticCompositionLocalOf<(Context) -> DictationSource> { { OsDictationSource(it) } }
 
-/** The bars the wave shows: about 2.4 s at [LEVEL_TICK_MS] each. */
-const val DICTATION_LEVELS = 24
-private const val LEVEL_TICK_MS = 100L
+/** How often the time listened is read again. */
+private const val CLOCK_TICK_MS = 250L
 /** How long Done waits for the source's final text before keeping the last partial text instead. */
 private const val FINISH_WAIT_MS = 4_000L
 
@@ -90,8 +89,9 @@ fun dictationMessage(error: DictationError, inSettings: Boolean = false): String
 }
 
 /**
- * A composer's dictation: idle or listening, the text heard so far ([partial]), the seconds listened, the last
- * [DICTATION_LEVELS] loudness values for a wave (oldest first) and a short plain [message] when it couldn't listen.
+ * A composer's dictation: idle or listening, the text heard so far ([partial]), the seconds listened, the
+ * microphone's loudness for the wave ([meter], read by the wave's drawing only, so a level never recomposes) and a
+ * short plain [message] when it couldn't listen.
  * The final text goes to the composer through `onText`; typed text is never touched.
  */
 @Stable
@@ -109,8 +109,8 @@ class DictationState internal constructor(
         private set
     var seconds by mutableIntStateOf(0)
         private set
-    var levels by mutableStateOf(silence)
-        private set
+    /** The microphone's level for the wave; not state, so reports never recompose the composer. */
+    val meter = LevelMeter()
     var message by mutableStateOf<String?>(null)
         private set
     /** The microphone permission is off for good; [openSettings] takes the person there. */
@@ -120,7 +120,6 @@ class DictationState internal constructor(
     internal var requestPermissions: ((Array<String>) -> Unit)? = null
     internal var context: Context? = null
     private var session = 0
-    private var peak = 0f
     private var ticker: Job? = null
     private var finishTimer: Job? = null
 
@@ -195,15 +194,11 @@ class DictationState internal constructor(
         finishing = false
         partial = ""
         seconds = 0
-        levels = silence
-        peak = 0f
+        meter.reset()
         val started = SystemClock.elapsedRealtime()
         ticker = scope.launch {
             while (isActive) {
-                delay(LEVEL_TICK_MS)
-                levels = levels.drop(1) + peak
-                // Halve rather than drop, so a source that reports less often than a tick still draws a wave.
-                peak *= 0.5f
+                delay(CLOCK_TICK_MS)
                 val now = ((SystemClock.elapsedRealtime() - started) / 1000).toInt()
                 if (now != seconds) seconds = now
             }
@@ -214,7 +209,7 @@ class DictationState internal constructor(
     private fun handle(event: DictationEvent) {
         when (event) {
             is DictationEvent.Partial -> partial = event.text
-            is DictationEvent.Level -> peak = maxOf(peak, event.level.coerceIn(0f, 1f))
+            is DictationEvent.Level -> meter.report(event.level)
             is DictationEvent.Final -> if (event.text.isNotBlank()) onText()(event.text.trim())
             is DictationEvent.Failed -> fail(event.error)
             DictationEvent.Ended -> end()
@@ -233,7 +228,7 @@ class DictationState internal constructor(
         listening = false
         finishing = false
         partial = ""
-        levels = silence
+        meter.reset()
     }
 
     internal fun dispose() {
@@ -243,9 +238,6 @@ class DictationState internal constructor(
         }
     }
 
-    private companion object {
-        val silence = List(DICTATION_LEVELS) { 0f }
-    }
 }
 
 /**
@@ -284,11 +276,16 @@ fun rememberDictation(onText: (String) -> Unit): DictationState {
     return rememberDictation(source, onText)
 }
 
-/** [ListeningBar] for a dictation; it reads the state in its own scope, so the composer doesn't redraw with the wave. */
+/**
+ * [ListeningBar] for a dictation; it reads the time in its own scope and the wave reads the meter while drawing, so the
+ * composer doesn't redraw with either. With [withDone] the bar has its own Done, for a composer without the round
+ * button beside it.
+ */
 @Composable
-fun DictationListeningBar(dictation: DictationState, modifier: Modifier = Modifier) {
+fun DictationListeningBar(dictation: DictationState, modifier: Modifier = Modifier, withDone: Boolean = false) {
     ListeningBar(
-        dictation.seconds, dictation.levels, dictation::cancel, dictation::finish, modifier,
+        dictation.seconds, dictation.meter, dictation::cancel, modifier,
+        onDone = if (withDone) dictation::finish else null,
         finishing = dictation.finishing,
     )
 }

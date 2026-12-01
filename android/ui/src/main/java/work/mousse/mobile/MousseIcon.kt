@@ -71,7 +71,7 @@ class MarkLayer(ops: String, val evenOdd: Boolean, val paint: MarkPaint) {
     internal val brush: Brush? by lazy { gradientBrush(paint) }
 }
 
-private fun opsPath(ops: FloatArray): Path = Path().apply {
+internal fun opsPath(ops: FloatArray): Path = Path().apply {
     var i = 0
     while (i < ops.size) {
         when (ops[i].toInt()) {
