@@ -21,6 +21,8 @@ fn message(id: &str, owner: bool, reaction: Option<&str>) -> MobileBotMessage {
         reply_to: None,
         reaction: reaction.map(str::to_owned),
         reaction_pending: false,
+        cards: Vec::new(),
+        applets: Vec::new(),
     }
 }
 
