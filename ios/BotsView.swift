@@ -32,6 +32,13 @@ struct BotsView: View {
     /// first `@` is typed, and kept while the chat is open.
     @StateObject private var mentionFeed = BotMentionFeed()
     @Environment(\.botPanelStart) private var panelStart
+    /// Message actions (ChatMessageActions.swift): the selection, the phone's voice, the reply being written and the
+    /// message a reply's quote just went to.
+    @StateObject private var selection = MessageSelection()
+    @StateObject private var voice = ReadAloud()
+    @State private var replying: ReplyDraft?
+    @State private var flash: String?
+    @Environment(\.messageActionsStart) private var actionsStart
 
     private var confirmed: [String] { state?.messages.flatMap(\.sendKeys) ?? [] }
     private var outgoing: [MobileOutgoing] {
@@ -46,17 +53,66 @@ struct BotsView: View {
         state?.bots.first { $0.id == bot?.id }
     }
 
+    /// The bot's name in a reply's words.
+    private var botName: String { chatProfile?.name ?? bot?.name ?? "the bot" }
+
+    /// A whole-message reply names the message it answers (desktop's `replyTo`), shown by its first line.
+    private func replyTo(_ message: MobileBotMessage) -> ReplyDraft {
+        let line = quoteLine(text: message.text)
+        return ReplyDraft(title: message.owner ? "Replying to your message" : "Replying to \(botName)’s message",
+                          snippet: line.isEmpty ? "Files" : line, messageId: message.id)
+    }
+
+    /// The selected messages in the chat's order.
+    private var picked: [ActionMessage] {
+        (state?.messages ?? []).filter { selection.ids.contains($0.id) }.map { ActionMessage(id: $0.id, text: $0.text) }
+    }
+
+    /// A reply's quote goes to the message it answers, when that is loaded.
+    private func show(_ id: String, scroll: ScrollViewProxy) {
+        guard state?.messages.contains(where: { $0.id == id }) == true else { return }
+        withAnimation { scroll.scrollTo(id, anchor: .center) }
+        flash = id
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            if flash == id { flash = nil }
+        }
+    }
+
     /// Your message in your tinted bubble, or the bot's reply across the chat; each with any card under it. Messages in a
-    /// row from one side (`grouped`) sit close together.
-    @ViewBuilder private func messageRow(_ message: MobileBotMessage, grouped: Bool) -> some View {
+    /// row from one side (`grouped`) sit close together. A long press selects it and a swipe to the right replies to it;
+    /// a reply shows what it answers unless that is the message right above it, as on desktop.
+    @ViewBuilder private func messageRow(_ message: MobileBotMessage, grouped: Bool, above: String?,
+                                         jump: @escaping (String) -> Void) -> some View {
+        SwipeToReply(enabled: state?.canSend == true && !selection.showing, onReply: { replying = replyTo(message) }) {
+            messageBody(message, grouped: grouped, above: above, jump: jump)
+        }
+        .selectableMessage(selected: selection.ids.contains(message.id), selecting: selection.active,
+                           enabled: !message.text.isEmpty && selection.textOf != message.id) { selection.toggle(message.id) }
+    }
+
+    @ViewBuilder private func messageBody(_ message: MobileBotMessage, grouped: Bool, above: String?,
+                                          jump: @escaping (String) -> Void) -> some View {
+        let picking = selection.textOf == message.id
+        let quote = { (words: String) in
+            replying = quoteReply(title: replyTo(message).title, picked: words)
+            selection.textOf = nil
+        }
+        let quoted = message.replyTo.flatMap { $0.id == above ? nil : $0 }
         if message.owner {
             VStack(alignment: .trailing, spacing: 6) {
+                if let quoted { replyQuote(quoted, jump: jump).padding(.leading, 48) }
                 if !message.text.isEmpty {
-                    Text(plainBotTags(text: message.text)).font(MousseType.body).foregroundStyle(MousseColor.text)
-                        .textSelection(.enabled)
-                        .padding(.horizontal, 14).padding(.vertical, 10)
-                        .background(MousseColor.ownerBubble, in: BubbleShape(owner: true))
-                        .padding(.leading, 48)
+                    Group {
+                        if picking {
+                            SelectableText(selectableWords(parts: [MobileTextPart(quote: false, text: plainBotTags(text: message.text))]), onQuote: quote)
+                        } else {
+                            Text(plainBotTags(text: message.text)).font(MousseType.body).foregroundStyle(MousseColor.text)
+                        }
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .background(MousseColor.ownerBubble, in: BubbleShape(owner: true))
+                    .padding(.leading, 48)
                 }
                 if let pictures { MessageMedia(items: message.media, reader: pictures, message: message.id).padding(.top, 6) }
                 if let placeholder = message.placeholder { Placeholder(text: placeholder) }
@@ -65,12 +121,20 @@ struct BotsView: View {
             .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.top, messageGap(grouped: grouped))
         } else {
-            BotReply(text: message.text, placeholder: message.placeholder, grouped: grouped) {
+            BotReply(text: message.text, placeholder: message.placeholder, grouped: grouped, picking: picking, onQuote: quote) {
+                if let quoted { replyQuote(quoted, jump: jump) }
+            } extra: {
                 if let pictures { MessageMedia(items: message.media, reader: pictures, message: message.id) }
                 card(message)
                 MessageLinkRows(text: message.text, describe: describe)
             }
         }
+    }
+
+    private func replyQuote(_ quoted: MobileBotQuote, jump: @escaping (String) -> Void) -> some View {
+        ReplyQuote(title: quoted.owner ? nil : botName,
+                   snippet: quoted.gone ? "This message was removed." : quoted.text.isEmpty ? "Files" : quoted.text,
+                   onClick: quoted.gone ? nil : { jump(quoted.id) })
     }
 
     /// What the bot calls a thread it started, and how it stands, for a link to it.
@@ -221,8 +285,10 @@ struct BotsView: View {
                     }
                     let messages = state.messages
                     ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
-                        messageRow(message, grouped: index > 0 && messages[index - 1].owner == message.owner)
-                            .plainRow(top: 0, bottom: 0)
+                        messageRow(message, grouped: index > 0 && messages[index - 1].owner == message.owner,
+                                   above: index > 0 ? messages[index - 1].id : nil) { show($0, scroll: scroll) }
+                            .plainRow(top: 0, bottom: 0,
+                                      background: selection.ids.contains(message.id) || flash == message.id ? MousseColor.accentTint : .clear)
                             .onAppear {
                                 if !message.sendKeys.isEmpty { sendTrace("host row appeared") }
                             }
@@ -284,6 +350,7 @@ struct BotsView: View {
         .safeAreaInset(edge: .bottom) {
             if let composer {
                 VStack(spacing: 0) {
+                    ReadAloudBar(voice: voice)
                     if state?.loaded == true && state?.canSend != true {
                         HStack(spacing: 8) {
                             IconView(icon: MousseIcons.refresh, size: 16, color: MousseColor.warning)
@@ -298,12 +365,30 @@ struct BotsView: View {
                                    onFocusChange: { composing = $0 },
                                    placeholder: "Message " + (chatProfile?.name ?? bot?.name ?? "bot"),
                                    // As desktop's bot chat: `@` tags the owner's other bots on this computer.
-                                   mentionBots: mentionFeed)
+                                   mentionBots: mentionFeed,
+                                   reply: replying, onReplyDone: { replying = nil })
                 }
+            }
+        }
+        // While messages are selected, their bar takes the top bar's place; Close clears the selection.
+        .safeAreaInset(edge: .top) {
+            if selection.showing {
+                MessageSelectionBar(selection: selection, picked: picked, voice: voice, titleOf: { quoteLine(text: $0.text) }) { message in
+                    if let found = state?.messages.first(where: { $0.id == message.id }) { replying = replyTo(found) }
+                }
+            }
+        }
+        .task(id: actionsStart == nil ? nil : state?.messages.last(where: { !$0.text.isEmpty })?.id) {
+            guard let messages = state?.messages else { return }
+            let newest = messages.filter { !$0.text.isEmpty }.reversed().map { ActionMessage(id: $0.id, text: $0.text) }
+            startMessageActions(actionsStart, newest: newest, selection: selection, voice: voice) { message, words in
+                guard let found = messages.first(where: { $0.id == message.id }) else { return }
+                replying = words.map { quoteReply(title: replyTo(found).title, picked: $0) } ?? replyTo(found)
             }
         }
         .navigationTitle(chatProfile?.name ?? bot?.name ?? "Bots")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarHidden(selection.showing)
         .mousseDetailBar()
         .toolbar {
             ToolbarItem(placement: .principal) {
@@ -398,17 +483,28 @@ private struct BotLine {
 }
 
 /// A bot's reply: the text without a bubble, across the chat's width. A chat with one bot shows its face once, in the
-/// header, as one-to-one chats do; it isn't repeated beside each message.
-private struct BotReply<Extra: View>: View {
+/// header, as one-to-one chats do; it isn't repeated beside each message. A reply's quote sits above it; while
+/// `picking`, its words are open for Select text.
+private struct BotReply<Quote: View, Extra: View>: View {
     let text: String
     let placeholder: String?
     var streaming = false
     var grouped = false
+    var picking = false
+    var onQuote: (String) -> Void = { _ in }
+    @ViewBuilder var quote: () -> Quote
     @ViewBuilder var extra: () -> Extra
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if !text.isEmpty { MarkdownView(text: text, streaming: streaming).textSelection(.enabled) }
+            quote()
+            if !text.isEmpty {
+                if picking {
+                    SelectableText(selectableWords(markdown: text), onQuote: onQuote)
+                } else {
+                    MarkdownView(text: text, streaming: streaming)
+                }
+            }
             if let placeholder { Placeholder(text: placeholder) }
             extra()
         }
@@ -417,9 +513,9 @@ private struct BotReply<Extra: View>: View {
     }
 }
 
-extension BotReply where Extra == EmptyView {
+extension BotReply where Quote == EmptyView, Extra == EmptyView {
     init(text: String, placeholder: String?, streaming: Bool = false, grouped: Bool = false) {
-        self.init(text: text, placeholder: placeholder, streaming: streaming, grouped: grouped) { EmptyView() }
+        self.init(text: text, placeholder: placeholder, streaming: streaming, grouped: grouped, quote: { EmptyView() }) { EmptyView() }
     }
 }
 

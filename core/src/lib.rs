@@ -32,5 +32,7 @@ pub fn engine_protocol() -> String {
 #[cfg(target_os = "android")]
 mod android_tls;
 mod links;
+mod message_text;
+pub use message_text::*;
 mod routes;
 pub use links::*;

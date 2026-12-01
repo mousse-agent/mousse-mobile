@@ -30,6 +30,13 @@ struct ThreadView: View {
     @State private var settingsOpen = false
     /// The draft's length, for the empty thread's mark; only the mark watches it.
     @State private var draft = DraftLength()
+    /// Message actions (ChatMessageActions.swift): the selection, the phone's voice, the reply being written and the
+    /// message a reply's quote just went to.
+    @StateObject private var selection = MessageSelection()
+    @StateObject private var voice = ReadAloud()
+    @State private var replying: ReplyDraft?
+    @State private var flash: String?
+    @Environment(\.messageActionsStart) private var actionsStart
 
     private var confirmed: [String] { state?.messages.flatMap(\.sendKeys) ?? [] }
     private var outgoing: [MobileOutgoing] {
@@ -76,20 +83,43 @@ struct ThreadView: View {
         }
         .task(id: settings.map(ObjectIdentifier.init)) { await settings?.watchCatalog() }
         .safeAreaInset(edge: .bottom) {
-            if let composer, let state, state.loaded, let settings {
-                WatchingSettings(settings: settings) { watched in
-                    ThreadComposer(
-                        composer: composer,
-                        working: state.working,
-                        controls: watcher?.controls(),
-                        runId: state.runId,
-                        onFocusChange: { composing = $0 },
-                        computer: computer,
-                        newThread: newThread,
-                        settingsSaving: watched.saving,
-                        onDraft: { [draft] in draft.update($0) }
-                    )
+            VStack(spacing: 0) {
+                ReadAloudBar(voice: voice)
+                if let composer, let state, state.loaded, let settings {
+                    WatchingSettings(settings: settings) { watched in
+                        ThreadComposer(
+                            composer: composer,
+                            working: state.working,
+                            controls: watcher?.controls(),
+                            runId: state.runId,
+                            onFocusChange: { composing = $0 },
+                            computer: computer,
+                            newThread: newThread,
+                            settingsSaving: watched.saving,
+                            onDraft: { [draft] in draft.update($0) },
+                            reply: replying,
+                            onReplyDone: { replying = nil }
+                        )
+                    }
                 }
+            }
+        }
+        // While messages are selected, their bar takes the top bar's place; Close clears the selection.
+        .safeAreaInset(edge: .top) {
+            if selection.showing {
+                MessageSelectionBar(selection: selection, picked: picked, voice: voice, titleOf: { quoteLine(text: $0.text) }) { message in
+                    if let row = state?.messages.first(where: { $0.id == message.id }) {
+                        replying = threadReply(title: replyTitle(row), text: message.text)
+                    }
+                }
+            }
+        }
+        .task(id: actionsStart == nil ? nil : state?.messages.last(where: actionable)?.id) {
+            guard let messages = state?.messages else { return }
+            let newest = messages.filter(actionable).reversed().map { ActionMessage(id: $0.id, text: $0.text) }
+            startMessageActions(actionsStart, newest: newest, selection: selection, voice: voice) { message, words in
+                guard let row = messages.first(where: { $0.id == message.id }) else { return }
+                replying = words.map { quoteReply(title: replyTitle(row), picked: $0) } ?? threadReply(title: replyTitle(row), text: row.text)
             }
         }
         .sheet(isPresented: $settingsOpen) {
@@ -104,6 +134,7 @@ struct ThreadView: View {
         }
         .navigationTitle(thread.title)
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarHidden(selection.showing)
         .mousseDetailBar()
         // A link in it opens over it; Back comes back (ThreadLinks.swift).
         .opensThreadLinks(sessions: sessions, computer: computer)
@@ -194,12 +225,14 @@ struct ThreadView: View {
                                 if let notice = row.notice {
                                     NoticeRow(notice: notice)
                                 } else {
-                                    messageRow(row, index: index, rows: state.messages, streaming: row.id == streaming)
-                                        .onAppear { if !row.sendKeys.isEmpty { sendTrace("host row appeared") } }
+                                    messageRow(row, index: index, rows: state.messages, streaming: row.id == streaming) { quote in
+                                        jump(quote, from: row, scroll: scroll)
+                                    }
+                                    .onAppear { if !row.sendKeys.isEmpty { sendTrace("host row appeared") } }
                                 }
                             }
                         }
-                        .plainRow()
+                        .plainRow(background: selection.ids.contains(entry.id) || flash == entry.id ? MousseColor.accentTint : .clear)
                         .id(entry.id)
                     }
                     ForEach(outgoing, id: \.id) { OutgoingMessage(row: $0).plainRow(top: 6, bottom: 6) }
@@ -281,15 +314,80 @@ struct ThreadView: View {
         return row.id
     }
 
-    @ViewBuilder private func messageRow(_ row: MobileMessage, index: Int, rows: [MobileMessage], streaming: Bool) -> some View {
+    /// The selected messages, oldest first, as Copy and Share join them; a shortened one copies its full text.
+    private var picked: [ActionMessage] {
+        guard let rows = state?.messages else { return [] }
+        let reader = media
+        return rows.enumerated().filter { selection.ids.contains($0.element.id) }.map { item -> ActionMessage in
+            let (index, row) = (item.offset, item.element)
+            var full: (() async -> String?)? = nil
+            if row.shortened {
+                let previous = index > 0 ? rows[index - 1].id : nil
+                let next = index + 1 < rows.count ? rows[index + 1].id : nil
+                full = { await reader?.fullText(message: row.id, previous: previous, next: next) }
+            }
+            return ActionMessage(id: row.id, text: row.text, fullText: full)
+        }
+    }
+
+    /// A reply's quote goes to the message it came from, when that is loaded: the newest earlier one that holds its words.
+    private func jump(_ quote: String, from row: MobileMessage, scroll: ScrollViewProxy) {
+        guard let messages = state?.messages else { return }
+        let before = messages.prefix { $0.id != row.id }.filter { $0.notice == nil && $0.step == nil }
+        guard let found = quotedMessage(quote: quote, candidates: before.map(\.text)), Int(found) < before.count else { return }
+        let target = before[Int(found)].id
+        withAnimation { scroll.scrollTo(target, anchor: .center) }
+        flash = target
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            if flash == target { flash = nil }
+        }
+    }
+
+    /// A message row with its actions: a long press selects it, a swipe to the right replies, and Select text opens its
+    /// words for picking.
+    @ViewBuilder private func messageRow(_ row: MobileMessage, index: Int, rows: [MobileMessage], streaming: Bool,
+                                         jump: @escaping (String) -> Void) -> some View {
         let text = expanded == row.id ? fullText ?? row.text : row.text
+        if actionable(row) {
+            SwipeToReply(enabled: !selection.showing, onReply: { replying = threadReply(title: replyTitle(row), text: text) }) {
+                messageBody(row, text: text, index: index, rows: rows, streaming: streaming, jump: jump)
+            }
+            .selectableMessage(selected: selection.ids.contains(row.id), selecting: selection.active,
+                               enabled: selection.textOf != row.id) { selection.toggle(row.id) }
+        } else {
+            messageBody(row, text: text, index: index, rows: rows, streaming: streaming, jump: jump)
+        }
+    }
+
+    @ViewBuilder private func messageBody(_ row: MobileMessage, text: String, index: Int, rows: [MobileMessage], streaming: Bool,
+                                          jump: @escaping (String) -> Void) -> some View {
+        let picking = selection.textOf == row.id
+        let quote = { (words: String) in
+            replying = quoteReply(title: replyTitle(row), picked: words)
+            selection.textOf = nil
+        }
         switch row.role {
         case "user":
             VStack(alignment: .trailing, spacing: 6) {
                 if row.steered { SteerLabel() }
                 if !text.isEmpty || row.sender != nil {
+                    // A reply's quote (a `>` paragraph, as desktop writes it) shows as a quote that goes to its message.
+                    let parts = sentParts(text)
                     SentBubble(sender: row.sender) {
-                        Text(text).font(MousseType.body).foregroundStyle(MousseColor.text).textSelection(.enabled)
+                        if picking {
+                            SelectableText(selectableWords(parts: parts), onQuote: quote)
+                        } else {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
+                                    if part.quote {
+                                        ReplyQuote(title: nil, snippet: part.text) { jump(part.text) }
+                                    } else {
+                                        Text(part.text).font(MousseType.body).foregroundStyle(MousseColor.text)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 details(row, index: index, rows: rows)
@@ -299,7 +397,13 @@ struct ThreadView: View {
             .padding(.leading, 48).padding(.top, messageGap(grouped: ownMessage(row) && index > 0 && ownMessage(rows[index - 1]))).padding(.bottom, 2)
         case "assistant":
             VStack(alignment: .leading, spacing: 8) {
-                if !text.isEmpty { MarkdownView(text: text, streaming: streaming).textSelection(.enabled) }
+                if !text.isEmpty {
+                    if picking {
+                        SelectableText(selectableWords(markdown: text), onQuote: quote)
+                    } else {
+                        MarkdownView(text: text, streaming: streaming)
+                    }
+                }
                 // Its links as chips to tap, each with where it goes and how that stands (MessageLinks.swift).
                 if !streaming { MessageLinkRows(text: text) }
                 details(row, index: index, rows: rows)
@@ -554,3 +658,14 @@ private struct TranscriptSkeleton: View {
 
 /// A message the person typed: not a notice from Mousse, nor one an agent or a bot sent.
 private func ownMessage(_ row: MobileMessage) -> Bool { row.role == "user" && row.notice == nil && row.sender == nil }
+
+/// A message the actions work on: the person's, an agent's or the reply, with words; not a notice or a turn's end.
+private func actionable(_ row: MobileMessage) -> Bool {
+    row.notice == nil && row.outcome == nil && row.step == nil && (row.role == "user" || row.role == "assistant") && !row.text.isEmpty
+}
+
+/// Whose message a reply answers, in the bar over the composer.
+private func replyTitle(_ row: MobileMessage) -> String {
+    if let sender = row.sender { return "Replying to \(sender.name)" }
+    return row.role == "user" ? "Replying to your message" : "Replying to the agent"
+}

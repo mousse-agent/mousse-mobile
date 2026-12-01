@@ -76,6 +76,36 @@ pub struct MobileBotMessage {
     pub send_keys: Vec<String>,
     /// An ask, question or held action this phone can answer.
     pub card: Option<MobileBotCard>,
+    /// The earlier message this one replies to, as the bot's computer quotes it (desktop's `replyTo`).
+    #[serde(default)]
+    #[uniffi(default)]
+    pub reply_to: Option<MobileBotQuote>,
+}
+
+/// The message a bot chat message replies to: its id, whose it is and its first line (desktop's `BotChatQuote`).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record, serde::Serialize, serde::Deserialize)]
+pub struct MobileBotQuote {
+    pub id: String,
+    /// The owner wrote it; else the bot did.
+    pub owner: bool,
+    /// Its first line, at most 160 characters; empty for a message of files alone.
+    pub text: String,
+    /// It was removed: the quote shows that, and has nothing to go to.
+    pub gone: bool,
+}
+
+impl MobileBotQuote {
+    pub(super) fn parse(value: &Value) -> Option<Self> {
+        let id = value["id"]
+            .as_str()
+            .filter(|id| !id.is_empty() && id.len() <= 200)?;
+        Some(Self {
+            id: id.to_owned(),
+            owner: value["author"] == "owner",
+            text: limited(value["text"].as_str().unwrap_or_default(), 1024),
+            gone: value["gone"] == true,
+        })
+    }
 }
 
 #[derive(Clone, Default, Debug, uniffi::Record, serde::Serialize, serde::Deserialize)]
@@ -707,6 +737,7 @@ impl Projection {
                 placeholder,
                 send_keys: super::send::bot_send_keys(value),
                 card,
+                reply_to: MobileBotQuote::parse(&value["replyTo"]),
             },
         );
         while self.messages.len() > MAX_MESSAGES {

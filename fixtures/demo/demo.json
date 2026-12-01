@@ -55,7 +55,9 @@
           "media": [ { "name": "release-timing.png", "index": 0 } ]
         },
         { "id": "m4", "role": "user", "text": "Can it run without the Mac?" },
-        { "id": "m5", "role": "assistant", "text": "Not yet. The iOS archive needs Xcode, so the **package** stage stays on the Mac. The Android half could move to CI later.", "shortened": true }
+        { "id": "m5", "role": "assistant", "text": "Not yet. The iOS archive needs Xcode, so the **package** stage stays on the Mac. The Android half could move to CI later.", "shortened": true },
+        { "id": "m6", "role": "user", "text": "> The Android half could move to CI later.\n\nWhat would that take?" },
+        { "id": "m7", "role": "assistant", "text": "Three things:\n\n- the **NDK** and a JDK on the runner,\n- the upload key in CI secrets,\n- a job that runs `./scripts/release-android.sh`.\n\nThe key is the hard part: today it never leaves the Mac." }
       ],
       "fullTexts": { "m5": "Not yet. The iOS archive needs Xcode, so the **package** stage stays on the Mac. The Android half could move to CI later: it needs the NDK, a JDK and the upload key, and the key would have to live in CI secrets, which the current setup avoids on purpose." }
     },
@@ -223,6 +225,7 @@
         { "id": "c3", "owner": true, "text": "Nice. Can you draft the release notes?" },
         { "id": "c4", "owner": false, "text": "", "placeholder": "Photo · release-notes-draft.png" },
         { "id": "c5", "owner": false, "text": "Here's a first draft. I'll tidy the wording next." },
+        { "id": "c5a", "owner": true, "text": "Mention the scanner warning in it too.", "replyTo": { "id": "c2", "author": "bot", "text": "Both builds passed. Android took 6 minutes, iOS 9. The iOS one warned about a deprecated API in the scanner; I…" } },
         {
           "id": "c6", "owner": false, "text": "",
           "card": {

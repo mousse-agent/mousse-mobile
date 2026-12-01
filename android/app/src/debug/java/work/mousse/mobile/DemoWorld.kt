@@ -22,6 +22,7 @@ import uniffi.mousse_mobile_core.MobileBotCard
 import uniffi.mousse_mobile_core.MobileBotCardKind
 import uniffi.mousse_mobile_core.MobileBotChoice
 import uniffi.mousse_mobile_core.MobileBotMessage
+import uniffi.mousse_mobile_core.MobileBotQuote
 import uniffi.mousse_mobile_core.MobileBotMedia
 import uniffi.mousse_mobile_core.MobileBotRow
 import uniffi.mousse_mobile_core.MobileBotView
@@ -225,7 +226,10 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
             bots = if (bot == null) bots else bots.filter { it.id == bot },
             messages = chat.optJSONArray("messages").objects().map {
                 MobileBotMessage(it.getString("id"), it.getBoolean("owner"), it.getString("text"), it.text("placeholder"),
-                    media(it.optJSONArray("media")), emptyList(), card(it.optJSONObject("card")))
+                    media(it.optJSONArray("media")), emptyList(), card(it.optJSONObject("card")),
+                    it.optJSONObject("replyTo")?.let { quote ->
+                        MobileBotQuote(quote.getString("id"), quote.optString("author") == "owner", quote.optString("text"), quote.optBoolean("gone"))
+                    })
             } + panels.messages(bot),
             reply = null,
             activity = chat.text("activity"),
@@ -418,7 +422,7 @@ internal class DemoWorld(private val context: Context, private val data: JSONObj
         }
         override suspend fun retry() = MobileSendResult(null, null)
         override suspend fun filePolicy() = demoFilePolicy
-        override suspend fun sendMessage(text: String, photos: List<MobilePhoto>, files: List<MobileFile>, skill: String?) =
+        override suspend fun sendMessage(text: String, photos: List<MobilePhoto>, files: List<MobileFile>, skill: String?, replyTo: String?) =
             post(if (skill == null) text else "[$skill] $text", photos.size, files.size)
         override suspend fun send(text: String, photos: List<MobilePhoto>) = post(text, photos.size, 0)
         private suspend fun post(text: String, photos: Int, files: Int): MobileSendResult {

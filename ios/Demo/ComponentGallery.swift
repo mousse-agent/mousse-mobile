@@ -20,7 +20,7 @@ struct ComponentGallery: View {
         Part(id: "dictation", title: "Dictation"),
         Part(id: "sheet", title: "Sheet"),
         Part(id: "panel", title: "Detail panel"), Part(id: "faces", title: "Bot faces"), Part(id: "type", title: "Type"),
-        Part(id: "home", title: "Home"),
+        Part(id: "home", title: "Home"), Part(id: "messages", title: "Message actions"),
     ]
     private static let faceStates = ["idle", "working", "needs_you", "stuck", "paused", "happy"]
     private static let mousse = FaceLook(appearance: #"{"kind":"mousse","colour":"purple","accessory":"headphones","eyeColour":"white"}"#, state: "idle")
@@ -50,6 +50,8 @@ struct ComponentGallery: View {
     @State private var projectChip = "p:trip-planner"
     @State private var homeTab = "threads"
     @State private var picked: Set<String> = ["selected"]
+    @State private var replyDraft = "Yes, the second one"
+    @State private var replies = 0
 
     init(section: String?) {
         self.section = section
@@ -104,6 +106,7 @@ struct ComponentGallery: View {
         case "faces": faces
         case "type": typeScale
         case "home": home
+        case "messages": messageActions
         default: EmptyView()
         }
     }
@@ -731,6 +734,50 @@ struct ComponentGallery: View {
             }
         }
         .plainRow()
+    }
+
+    /// Message actions (MousseUI's MessageActions.swift): the selection bar with one and several messages and its menu,
+    /// the quoted message above the composer, a reply's quote in the transcript, the Read aloud bar, and a message that a
+    /// swipe to the right quotes.
+    @ViewBuilder private var messageActions: some View {
+        let tint = MousseColor.text
+        SelectionBar(count: 1, onClose: {}, overflow: [BarAction(icon: MousseIcons.textSelect, label: "Select text") {}]) {
+            IconButton(icon: MousseIcons.reply, label: "Reply", color: tint) {}
+            IconButton(icon: MousseIcons.copy, label: "Copy", color: tint) {}
+            IconButton(icon: MousseIcons.speaker, label: "Read aloud", color: tint) {}
+            IconButton(icon: MousseIcons.share, label: "Share", color: tint) {}
+        }
+        .listRowInsets(EdgeInsets()).listRowBackground(MousseColor.chrome)
+        SelectionBar(count: 3, onClose: {}) {
+            IconButton(icon: MousseIcons.copy, label: "Copy", color: tint) {}
+            IconButton(icon: MousseIcons.share, label: "Share", color: tint) {}
+        }
+        .listRowInsets(EdgeInsets()).listRowBackground(MousseColor.chrome)
+        SelectionBar(count: 0, onClose: {}, title: "Select text", closeLabel: "Done") { EmptyView() }
+            .listRowInsets(EdgeInsets()).listRowBackground(MousseColor.chrome)
+        VStack(alignment: .leading, spacing: MousseTokens.space2) {
+            MessageComposer(text: $replyDraft, focused: $composerFocused) {
+                ReplyPreviewBar(title: "Replying to Plusie’s message", snippet: "Both builds passed. Android took 6 minutes, iOS 9.") {}
+            } leading: {
+                Spacer().frame(width: 12)
+            } trailing: { EmptyView() } action: {
+                SendButton(kind: .send, ready: true, busy: false) {}
+            } bottom: { EmptyView() }
+            ReplyQuote(title: "Plusie", snippet: "Both builds passed. Android took 6 minutes, iOS 9.") {}
+            ReplyQuote(title: nil, snippet: "The Android half could move to CI later.") {}
+            ReplyQuote(title: nil, snippet: "This message was removed.")
+            caption("Swipe the message right to reply")
+        }
+        .plainRow(top: MousseTokens.space3, bottom: MousseTokens.space3)
+        SwipeToReply(enabled: true, onReply: { replies += 1 }) {
+            Text(replies == 0 ? "A message to swipe" : "Replied \(replies) times").font(MousseType.body).foregroundStyle(tint)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(MousseTokens.space4)
+        }
+        .listRowInsets(EdgeInsets()).listRowBackground(MousseColor.canvas)
+        SpeechBar(title: "Three things: the NDK and a JDK on the runner…", speaking: true, onPauseResume: {}, onStop: {})
+            .listRowInsets(EdgeInsets()).listRowBackground(MousseColor.chrome)
+        SpeechBar(title: "Three things: the NDK and a JDK on the runner…", speaking: false, onPauseResume: {}, onStop: {})
+            .listRowInsets(EdgeInsets()).listRowBackground(MousseColor.chrome)
     }
 
     private var typeScale: some View {

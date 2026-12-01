@@ -256,7 +256,7 @@ internal fun CodeBlock(language: String, code: String, modifier: Modifier = Modi
             style = Mousse.type.code,
             color = c.text,
             softWrap = false,
-            modifier = Modifier.horizontalScroll(rememberScrollState()).padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+            modifier = Modifier.scrollsSideways().horizontalScroll(rememberScrollState()).padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
         )
     }
 }
@@ -271,7 +271,7 @@ private fun MarkdownTable(table: MdBlock.Table, style: TextStyle) {
             (longest * 8 + 24).coerceIn(64, 240).dp
         }
     }
-    Column(Modifier.horizontalScroll(rememberScrollState())) {
+    Column(Modifier.scrollsSideways().horizontalScroll(rememberScrollState())) {
         (listOf(table.header) + table.rows).forEachIndexed { rowIndex, row ->
             Row(Modifier.padding(vertical = 7.dp)) {
                 widths.forEachIndexed { index, width ->

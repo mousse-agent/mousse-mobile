@@ -62,6 +62,9 @@ struct ThreadComposer: View {
     var mentionBots: BotMentionFeed? = nil
     /// Gets the draft's length as it changes (an empty thread's mark fills with it).
     var onDraft: ((Int) -> Void)? = nil
+    /// The message being answered, shown over the field; `onReplyDone` drops it.
+    var reply: ReplyDraft? = nil
+    var onReplyDone: () -> Void = {}
     @FocusState private var messageFocused: Bool
     @State private var commands: ComposerCommands?
     @State private var listShowing = false
@@ -202,6 +205,7 @@ struct ThreadComposer: View {
                             // Escape on a hardware keyboard closes a `/` or `@` list, as on desktop.
                             onEscape: closeLists) {
                 if listInside { lists(room: nil).padding([.horizontal, .top], 4) }
+                if let reply { ReplyPreviewBar(title: reply.title, snippet: reply.snippet, onClose: onReplyDone) }
                 if attached {
                     AttachmentRow {
                         ForEach(photos, id: \.path) { photo in
@@ -323,6 +327,10 @@ struct ThreadComposer: View {
             commands?.typed()
             bots.typed()
             onDraft?(value.count)
+        }
+        // Starting a reply puts the caret in the field, as a chat app does.
+        .onChange(of: reply) { started in
+            if started != nil && enabled { messageFocused = true }
         }
         .onChange(of: dictation.listening) { now in
             if now { emojiOpen = false }
@@ -538,22 +546,28 @@ struct ThreadComposer: View {
         let message = mentionBots == nil ? typed : bots.expand(typed)
         // A picked skill is written `@name`; it goes with the message as its skill, as on desktop.
         let skill = pending ? nil : commands?.skill(in: message)
+        // A reply goes as desktop sends it: a quote in the text, and in a bot chat the answered message's id.
+        let quoting = pending ? nil : reply
         sending = true
         notice = nil
         sendTrace("tap")
         Task {
-            let reply: MobileSendResult
+            let result: MobileSendResult
             if pending {
-                reply = await composer.retry()
+                result = await composer.retry()
             } else {
-                reply = await composer.sendMessage(text: skill?.text ?? message, photos: photos, files: files.map(\.file),
-                                                   skill: skill?.skillId)
+                let words = skill?.text ?? message
+                result = await composer.sendMessage(text: quoting?.quote.map { quotedReply(quote: $0, message: words) } ?? words,
+                                                    photos: photos, files: files.map(\.file), skill: skill?.skillId,
+                                                    replyTo: quoting?.messageId)
             }
             sendTrace("finished")
             pending = composer.hasPending()
             sending = false
-            if let failure = reply.failure {
-                notice = reply.reason ?? failure.label
+            // A message the computer may still take keeps its reply in the pending copy; the bar goes either way.
+            if quoting != nil && (result.failure == nil || pending) { onReplyDone() }
+            if let failure = result.failure {
+                notice = result.reason ?? failure.label
             } else {
                 text = ""
                 bots.sent()
@@ -567,10 +581,16 @@ struct ThreadComposer: View {
         sending = true
         notice = nil
         let draft = draft ?? text
+        let quoting = reply
         Task {
-            let failure = await controls.steer(run: runId, text: draft)
+            let failure = await controls.steer(run: runId, text: quoting?.quote.map { quotedReply(quote: $0, message: draft) } ?? draft)
             sending = false
-            if let failure { notice = failure.reason } else { text = "" }
+            if let failure {
+                notice = failure.reason
+            } else {
+                text = ""
+                if quoting != nil { onReplyDone() }
+            }
         }
     }
 
@@ -691,7 +711,15 @@ struct OutgoingMessage: View {
         VStack(alignment: .trailing, spacing: 4) {
             if !row.text.isEmpty || photosLeft > 0 || row.files > 0 {
                 VStack(alignment: .leading, spacing: 6) {
-                    if !row.text.isEmpty { Text(plainBotTags(text: row.text)).font(MousseType.body).foregroundStyle(MousseColor.text) }
+                    if !row.text.isEmpty {
+                        ForEach(Array(sentParts(row.text).enumerated()), id: \.offset) { _, part in
+                            if part.quote {
+                                ReplyQuote(title: nil, snippet: part.text)
+                            } else {
+                                Text(plainBotTags(text: part.text)).font(MousseType.body).foregroundStyle(MousseColor.text)
+                            }
+                        }
+                    }
                     if photosLeft > 0 {
                         HStack(spacing: 6) {
                             IconView(icon: MousseIcons.image, size: 16, color: MousseColor.textSecondary)

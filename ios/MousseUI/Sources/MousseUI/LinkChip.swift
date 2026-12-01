@@ -74,11 +74,5 @@ public struct LinkChip: View {
 
 /// The system share sheet for one address, over whatever screen is on top.
 public func shareLink(_ href: String) {
-    let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        .first { $0.activationState == .foregroundActive }
-    guard var top = scene?.windows.first(where: \.isKeyWindow)?.rootViewController else { return }
-    while let shown = top.presentedViewController { top = shown }
-    let share = UIActivityViewController(activityItems: [href], applicationActivities: nil)
-    share.popoverPresentationController?.sourceView = top.view
-    top.present(share, animated: true)
+    shareText(href)
 }

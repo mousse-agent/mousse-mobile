@@ -49,6 +49,8 @@ import uniffi.mousse_mobile_core.MobileComposer
 import uniffi.mousse_mobile_core.plainBotTags
 import uniffi.mousse_mobile_core.MobileSessions
 import uniffi.mousse_mobile_core.MobileThreadLink
+import uniffi.mousse_mobile_core.MobileBotMessage
+import uniffi.mousse_mobile_core.quoteLine
 import uniffi.mousse_mobile_core.threadLinks
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -158,6 +160,17 @@ internal fun BotsScreen(
     }
     val c = Mousse.colors
     val name = profile?.name ?: botName
+    val selection = rememberMessageSelection(computer to botId)
+    val voice = rememberReadAloud()
+    var replying by remember(computer, botId) { mutableStateOf<ReplyDraft?>(null) }
+    var flash by remember(computer, botId) { mutableStateOf<String?>(null) }
+    val messages = view?.messages.orEmpty()
+    val picked = messages.filter { it.id in selection.ids }.map { ActionMessage(it.id, it.text) }
+    // A whole-message reply names the message it answers (desktop's `replyTo`), shown by its first line.
+    fun replyTo(message: MobileBotMessage) = ReplyDraft(
+        if (message.owner) "Replying to your message" else "Replying to ${name}’s message",
+        quoteLine(message.text).ifEmpty { "Files" }, messageId = message.id,
+    )
     val start = LocalBotPanelStart.current
     val panelState = rememberDetailPanelState(open = start != null && start != "mini")
     val scope = rememberCoroutineScope()
@@ -196,8 +209,21 @@ internal fun BotsScreen(
             }
         },
     ) {
+    DemoMessageActions(
+        LocalMessageActionsStart.current,
+        messages.filter { it.text.isNotEmpty() }.asReversed().map { ActionMessage(it.id, it.text) }, selection, voice,
+    ) { message, words ->
+        messages.firstOrNull { it.id == message.id }?.let {
+            replying = if (words != null) quoteReply(replyTo(it).title, words) else replyTo(it)
+        }
+    }
+
     Screen {
-        DetailBar(
+        if (selection.active || selection.textOf != null) MessageSelectionBar(
+            selection, picked, voice,
+            titleOf = { message -> quoteLine(message.text) },
+            reply = { message -> messages.firstOrNull { it.id == message.id }?.let { replying = replyTo(it) } },
+        ) else DetailBar(
             name, back,
             leading = profile?.let { { BotFace(it, chatFace, MousseTokens.faceHeader, happy = it.id in happy) } },
             subtitle = profile?.takeIf { it.state != null }?.let(::botLine)?.let { line ->
@@ -226,6 +252,18 @@ internal fun BotsScreen(
                         item(key = "reply") { BotReply(reply, null, streaming = true, grouped = view.messages.lastOrNull()?.owner == false) }
                     }
                     val newestFirst = view.messages.asReversed()
+                    // A reply's quote goes to the message it answers, when that is loaded.
+                    fun jump(id: String) {
+                        val index = newestFirst.indexOfFirst { it.id == id }
+                        if (index < 0) return
+                        val above = outgoing.size + (if (view.activity != null) 1 else 0) + (if (view.reply != null) 1 else 0)
+                        scope.launch {
+                            transcript.animateScrollToItem(above + index)
+                            flash = id
+                            delay(1200)
+                            flash = null
+                        }
+                    }
                     itemsIndexed(newestFirst, key = { _, message -> message.id }) { index, message ->
                         // Messages in a row from one side sit close together; a change of side gets room.
                         val grouped = newestFirst.getOrNull(index + 1)?.owner == message.owner
@@ -235,24 +273,52 @@ internal fun BotsScreen(
                         val card: @Composable () -> Unit = {
                             message.card?.let { card -> reader?.let { answers -> BotCard(card) { choice -> answers.answer(card.id, choice) } } }
                         }
+                        // As on desktop, a reply shows what it answers unless that is the message right above it.
+                        val quote: @Composable () -> Unit = {
+                            message.replyTo?.takeIf { it.id != newestFirst.getOrNull(index + 1)?.id }?.let { quoted ->
+                                ReplyQuote(
+                                    if (quoted.owner) null else name,
+                                    if (quoted.gone) "This message was removed." else quoted.text.ifEmpty { "Files" },
+                                    onClick = if (quoted.gone) null else ({ jump(quoted.id) }),
+                                )
+                            }
+                        }
+                        val pickingText = selection.textOf == message.id
+                        val onQuote: (String) -> Unit = { words ->
+                            replying = quoteReply(replyTo(message).title, words)
+                            selection.textOf = null
+                        }
+                        val actionable = message.text.isNotEmpty()
+                        SwipeToReply(
+                            enabled = view.canSend && !selection.active && selection.textOf == null,
+                            onReply = { replying = replyTo(message) },
+                            modifier = Modifier.selectableMessage(
+                                selected = message.id in selection.ids || flash == message.id, selecting = selection.active,
+                                onSelect = { selection.toggle(message.id) }, enabled = actionable && !pickingText,
+                            ),
+                        ) {
                         if (message.owner) {
                             Column(Modifier.fillMaxWidth().padding(horizontal = MousseTokens.space4).padding(top = messageGap(grouped)),
                                 horizontalAlignment = Alignment.End) {
-                                if (message.text.isNotEmpty()) SelectionContainer(Modifier.widthIn(max = 520.dp).fillMaxWidth(0.86f).wrapEnd()) {
-                                    Text(plainBotTags(message.text), style = Mousse.type.body, color = c.text,
-                                        modifier = Modifier.clip(OwnerBubbleShape).background(c.ownerBubble).padding(horizontal = 14.dp, vertical = 10.dp))
+                                Box(Modifier.widthIn(max = 520.dp).fillMaxWidth(0.86f).wrapEnd().padding(bottom = 4.dp)) { quote() }
+                                if (message.text.isNotEmpty()) Box(Modifier.widthIn(max = 520.dp).fillMaxWidth(0.86f).wrapEnd()) {
+                                    Picking(pickingText, onQuote) {
+                                        Text(plainBotTags(message.text), style = Mousse.type.body, color = c.text,
+                                            modifier = Modifier.clip(OwnerBubbleShape).background(c.ownerBubble).padding(horizontal = 14.dp, vertical = 10.dp))
+                                    }
                                 }
                                 MessageMedia(message.media, pictures, message.id, Modifier.padding(top = 6.dp))
                                 message.placeholder?.let { Placeholder(it) }
                                 card()
                             }
                         } else {
-                            BotReply(message.text, message.placeholder, grouped = grouped) {
+                            BotReply(message.text, message.placeholder, grouped = grouped, quote = quote, pickingText = pickingText, onQuote = onQuote) {
                                 MessageMedia(message.media, pictures, message.id)
                                 card()
                                 val links = remember(message.text) { threadLinks(message.text) }
                                 ThreadLinkRows(links, describe)
                             }
+                        }
                         }
                     }
                 }
@@ -265,10 +331,11 @@ internal fun BotsScreen(
                 Text("Update needed", style = Mousse.type.footnote, color = c.textSecondary)
             }
         }
+        ReadAloudBar(voice)
         ThreadComposer(composer, working = false, enabled = view?.canSend == true && !fault,
             photoLimit = if (view?.canAttach == true) 10 else 0, placeholder = "Message $name",
             // As desktop's bot chat: `@` tags the owner's other bots on this computer.
-            mentionBots = mentionFeed)
+            mentionBots = mentionFeed, reply = replying, onReplyDone = { replying = null })
     }
     if (watching && profile != null) {
         BrowserMiniPlayer(browser, profile.name,
@@ -322,11 +389,15 @@ private fun BotReply(
     placeholder: String?,
     streaming: Boolean = false,
     grouped: Boolean = false,
+    quote: @Composable () -> Unit = {},
+    pickingText: Boolean = false,
+    onQuote: (String) -> Unit = {},
     extra: @Composable () -> Unit = {},
 ) {
     Column(Modifier.fillMaxWidth().padding(horizontal = MousseTokens.space4).padding(top = messageGap(grouped)),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (text.isNotEmpty()) SelectionContainer { Markdown(text, streaming = streaming) }
+        quote()
+        if (text.isNotEmpty()) Picking(pickingText, onQuote) { Markdown(text, streaming = streaming) }
         placeholder?.let { Placeholder(it) }
         extra()
     }

@@ -28,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -39,6 +40,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import uniffi.mousse_mobile_core.ComputerStatus
 import uniffi.mousse_mobile_core.MobileComposer
 import uniffi.mousse_mobile_core.MobileConversation
@@ -49,6 +52,9 @@ import uniffi.mousse_mobile_core.MobileThreadMedia
 import uniffi.mousse_mobile_core.MobileTurnEnd
 import uniffi.mousse_mobile_core.MobileWorkspace
 import uniffi.mousse_mobile_core.heldHostRows
+import uniffi.mousse_mobile_core.quoteLine
+import uniffi.mousse_mobile_core.quotedMessage
+import uniffi.mousse_mobile_core.sentQuotes
 
 @Composable
 internal fun ThreadScreen(
@@ -116,9 +122,34 @@ internal fun ThreadScreen(
     val empty = current != null && current.loaded && current.messages.isEmpty() && outgoing.isEmpty() &&
         !current.hasEarlier && current.requests.isEmpty() && current.failure == null
     val c = Mousse.colors
+    val selection = rememberMessageSelection(computer to thread)
+    val voice = rememberReadAloud()
+    var replying by remember(computer, thread) { mutableStateOf<ReplyDraft?>(null) }
+    var flash by remember(computer, thread) { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val rows = current?.messages.orEmpty()
+    // The selected messages, oldest first, as Copy and Share join them.
+    val picked = rows.withIndex().filter { it.value.id in selection.ids }.map { (index, row) ->
+        ActionMessage(row.id, row.text, fullText = if (row.shortened) {
+            { media.fullText(row.id, rows.getOrNull(index - 1)?.id, rows.getOrNull(index + 1)?.id) }
+        } else null)
+    }
+
+    DemoMessageActions(
+        LocalMessageActionsStart.current,
+        rows.filter(::actionable).asReversed().map { ActionMessage(it.id, it.text) }, selection, voice,
+    ) { message, words ->
+        rows.firstOrNull { it.id == message.id }?.let {
+            replying = if (words != null) quoteReply(replyTitle(it), words) else threadReply(replyTitle(it), it.text)
+        }
+    }
 
     Screen {
-        DetailBar(
+        if (selection.active || selection.textOf != null) MessageSelectionBar(
+            selection, picked, voice,
+            titleOf = { message -> quoteLine(message.text) },
+            reply = { message -> rows.firstOrNull { it.id == message.id }?.let { replying = threadReply(replyTitle(it), message.text) } },
+        ) else DetailBar(
             title, back,
             subtitle = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -162,6 +193,21 @@ internal fun ThreadScreen(
                     MarkdownCache.warm(current.messages.asReversed().asSequence().filter { it.role == "assistant" }.take(80).map { it.text }.toList())
                 }
                 val streamingId = if (current.working) (entries.firstOrNull() as? Entry.Message)?.row?.takeIf { it.role == "assistant" }?.id else null
+                // A reply's quote goes to the message it came from, when that is loaded: the newest earlier one that
+                // holds its words.
+                fun jump(quote: String, from: MobileMessage) {
+                    val before = current.messages.takeWhile { it.id != from.id }.filter { it.notice == null && it.step == null }
+                    val target = quotedMessage(quote, before.map { it.text })?.let { before[it.toInt()].id } ?: return
+                    val index = entries.indexOfFirst { it is Entry.Message && it.row.id == target }
+                    if (index < 0) return
+                    val above = (if (current.working) 1 else 0) + (if (controls != null && current.requests.isNotEmpty()) 1 else 0) + outgoing.size
+                    scope.launch {
+                        transcript.animateScrollToItem(above + index)
+                        flash = target
+                        delay(1200)
+                        flash = null
+                    }
+                }
                 LazyColumn(
                     Modifier.fillMaxSize(), reverseLayout = true, state = transcript,
                     contentPadding = PaddingValues(top = 12.dp, bottom = 8.dp),
@@ -184,7 +230,24 @@ internal fun ThreadScreen(
                                 val isExpanded = expanded == row.id
                                 // Your messages in a row sit close together, as in a chat.
                                 val grouped = ownMessage(row) && (entries.getOrNull(index + 1) as? Entry.Message)?.row?.let(::ownMessage) == true
-                                MessageRow(row, if (isExpanded) fullText ?: row.text else row.text, streaming = row.id == streamingId, grouped = grouped) {
+                                val shown = if (isExpanded) fullText ?: row.text else row.text
+                                val actionable = actionable(row)
+                                val pickingText = selection.textOf == row.id
+                                SwipeToReply(
+                                    enabled = actionable && !selection.active && selection.textOf == null,
+                                    onReply = { replying = threadReply(replyTitle(row), shown) },
+                                    modifier = Modifier.selectableMessage(
+                                        selected = row.id in selection.ids || flash == row.id, selecting = selection.active,
+                                        onSelect = { selection.toggle(row.id) }, enabled = actionable && !pickingText,
+                                    ),
+                                ) {
+                                MessageRow(row, shown, streaming = row.id == streamingId, grouped = grouped,
+                                    pickingText = pickingText,
+                                    onQuote = { words ->
+                                        replying = quoteReply(replyTitle(row), words)
+                                        selection.textOf = null
+                                    },
+                                    jump = { quote -> jump(quote, row) }) {
                                     if (row.shortened) {
                                         Text(
                                             if (isExpanded) "Show less" else "Show more",
@@ -208,6 +271,7 @@ internal fun ThreadScreen(
                                     }
                                     MessageMedia(row.media, pictures, row.id)
                                 }
+                                }
                             }
                         }
                     }
@@ -227,9 +291,11 @@ internal fun ThreadScreen(
                 }
             }
         }
+        ReadAloudBar(voice)
         if (current?.loaded == true) {
             ThreadComposer(composer, current.working, controls, current.runId, computer = computer,
-                newThread = newThread, settingsSaving = settings?.saving == true, draft = draft)
+                newThread = newThread, settingsSaving = settings?.saving == true, draft = draft,
+                reply = replying, onReplyDone = { replying = null })
         } else {
             Spacer(Modifier.padding(listPadding()))
         }
@@ -278,12 +344,26 @@ private fun transcriptEntries(messages: List<MobileMessage>, outgoing: List<unif
 /** A message the person typed: not a notice from Mousse, nor one an agent or a bot sent. */
 private fun ownMessage(row: MobileMessage) = row.role == "user" && row.notice == null && row.sender == null
 
+/** A message the actions work on: the person's, an agent's or the reply, with words; not a notice or a turn's end. */
+private fun actionable(row: MobileMessage) =
+    row.notice == null && row.outcome == null && row.step == null && (row.role == "user" || row.role == "assistant") && row.text.isNotEmpty()
+
+/** Whose message a reply answers, in the bar over the composer. */
+private fun replyTitle(row: MobileMessage) = when {
+    row.sender != null -> "Replying to ${row.sender!!.name}"
+    row.role == "user" -> "Replying to your message"
+    else -> "Replying to the agent"
+}
+
 @Composable
 private fun MessageRow(
     row: MobileMessage,
     text: String,
     streaming: Boolean = false,
     grouped: Boolean = false,
+    pickingText: Boolean = false,
+    onQuote: (String) -> Unit = {},
+    jump: (String) -> Unit = {},
     details: @Composable () -> Unit,
 ) {
     val c = Mousse.colors
@@ -294,9 +374,18 @@ private fun MessageRow(
             horizontalAlignment = Alignment.End) {
             if (row.steered) SteerLabel()
             if (text.isNotEmpty() || row.sender != null) {
-                SelectionContainer(Modifier.widthIn(max = 520.dp).fillMaxWidth(0.86f).wrapEnd()) {
+                // A reply's quote (a `>` paragraph, as desktop writes it) shows as a quote that goes to its message.
+                val parts = remember(text) { sentQuotes(text) }
+                Box(Modifier.widthIn(max = 520.dp).fillMaxWidth(0.86f).wrapEnd()) {
                     SentBubble(row.sender) {
-                        Text(text, style = Mousse.type.body, color = c.text)
+                        Picking(pickingText, onQuote) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                for (part in parts) {
+                                    if (part.quote) ReplyQuote(null, part.text, onClick = { jump(part.text) })
+                                    else Text(part.text, style = Mousse.type.body, color = c.text)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -305,7 +394,7 @@ private fun MessageRow(
         }
         "assistant" -> Column(Modifier.fillMaxWidth().padding(horizontal = MousseTokens.space4, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (text.isNotEmpty()) SelectionContainer { Markdown(text, streaming = streaming) }
+            if (text.isNotEmpty()) Picking(pickingText, onQuote) { Markdown(text, streaming = streaming) }
             details()
         }
         else -> if (row.outcome != null) OutcomeRow(row, text, details) else Column(Modifier.fillMaxWidth().padding(horizontal = MousseTokens.space4, vertical = 6.dp)) {
@@ -317,6 +406,12 @@ private fun MessageRow(
             Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { details() }
         }
     }
+}
+
+/** A message's words, open for picking with the system's handles while [picking]; plain words otherwise. */
+@Composable
+internal fun Picking(picking: Boolean, onQuote: (String) -> Unit, content: @Composable () -> Unit) {
+    if (picking) SelectableText(onQuote) { content() } else content()
 }
 
 /**

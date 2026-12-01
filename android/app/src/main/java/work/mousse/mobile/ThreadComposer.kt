@@ -115,6 +115,8 @@ import uniffi.mousse_mobile_core.MobileThreadActions
 import uniffi.mousse_mobile_core.MobileThreadMedia
 import uniffi.mousse_mobile_core.fileRefusal
 import uniffi.mousse_mobile_core.plainBotTags
+import uniffi.mousse_mobile_core.quotedReply
+import uniffi.mousse_mobile_core.sentQuotes
 import uniffi.mousse_mobile_core.setSendTracing
 import uniffi.mousse_mobile_core.slashQuery
 import uniffi.mousse_mobile_core.visibleOutgoing
@@ -150,6 +152,8 @@ internal fun ThreadComposer(
     mentionBots: BotMentionFeed? = null,
     /** Gets the draft's length as it changes (an empty thread's mark fills with it). */
     draft: MutableIntState? = null,
+    reply: ReplyDraft? = null,
+    onReplyDone: () -> Unit = {},
 ) {
     val c = Mousse.colors
     val context = LocalContext.current
@@ -346,16 +350,27 @@ internal fun ThreadComposer(
         bots?.dismiss()
     }
     BackHandler(enabled = listShowing) { closeLists() }
+    // Starting a reply puts the caret in the field, as a chat app does.
+    LaunchedEffect(reply) {
+        if (reply != null && enabled) {
+            focus.requestFocus()
+            keyboard?.show()
+        }
+    }
 
     fun steer(draft: String = text) {
         val run = runId ?: return
         sending = true
         notice = null
+        val quoting = reply
         scope.launch {
             try {
-                val failure = controls?.steer(run, draft)
+                val failure = controls?.steer(run, quoting?.quote?.let { quotedReply(it, draft) } ?: draft)
                 notice = failure?.reason
-                if (failure == null) field = TextFieldValue("")
+                if (failure == null) {
+                    field = TextFieldValue("")
+                    if (quoting != null) onReplyDone()
+                }
             } finally {
                 sending = false
             }
@@ -412,15 +427,21 @@ internal fun ThreadComposer(
         notice = null
         setSendTracing(android.util.Log.isLoggable("MousseSend", android.util.Log.DEBUG))
         sendTrace("tap")
+        // A reply goes as desktop sends it: a quote in the text, and in a bot chat the answered message's id.
+        val quoting = if (pending) null else reply
         scope.launch {
             try {
+                val words = skill?.second ?: message
                 val result = if (pending) composer.retry() else composer.sendMessage(
-                    skill?.second ?: message, photos, files.map { it.file }, skill?.first,
+                    quoting?.quote?.let { quotedReply(it, words) } ?: words, photos, files.map { it.file }, skill?.first,
+                    quoting?.messageId,
                 )
                 pending = composer.hasPending()
                 sendTrace("finished")
                 val failure = result.failure
                 notice = result.reason ?: failure?.label
+                // A message the computer may still take keeps its reply in the pending copy; the bar goes either way.
+                if (quoting != null && (failure == null || pending)) onReplyDone()
                 if (failure == null) {
                     field = TextFieldValue("")
                     bots?.sent()
@@ -505,9 +526,10 @@ internal fun ThreadComposer(
                     true
                 } else false
             },
-            top = if (!attached) null else {
+            top = if (!attached && reply == null) null else {
                 {
-                    AttachmentRow {
+                    reply?.let { ReplyPreviewBar(it.title, it.snippet, onReplyDone) }
+                    if (attached) AttachmentRow {
                         for (photo in photos) PhotoAttachment(photo, removable = !locked) {
                             File(photo.path).delete()
                             photos = photos.filterNot { it.path == photo.path }
@@ -809,7 +831,14 @@ internal fun OutgoingMessage(row: MobileOutgoing, ownerTint: Boolean = false) {
                 .background(if (ownerTint) c.ownerBubble else c.bubble)
                 .padding(horizontal = 14.dp, vertical = 10.dp),
         ) {
-            if (row.text.isNotEmpty()) Text(plainBotTags(row.text), style = Mousse.type.body, color = c.text)
+            if (row.text.isNotEmpty()) {
+                val parts = remember(row.text) { sentQuotes(row.text) }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (part in parts) {
+                        if (part.quote) ReplyQuote(null, part.text) else Text(plainBotTags(part.text), style = Mousse.type.body, color = c.text)
+                    }
+                }
+            }
             if (photosLeft > 0u) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = if (row.text.isNotEmpty()) 6.dp else 0.dp)) {
                 Icon(MousseIcons.image, c.textSecondary, size = 16.dp)
                 Spacer(Modifier.width(6.dp))
