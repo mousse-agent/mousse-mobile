@@ -15,3 +15,4 @@ Keep each slice in one independently mergeable PR. Use
 7. Use mousse-net by pinned tag, or full commit until a tag exists. Never copy engine code.
 8. Keep codes, ticket secrets, and keys out of logs. Drop codes when their screen closes.
 9. Each new check has a must-fail control.
+10. Keep Rust builds small and bounded across worktrees: pass `CARGO_INCREMENTAL=0` for one-shot test or review builds. Share intermediates across worktrees with `build.build-dir` (Cargo 1.96+) and cap `build.jobs` in `~/.cargo/config.toml`.
