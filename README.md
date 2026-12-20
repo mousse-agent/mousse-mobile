@@ -1,3 +1,6 @@
+> [!WARNING]
+> **This repo is deprecated and no longer maintained.** The Mousse phone app now lives in [mousse-client](https://github.com/mousse-agent/mousse-client). This repo is read-only: no new builds, fixes or releases will land here. Please open new issues and pull requests in [mousse-client](https://github.com/mousse-agent/mousse-client).
+
 <p align="center">
   <img src="design/mousse-logo.svg" alt="Mousse logo" width="120" />
 </p>
